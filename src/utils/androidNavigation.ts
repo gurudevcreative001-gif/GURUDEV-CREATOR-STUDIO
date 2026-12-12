@@ -1,0 +1,192 @@
+import type { AppView } from '../types/design';
+
+export type OverlayKey =
+  | 'logoutConfirm'
+  | 'drawer'
+  | 'serviceDetail'
+  | 'notifications'
+  | 'whatsappPanel';
+
+export interface OverlayVisibilityState {
+  logoutConfirmOpen?: boolean;
+  drawerOpen?: boolean;
+  serviceDetailOpen?: boolean;
+  notificationsOpen?: boolean;
+  whatsappPanelOpen?: boolean;
+}
+
+export interface BackNavigationContext {
+  activeView: AppView;
+  hasCategoryContext?: boolean;
+  viewStack?: AppView[];
+}
+
+export function parseAppViewFromLocation(pathname: string, hash: string): AppView {
+  const path = String(pathname || '').toLowerCase();
+  const cleanHash = String(hash || '').toLowerCase();
+  if (path.startsWith('/admin') || cleanHash === '#admin') return 'admin';
+  if (cleanHash === '#profile') return 'profile';
+  if (cleanHash === '#services') return 'services';
+  if (cleanHash === '#order' || cleanHash === '#create-order') return 'order-form';
+  if (cleanHash === '#payment') return 'payment';
+  if (cleanHash === '#confirm') return 'confirm';
+  if (cleanHash === '#my-orders' || cleanHash === '#orders') return 'my-orders';
+  if (cleanHash === '#about') return 'about';
+  if (cleanHash === '#contact') return 'contact';
+  if (cleanHash === '#payment-info') return 'payment-info';
+  if (cleanHash === '#privacy') return 'privacy';
+  if (cleanHash === '#terms') return 'terms';
+  if (cleanHash === '#refund') return 'refund';
+  if (cleanHash === '#shipping') return 'shipping';
+  return 'home';
+}
+
+export function getHashForAppView(view: AppView): string {
+  switch (view) {
+    case 'home':
+      return '';
+    case 'order-form':
+      return '#order';
+    case 'payment':
+      return '#payment';
+    case 'confirm':
+      return '#confirm';
+    case 'my-orders':
+      return '#my-orders';
+    case 'profile':
+      return '#profile';
+    case 'services':
+      return '#services';
+    case 'about':
+      return '#about';
+    case 'contact':
+      return '#contact';
+    case 'payment-info':
+      return '#payment-info';
+    case 'terms':
+      return '#terms';
+    case 'privacy':
+      return '#privacy';
+    case 'refund':
+      return '#refund';
+    case 'shipping':
+      return '#shipping';
+    case 'admin':
+      return '#admin';
+    default:
+      return '';
+  }
+}
+
+/**
+ * Resolves the highest-priority open modal/drawer/panel so Android Back closes UI overlays
+ * one layer at a time before navigating away from the current screen.
+ */
+export function resolveTopOverlayToClose(state: OverlayVisibilityState): OverlayKey | null {
+  if (state.logoutConfirmOpen) return 'logoutConfirm';
+  if (state.drawerOpen) return 'drawer';
+  if (state.serviceDetailOpen) return 'serviceDetail';
+  if (state.notificationsOpen) return 'notifications';
+  if (state.whatsappPanelOpen) return 'whatsappPanel';
+  return null;
+}
+
+/**
+ * Deterministic fallback parent view when stepping backward in Android WebView / browser Back.
+ * Returns null only when already on the root 'home' view.
+ */
+export function getParentBackView(ctx: BackNavigationContext): AppView | null {
+  const { activeView, hasCategoryContext = false, viewStack = [] } = ctx;
+  if (activeView === 'home') return null;
+
+  // Multi-step flows enforce strict logical step-back before consulting stack
+  if (activeView === 'payment') return 'order-form';
+  if (activeView === 'confirm') return 'my-orders';
+  if (activeView === 'order-form') {
+    if (viewStack.length >= 2) {
+      const prev = viewStack[viewStack.length - 2];
+      if (prev && prev !== 'payment' && prev !== 'confirm' && prev !== 'order-form') {
+        return prev;
+      }
+    }
+    return hasCategoryContext ? 'services' : 'home';
+  }
+
+  if (viewStack.length >= 2) {
+    const prev = viewStack[viewStack.length - 2];
+    if (prev && prev !== activeView) {
+      return prev;
+    }
+  }
+
+  return 'home';
+}
+
+export function pushViewHistoryStack(stack: AppView[], nextView: AppView): AppView[] {
+  if (nextView === 'home') {
+    return ['home'];
+  }
+  const base = stack.length > 0 ? stack : ['home' as AppView];
+  if (base[base.length - 1] === nextView) {
+    return base;
+  }
+  // Avoid loops if navigating back to an earlier view in the stack
+  const existingIdx = base.lastIndexOf(nextView);
+  if (existingIdx >= 0) {
+    return base.slice(0, existingIdx + 1);
+  }
+  return [...base, nextView].slice(-12);
+}
+
+export function shouldSkipSplashAnimation(search: string): boolean {
+  const clean = String(search || '').toLowerCase();
+  return clean.includes('nosplash=1') || clean.includes('autostart=1');
+}
+
+export function readInAppHistoryDepth(historyState: unknown): number | null {
+  if (!historyState || typeof historyState !== 'object') return null;
+  const candidate = historyState as Record<string, unknown>;
+  if (candidate.gdApp !== true) return null;
+  if (typeof candidate.gdDepth !== 'number' || !Number.isFinite(candidate.gdDepth)) {
+    return null;
+  }
+  return Math.max(0, Math.floor(candidate.gdDepth));
+}
+
+export function canNavigateBackInsideApp(
+  inAppDepth: number,
+  historyState: unknown
+): boolean {
+  if (Number.isFinite(inAppDepth) && inAppDepth > 0) return true;
+  const stateDepth = readInAppHistoryDepth(historyState);
+  return stateDepth !== null && stateDepth > 0;
+}
+
+export function resolvePoppedAppView(
+  historyState: unknown,
+  fallbackLocationView: AppView
+): AppView {
+  if (historyState && typeof historyState === 'object') {
+    const candidate = historyState as Record<string, unknown>;
+    if (candidate.gdApp === true && typeof candidate.gdView === 'string') {
+      return candidate.gdView as AppView;
+    }
+  }
+  return fallbackLocationView;
+}
+
+export function resolveNavigationHistoryTransition(
+  pushedOverlayDepth: number,
+  requestedMode: 'push' | 'replace' | 'none' = 'push'
+): {
+  mode: 'push' | 'replace' | 'none';
+  consumedOverlayDepth: number;
+} {
+  if (requestedMode === 'none') {
+    return { mode: 'none', consumedOverlayDepth: 0 };
+  }
+  if (pushedOverlayDepth > 0) {
+    return { mode: 'replace', consumedOverlayDepth: 1 };
+  }
+  return { mode: requestedMode, consumedOverlayDepth: 0 };
+}

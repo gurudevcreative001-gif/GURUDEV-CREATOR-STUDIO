@@ -1,0 +1,420 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-canvas: #acc0ed;
+    --bg-canvas-end: #d4e0fa;
+    --primary-navy: #121b30;
+    --secondary-blue: #4975b9;
+    --accent-green: #41d181;
+    --light-blue: #acc0ed;
+    --bg-card: #ffffff;
+    --text-primary: #000000;
+    --text-muted: #334155;
+    --border-subtle: rgba(73, 117, 185, 0.28);
+  }
+
+  html {
+    scroll-behavior: smooth;
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'DM Sans', 'Noto Sans Gujarati', 'Noto Sans Devanagari', system-ui, sans-serif;
+    background: linear-gradient(180deg, #acc0ed 0%, #c9d7f6 55%, #dbe6fb 100%);
+    background-attachment: fixed;
+    color: #000000;
+    color-scheme: light;
+    min-height: 100%;
+    overflow-x: clip;
+    max-width: 100%;
+    overscroll-behavior-y: contain;
+    touch-action: manipulation;
+  }
+
+  body {
+    background: linear-gradient(180deg, #acc0ed 0%, #c9d7f6 55%, #dbe6fb 100%);
+    background-attachment: fixed;
+    color: #000000;
+    overflow-x: clip;
+    max-width: 100%;
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+  }
+
+  button,
+  nav a,
+  [role="tab"] {
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+  }
+
+  input,
+  textarea,
+  select,
+  pre,
+  code,
+  .font-mono-tabular {
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Plus Jakarta Sans', 'Noto Sans Gujarati', 'Noto Sans Devanagari', system-ui, sans-serif;
+  }
+
+  .font-mono-tabular {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Clean White Cards on Light Blue Gradient Canvas with Subtle Blue Borders */
+.gd-card {
+  background-color: #ffffff;
+  color: #000000;
+  border: 1px solid rgba(73, 117, 185, 0.28);
+  box-shadow: 0 4px 20px rgba(18, 27, 48, 0.08), 0 1px 3px rgba(73, 117, 185, 0.08);
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), border-color 200ms ease, box-shadow 200ms ease, background-color 200ms ease;
+}
+
+.gd-card:hover {
+  border-color: #4975b9;
+  box-shadow: 0 10px 28px rgba(18, 27, 48, 0.14), 0 2px 10px rgba(73, 117, 185, 0.16);
+}
+
+/* Admin Dashboard Surface in Light Blue + White Cards */
+.gd-admin-scope {
+  background: linear-gradient(180deg, #acc0ed 0%, #c9d7f6 55%, #dbe6fb 100%);
+  color: #000000;
+}
+
+.gd-admin-scope .gd-card {
+  background-color: #ffffff;
+  color: #000000;
+  border: 1px solid rgba(73, 117, 185, 0.28);
+  box-shadow: 0 4px 18px rgba(18, 27, 48, 0.08);
+}
+
+.gd-admin-scope .gd-card:hover {
+  border-color: #4975b9;
+  box-shadow: 0 8px 24px rgba(18, 27, 48, 0.14), 0 0 14px rgba(73, 117, 185, 0.14);
+}
+
+.gd-admin-gradient-badge {
+  background: linear-gradient(135deg, #121b30 0%, #4975b9 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(18, 27, 48, 0.22);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), filter 160ms ease, box-shadow 160ms ease;
+}
+
+.gd-admin-gradient-badge:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(73, 117, 185, 0.32);
+}
+
+.gd-admin-gradient-text {
+  background: linear-gradient(135deg, #121b30 0%, #4975b9 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.gd-admin-stat-card {
+  background-color: #ffffff;
+  color: #000000;
+  border: 1px solid rgba(73, 117, 185, 0.28);
+  box-shadow: 0 4px 16px rgba(18, 27, 48, 0.08);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.gd-admin-stat-card:hover {
+  transform: translateY(-2px);
+  border-color: #4975b9;
+  box-shadow: 0 8px 24px rgba(18, 27, 48, 0.14), 0 0 12px rgba(73, 117, 185, 0.15);
+}
+
+/* Primary Blue Buttons (#4975B9) for Create Order & Primary Actions */
+.gd-glow-btn-royal,
+.gd-glow-btn-gold {
+  background-color: #4975b9;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(73, 117, 185, 0.3), 0 1px 3px rgba(18, 27, 48, 0.12);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms ease, box-shadow 160ms ease, filter 160ms ease;
+}
+
+.gd-glow-btn-royal:hover,
+.gd-glow-btn-gold:hover {
+  background-color: #3a63a4;
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(73, 117, 185, 0.38);
+}
+
+.gd-glow-btn-royal:active,
+.gd-glow-btn-gold:active {
+  transform: scale(0.96);
+}
+
+.gd-admin-scope .gd-glow-btn-gold {
+  background-color: #4975b9;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(73, 117, 185, 0.28);
+}
+
+.gd-admin-scope .gd-glow-btn-gold:hover {
+  background-color: #3a63a4;
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(73, 117, 185, 0.38);
+}
+
+/* Green Buttons (#41D181) for WhatsApp & Success Actions */
+.gd-glow-btn-whatsapp,
+.gd-btn-green {
+  background-color: #41d181;
+  color: #000000;
+  border: 1px solid #2ebb6c;
+  box-shadow: 0 4px 14px rgba(65, 209, 129, 0.32);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.gd-glow-btn-whatsapp:hover,
+.gd-btn-green:hover {
+  background-color: #34c273;
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(65, 209, 129, 0.42);
+}
+
+.gd-glow-btn-whatsapp:active,
+.gd-btn-green:active {
+  transform: scale(0.96);
+}
+
+/* Secondary Button: Clean White with Primary Blue text & border */
+.gd-glow-btn-blue {
+  background-color: #ffffff;
+  color: #4975b9;
+  border: 1.5px solid rgba(73, 117, 185, 0.45);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.gd-glow-btn-blue:hover {
+  background-color: rgba(172, 192, 237, 0.3);
+  border-color: #4975b9;
+  color: #000000;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(73, 117, 185, 0.16);
+}
+
+.gd-glow-btn-blue:active {
+  transform: scale(0.96);
+}
+
+.gd-admin-scope .gd-glow-btn-blue {
+  background-color: #ffffff;
+  color: #4975b9;
+  border: 1.5px solid rgba(73, 117, 185, 0.45);
+}
+
+.gd-admin-scope .gd-glow-btn-blue:hover {
+  background-color: rgba(172, 192, 237, 0.35);
+  border-color: #4975b9;
+  color: #000000;
+}
+
+/* ============================================================================
+ * STATIONARY BLINK & GLOW CSS ICON ANIMATIONS
+ * Icons remain strictly fixed in position (zero rotation, zero spinning).
+ * Applied strictly to icons and icon badges — never blinks whole cards.
+ * ============================================================================ */
+@keyframes gd-icon-blink-glow {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 10px rgba(73, 117, 185, 0.32), 0 4px 14px rgba(18, 27, 48, 0.1);
+  }
+  50% {
+    opacity: 0.78;
+    box-shadow: 0 0 22px rgba(73, 117, 185, 0.68), 0 0 10px rgba(172, 192, 237, 0.65);
+  }
+}
+
+@keyframes gd-icon-blink-glow-green {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 10px rgba(65, 209, 129, 0.38), 0 4px 14px rgba(18, 27, 48, 0.08);
+  }
+  50% {
+    opacity: 0.8;
+    box-shadow: 0 0 24px rgba(65, 209, 129, 0.78), 0 0 10px rgba(65, 209, 129, 0.52);
+  }
+}
+
+@keyframes gd-svg-blink-glow {
+  0%,
+  100% {
+    opacity: 1;
+    filter: drop-shadow(0 0 2px rgba(73, 117, 185, 0.28));
+  }
+  50% {
+    opacity: 0.72;
+    filter: drop-shadow(0 0 8px rgba(172, 192, 237, 0.78));
+  }
+}
+
+@keyframes gd-wa-svg-blink-glow {
+  0%,
+  100% {
+    opacity: 1;
+    filter: drop-shadow(0 0 3px rgba(65, 209, 129, 0.35));
+  }
+  50% {
+    opacity: 0.74;
+    filter: drop-shadow(0 0 9px rgba(65, 209, 129, 0.85));
+  }
+}
+
+.gd-icon-blink-glow {
+  animation: gd-icon-blink-glow 2.4s ease-in-out infinite;
+  will-change: opacity, box-shadow;
+}
+
+.gd-icon-blink-glow-green {
+  animation: gd-icon-blink-glow-green 2.4s ease-in-out infinite;
+  will-change: opacity, box-shadow;
+}
+
+.gd-svg-blink-glow {
+  animation: gd-svg-blink-glow 2.4s ease-in-out infinite;
+  will-change: opacity, filter;
+}
+
+.gd-anim-service-icon,
+.gd-anim-yt {
+  animation: gd-icon-blink-glow 2.4s ease-in-out infinite;
+  will-change: opacity, box-shadow;
+}
+
+.gd-anim-wa {
+  animation: gd-wa-svg-blink-glow 2.4s ease-in-out infinite;
+  will-change: opacity, filter;
+}
+
+/* Premium Stationary Rounded Square Logo Container on Clean White Surface */
+.gd-logo-container {
+  background-color: #ffffff;
+  border: 1.5px solid rgba(73, 117, 185, 0.35);
+  box-shadow: 0 4px 14px rgba(18, 27, 48, 0.08);
+  transition: border-color 240ms ease, box-shadow 240ms ease;
+}
+
+.group:hover .gd-logo-container,
+.gd-logo-container:hover {
+  border-color: #4975b9;
+  box-shadow: 0 0 22px rgba(73, 117, 185, 0.55), 0 4px 16px rgba(18, 27, 48, 0.12);
+}
+
+/* ============================================================================
+ * GLOBAL SEQUENTIAL BOUNCING DOTS LOADING ANIMATION
+ * ============================================================================ */
+@keyframes gd-dot-bounce {
+  0%,
+  80%,
+  100% {
+    transform: translateY(0) scale(0.88);
+    opacity: 0.45;
+  }
+  40% {
+    transform: translateY(-7px) scale(1.06);
+    opacity: 1;
+  }
+}
+
+.gd-dot {
+  display: inline-block;
+  border-radius: 9999px;
+  animation: gd-dot-bounce 0.96s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.gd-dot-1 {
+  animation-delay: 0ms;
+}
+
+.gd-dot-2 {
+  animation-delay: 150ms;
+}
+
+.gd-dot-3 {
+  animation-delay: 300ms;
+}
+
+/* Hide visual scrollbars on mobile & touch devices while keeping touch scrolling active */
+@media (max-width: 767px), (pointer: coarse), (hover: none) {
+  *,
+  html,
+  body {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  *::-webkit-scrollbar,
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar {
+    width: 0 !important;
+    height: 0 !important;
+    display: none !important;
+    background: transparent !important;
+  }
+
+  *::-webkit-scrollbar-thumb,
+  *::-webkit-scrollbar-track {
+    background: transparent !important;
+  }
+}
+
+/* Light Blue & Primary Blue Scrollbars on desktop pointer devices */
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #acc0ed;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #4975b9;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #121b30;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .gd-card,
+  .gd-glow-btn-gold,
+  .gd-glow-btn-blue,
+  .gd-glow-btn-royal,
+  .gd-btn-green,
+  .gd-glow-btn-whatsapp,
+  .gd-icon-blink-glow,
+  .gd-icon-blink-glow-green,
+  .gd-svg-blink-glow,
+  .gd-anim-service-icon,
+  .gd-anim-yt,
+  .gd-anim-wa,
+  .gd-logo-container,
+  .gd-dot {
+    animation: none !important;
+    transition: none !important;
+  }
+  .gd-dot {
+    opacity: 0.9;
+  }
+}

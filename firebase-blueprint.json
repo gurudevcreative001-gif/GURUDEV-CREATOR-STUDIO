@@ -1,0 +1,374 @@
+{
+  "entities": {
+    "Service": {
+      "title": "Service",
+      "description": "A graphic design service offered by gurudev_designs with editable pricing, image, photos gallery, features, and category.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "serviceName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "price": { "type": "number" },
+        "originalPrice": { "type": "number" },
+        "discountedPrice": { "type": "number" },
+        "discountType": { "type": "string", "enum": ["none", "fixed", "percentage", "custom_price"] },
+        "discountValue": { "type": "number" },
+        "customOfferPrice": { "type": ["number", "null"] },
+        "offerEnabled": { "type": "boolean" },
+        "offerStartDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "offerEndDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "imageUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "photos": {
+          "type": "array",
+          "description": "Multiple service gallery photos managed by Admin.",
+          "items": { "type": "string", "maxLength": 1000 }
+        },
+        "iconKey": {
+          "type": "string",
+          "enum": [
+            "video",
+            "reels",
+            "shorts",
+            "vlog",
+            "status",
+            "birthday",
+            "anniversary",
+            "wedding",
+            "instagram",
+            "facebook",
+            "youtube",
+            "whatsapp",
+            "design"
+          ]
+        },
+        "enabled": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "displayOrder": { "type": "number" },
+        "turnaround": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "deliverables": { "type": "array" },
+        "features": {
+          "type": "array",
+          "description": "Included features and benefits.",
+          "items": { "type": "string", "maxLength": 200 }
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "price", "description", "imageUrl", "enabled", "displayOrder", "turnaround", "deliverables", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Private customer design order with payment verification details stored strictly for Admin processing.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 6, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "trackingKey": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "phoneKey": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "mobile": { "type": "string", "minLength": 10, "maxLength": 20, "pattern": "^[0-9+\\-\\s()]{10,20}$" },
+        "maskedMobile": { "type": "string", "minLength": 6, "maxLength": 24 },
+        "serviceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "serviceName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "serviceCategory": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "servicePrice": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "finalAmount": { "type": "number" },
+        "designSize": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "language": { "type": "string", "enum": ["Gujarati", "Hindi", "English"] },
+        "designText": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "requirements": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "specialInstructions": { "type": "string", "minLength": 0, "maxLength": 1500 },
+        "referencePhotos": { "type": "array" },
+        "logoUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "paymentMethod": { "type": "string", "enum": ["Razorpay", "Scan & Pay QR", "UPI Payment"] },
+        "paymentReference": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "paymentScreenshotUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "razorpayOrderId": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "razorpayPaymentId": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "razorpaySignature": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["PAYMENT VERIFICATION PENDING", "PAYMENT VERIFIED", "PAYMENT REJECTED"]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Pending",
+            "In Progress",
+            "Processing",
+            "Completed",
+            "Cancelled"
+          ]
+        },
+        "adminNotes": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId",
+        "trackingKey",
+        "phoneKey",
+        "customerName",
+        "mobile",
+        "serviceId",
+        "serviceName",
+        "servicePrice",
+        "discountAmount",
+        "finalAmount",
+        "designSize",
+        "language",
+        "designText",
+        "requirements",
+        "specialInstructions",
+        "referencePhotos",
+        "logoUrl",
+        "paymentMethod",
+        "paymentReference",
+        "paymentScreenshotUrl",
+        "paymentStatus",
+        "status",
+        "adminNotes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderTracking": {
+      "title": "OrderTracking",
+      "description": "Sanitized customer tracking & live 4-step progress keyed by SHA-256(orderId:mobileLast10), excluding private files, UTR, and raw mobile.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 6, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "phoneKey": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "maskedMobile": { "type": "string", "minLength": 6, "maxLength": 24 },
+        "serviceName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "serviceCategory": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "servicePrice": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "finalAmount": { "type": "number" },
+        "designSize": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "language": { "type": "string", "enum": ["Gujarati", "Hindi", "English"] },
+        "requirements": { "type": "string", "minLength": 0, "maxLength": 3000 },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["PAYMENT VERIFICATION PENDING", "PAYMENT VERIFIED", "PAYMENT REJECTED"]
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Pending",
+            "In Progress",
+            "Processing",
+            "Completed",
+            "Cancelled"
+          ]
+        },
+        "deliveryStatus": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId",
+        "phoneKey",
+        "customerName",
+        "serviceName",
+        "servicePrice",
+        "discountAmount",
+        "finalAmount",
+        "paymentStatus",
+        "status",
+        "deliveryStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrderIdIndex": {
+      "title": "OrderIdIndex",
+      "description": "Maps SHA-256 hashed Order ID (gd-order-v1:ORDER_ID) to sanitized order trackingKey without storing any PII.",
+      "type": "object",
+      "properties": {
+        "orderIdKey": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "trackingKey": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderIdKey", "trackingKey", "updatedAt"]
+    },
+    "PhoneOrderIndex": {
+      "title": "PhoneOrderIndex",
+      "description": "Maps SHA-256 hashed mobile number to sanitized order trackingKeys without storing any PII.",
+      "type": "object",
+      "properties": {
+        "phoneKey": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "trackingKeys": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["phoneKey", "trackingKeys", "updatedAt"]
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Editable website branding, contact, WhatsApp, discount, Razorpay public config, menu visibility, and payment settings.",
+      "type": "object",
+      "properties": {
+        "brandName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "logoUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "ownerName": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "ownerEmail": { "type": "string", "minLength": 0, "maxLength": 150 },
+        "ownerProfilePhotoUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "mediaBackups": {
+          "type": "object",
+          "description": "Previous image URLs keyed by media slot for instant Admin restore."
+        },
+        "whatsappNumber": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "whatsappCommunityUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "instagramUrl": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "contactEmail": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "contactPhone": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "contactAddress": { "type": "string", "minLength": 0, "maxLength": 250 },
+        "websiteDescription": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "paymentQrUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "upiId": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "razorpayEnabled": { "type": "boolean" },
+        "razorpayKeyId": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "razorpayMerchantName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "addFundsEnabled": { "type": "boolean" },
+        "addFundsMinAmount": { "type": "number" },
+        "addFundsMaxAmount": { "type": "number" },
+        "discountPercent": { "type": "number" },
+        "discountFlat": { "type": "number" },
+        "discountLabel": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "bannerTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "bannerSubtitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "bannerImageUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "sliderImages": {
+          "type": "array",
+          "description": "Home page hero slider slides managed by Admin."
+        },
+        "galleryImages": {
+          "type": "array",
+          "description": "Studio showcase gallery items managed by Admin."
+        },
+        "sectionPhotos": {
+          "type": "object",
+          "description": "Editable section imagery (aboutImageUrl, whatsappBannerUrl, categoryFallbackUrl)."
+        },
+        "categories": {
+          "type": "array",
+          "description": "Live Admin-editable design service categories (up to 10)."
+        },
+        "videoEditingSeeded": { "type": "boolean" },
+        "defaultPricesSeeded": { "type": "boolean" },
+        "menuVisibility": {
+          "type": "object",
+          "description": "Boolean visibility flags for website menu items."
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "brandName",
+        "logoUrl",
+        "whatsappNumber",
+        "instagramUrl",
+        "contactEmail",
+        "contactPhone",
+        "contactAddress",
+        "websiteDescription",
+        "paymentQrUrl",
+        "upiId",
+        "bannerTitle",
+        "bannerSubtitle",
+        "bannerImageUrl",
+        "menuVisibility",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized admin role mapping.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "addedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Studio announcement or offer published by Admin for real-time customer home screen display.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 5000 },
+        "date": { "type": "string", "minLength": 1, "maxLength": 30 },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "message", "date", "enabled"]
+    },
+    "DemoGalleryItem": {
+      "title": "DemoGalleryItem",
+      "description": "Public showcase photo or MP4 video uploaded by Admin for the Demo Gallery.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mediaType": { "type": "string", "enum": ["photo", "video"] },
+        "mediaUrl": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "thumbnailUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "enabled": { "type": "boolean" },
+        "displayOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "mediaType", "mediaUrl", "title", "description", "category", "enabled", "displayOrder", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/Service" },
+      "description": "Design services catalog editable by Admin."
+    },
+    "/orders/{orderDocId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Private customer design orders readable and manageable only by Admin."
+    },
+    "/order_tracking/{trackingKey}": {
+      "schema": { "$ref": "#/entities/OrderTracking" },
+      "description": "Sanitized customer order tracking records keyed by SHA-256(orderId:mobileLast10)."
+    },
+    "/order_id_indexes/{orderIdKey}": {
+      "schema": { "$ref": "#/entities/OrderIdIndex" },
+      "description": "Hashed Order ID index mapping to sanitized order trackingKey for direct Live Order Tracking search without exposing PII."
+    },
+    "/phone_indexes/{phoneKey}": {
+      "schema": { "$ref": "#/entities/PhoneOrderIndex" },
+      "description": "Hashed mobile number index mapping to sanitized order trackingKeys for real-time My Orders view."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSettings" },
+      "description": "Website configuration document (/settings/site)."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin role directory."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Studio announcements and broadcast notifications published by Admin for live customer viewing."
+    },
+    "/demo_gallery/{itemId}": {
+      "schema": { "$ref": "#/entities/DemoGalleryItem" },
+      "description": "Public showcase photos and MP4 videos displayed in Demo Gallery and managed by Admin."
+    }
+  }
+}

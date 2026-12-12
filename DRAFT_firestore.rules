@@ -1,0 +1,562 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core identity & validation primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTrackingKey(key) {
+      return key is string && key.size() == 64 && key.matches('^[a-f0-9]{64}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() &&
+        'email' in request.auth.token &&
+        request.auth.token.email.lower() == 'shubhpatel909455@gmail.com';
+    }
+
+    function isValidServiceCategory(cat) {
+      return cat is string && cat.size() >= 1 && cat.size() <= 80;
+    }
+
+    function isValidCategoryConfig(catObj) {
+      return catObj is map &&
+        catObj.keys().hasAll(['id', 'name', 'description', 'imageUrl', 'enabled', 'displayOrder']) &&
+        catObj.keys().hasOnly(['id', 'name', 'description', 'imageUrl', 'logoUrl', 'iconKey', 'enabled', 'displayOrder']) &&
+        catObj.id is string && catObj.id.size() >= 1 && catObj.id.size() <= 80 &&
+        catObj.name is string && catObj.name.size() >= 1 && catObj.name.size() <= 80 &&
+        catObj.description is string && catObj.description.size() <= 300 &&
+        catObj.imageUrl is string && catObj.imageUrl.size() <= 1000 &&
+        (!('logoUrl' in catObj.keys()) || (catObj.logoUrl is string && catObj.logoUrl.size() <= 1000)) &&
+        (!('iconKey' in catObj.keys()) || catObj.iconKey in ['instagram', 'facebook', 'youtube', 'whatsapp', 'design', 'custom', 'video', 'photo', 'graphic']) &&
+        catObj.enabled is bool &&
+        catObj.displayOrder is number && catObj.displayOrder >= 0 && catObj.displayOrder <= 100;
+    }
+
+    function isValidOrderStatus(status) {
+      return status in [
+        'Pending',
+        'In Progress',
+        'Processing',
+        'Completed',
+        'Cancelled'
+      ];
+    }
+
+    function isValidPaymentStatus(pStatus) {
+      return pStatus in [
+        'PAYMENT VERIFICATION PENDING',
+        'PAYMENT VERIFIED',
+        'PAYMENT REJECTED'
+      ];
+    }
+
+    function isValidService(data) {
+      return data.keys().hasAll([
+        'id', 'name', 'category', 'price', 'description',
+        'imageUrl', 'enabled', 'displayOrder', 'turnaround', 'deliverables', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'id', 'serviceId', 'name', 'serviceName', 'categoryId', 'category', 'iconKey',
+        'price', 'originalPrice', 'discountedPrice', 'description',
+        'imageUrl', 'photos', 'enabled', 'isActive', 'status', 'displayOrder', 'turnaround', 'deliverables', 'features', 'createdAt', 'updatedAt',
+        'discountType', 'discountValue', 'customOfferPrice', 'offerEnabled', 'offerStartDate', 'offerEndDate'
+      ]) &&
+      isValidId(data.id) &&
+      (!('serviceId' in data.keys()) || isValidId(data.serviceId)) &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+      (!('serviceName' in data.keys()) || (data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 120)) &&
+      (!('categoryId' in data.keys()) || (data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 80)) &&
+      data.category is string && isValidServiceCategory(data.category) &&
+      (!('iconKey' in data.keys()) || data.iconKey in [
+        'video', 'reels', 'shorts', 'vlog', 'status', 'birthday', 'anniversary',
+        'wedding', 'instagram', 'facebook', 'youtube', 'whatsapp', 'design'
+      ]) &&
+      data.price is number && data.price >= 0 && data.price <= 1000000 &&
+      (!('originalPrice' in data.keys()) || (data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 1000000)) &&
+      (!('discountedPrice' in data.keys()) || (data.discountedPrice is number && data.discountedPrice >= 0 && data.discountedPrice <= 1000000)) &&
+      (!('discountType' in data.keys()) || data.discountType in ['none', 'fixed', 'percentage', 'custom_price']) &&
+      (!('discountValue' in data.keys()) || (data.discountValue is number && data.discountValue >= 0 && data.discountValue <= 1000000)) &&
+      (!('customOfferPrice' in data.keys()) || data.customOfferPrice == null || (data.customOfferPrice is number && data.customOfferPrice >= 0 && data.customOfferPrice <= 1000000)) &&
+      (!('offerEnabled' in data.keys()) || data.offerEnabled is bool) &&
+      (!('offerStartDate' in data.keys()) || (data.offerStartDate is string && (data.offerStartDate == '' || data.offerStartDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))) &&
+      (!('offerEndDate' in data.keys()) || (data.offerEndDate is string && (data.offerEndDate == '' || data.offerEndDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))) &&
+      data.description is string && data.description.size() >= 1 && data.description.size() <= 500 &&
+      data.imageUrl is string && data.imageUrl.size() <= 1000 &&
+      (!('photos' in data.keys()) || (
+        data.photos is list &&
+        data.photos.size() <= 10 &&
+        (data.photos.size() == 0 || (data.photos[0] is string && data.photos[0].size() <= 1000))
+      )) &&
+      data.enabled is bool &&
+      (!('isActive' in data.keys()) || data.isActive is bool) &&
+      (!('status' in data.keys()) || data.status in ['active', 'inactive']) &&
+      data.displayOrder is number && data.displayOrder >= 0 && data.displayOrder <= 10000 &&
+      data.turnaround is string && data.turnaround.size() >= 1 && data.turnaround.size() <= 60 &&
+      data.deliverables is list && data.deliverables.size() <= 8 &&
+      (data.deliverables.size() == 0 || (data.deliverables[0] is string && data.deliverables[0].size() <= 120)) &&
+      (!('features' in data.keys()) || (
+        data.features is list &&
+        data.features.size() <= 15 &&
+        (data.features.size() == 0 || (data.features[0] is string && data.features[0].size() <= 200))
+      )) &&
+      (!('createdAt' in data.keys()) || data.createdAt is timestamp) &&
+      data.updatedAt is timestamp;
+    }
+
+    function hasValidManualPaymentCreate(data) {
+      return data.paymentMethod in ['Scan & Pay QR', 'UPI Payment'] &&
+        data.paymentReference is string && data.paymentReference.size() >= 4 && data.paymentReference.size() <= 80 &&
+        data.paymentStatus == 'PAYMENT VERIFICATION PENDING' &&
+        data.status == 'Pending';
+    }
+
+    function hasValidRazorpayCreate(data) {
+      return data.paymentMethod == 'Razorpay' &&
+        ('razorpayOrderId' in data.keys()) && data.razorpayOrderId is string && data.razorpayOrderId.matches('^order_[A-Za-z0-9]{6,40}$') &&
+        ('razorpayPaymentId' in data.keys()) && data.razorpayPaymentId is string && data.razorpayPaymentId.matches('^pay_[A-Za-z0-9]{6,40}$') &&
+        ('razorpaySignature' in data.keys()) && data.razorpaySignature is string && data.razorpaySignature.matches('^[a-fA-F0-9]{64}$') &&
+        data.paymentStatus == 'PAYMENT VERIFIED' &&
+        data.status == 'In Progress';
+    }
+
+    function isValidOrderCreate(data) {
+      return data.keys().hasAll([
+        'orderId', 'trackingKey', 'phoneKey', 'customerName', 'mobile', 'serviceId', 'serviceName',
+        'servicePrice', 'discountAmount', 'finalAmount',
+        'designSize', 'language', 'designText', 'requirements', 'specialInstructions',
+        'referencePhotos', 'logoUrl', 'paymentMethod', 'paymentReference',
+        'paymentScreenshotUrl', 'paymentStatus', 'status', 'adminNotes', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'orderId', 'orderIdKey', 'trackingKey', 'phoneKey', 'customerName', 'mobile', 'maskedMobile',
+        'serviceId', 'serviceName', 'categoryId', 'serviceCategory',
+        'servicePrice', 'discountAmount', 'finalAmount',
+        'designSize', 'language', 'designText', 'requirements', 'specialInstructions',
+        'referencePhotos', 'logoUrl', 'paymentMethod', 'paymentReference',
+        'paymentScreenshotUrl', 'razorpayOrderId', 'razorpayPaymentId', 'razorpaySignature',
+        'paymentStatus', 'status', 'adminNotes', 'createdAt', 'updatedAt'
+      ]) &&
+      data.orderId is string && data.orderId.size() >= 6 && data.orderId.size() <= 32 && data.orderId.matches('^[A-Z0-9\\-]+$') &&
+      (!('orderIdKey' in data.keys()) || isValidTrackingKey(data.orderIdKey)) &&
+      isValidTrackingKey(data.trackingKey) &&
+      isValidTrackingKey(data.phoneKey) &&
+      data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
+      data.mobile is string && data.mobile.size() >= 10 && data.mobile.size() <= 20 && data.mobile.matches('^[0-9+\\-\\s()]{10,20}$') &&
+      (!('maskedMobile' in data.keys()) || (data.maskedMobile is string && data.maskedMobile.size() >= 6 && data.maskedMobile.size() <= 24)) &&
+      data.serviceId is string && data.serviceId.size() >= 1 && data.serviceId.size() <= 128 &&
+      data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 120 &&
+      (!('categoryId' in data.keys()) || (data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 80)) &&
+      (!('serviceCategory' in data.keys()) || (data.serviceCategory is string && data.serviceCategory.size() >= 1 && data.serviceCategory.size() <= 80)) &&
+      data.servicePrice is number && data.servicePrice >= 0 && data.servicePrice <= 1000000 &&
+      data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 1000000 &&
+      data.finalAmount is number && data.finalAmount >= 0 && data.finalAmount <= 1000000 &&
+      data.designSize is string && data.designSize.size() >= 1 && data.designSize.size() <= 100 &&
+      data.language is string && data.language in ['Gujarati', 'Hindi', 'English'] &&
+      data.designText is string && data.designText.size() <= 2000 &&
+      data.requirements is string && data.requirements.size() >= 1 && data.requirements.size() <= 3000 &&
+      data.specialInstructions is string && data.specialInstructions.size() <= 1500 &&
+      data.referencePhotos is list && data.referencePhotos.size() <= 10 &&
+      (data.referencePhotos.size() == 0 || (data.referencePhotos[0] is string && data.referencePhotos[0].size() <= 1000)) &&
+      data.logoUrl is string && data.logoUrl.size() <= 1000 &&
+      data.paymentMethod is string &&
+      data.paymentReference is string && data.paymentReference.size() <= 80 &&
+      data.paymentScreenshotUrl is string && data.paymentScreenshotUrl.size() <= 1000 &&
+      (hasValidManualPaymentCreate(data) || hasValidRazorpayCreate(data)) &&
+      data.adminNotes is string && data.adminNotes == '' &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidOrderAdminUpdate(data) {
+      return data.orderId == existing().orderId &&
+        data.trackingKey == existing().trackingKey &&
+        data.createdAt == existing().createdAt &&
+        data.updatedAt is timestamp &&
+        data.status is string && isValidOrderStatus(data.status) &&
+        data.adminNotes is string && data.adminNotes.size() <= 2000 &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
+        data.mobile is string && data.mobile.size() >= 10 && data.mobile.size() <= 20 && data.mobile.matches('^[0-9+\\-\\s()]{10,20}$') &&
+        (!('maskedMobile' in data.keys()) || (data.maskedMobile is string && data.maskedMobile.size() >= 6 && data.maskedMobile.size() <= 24)) &&
+        data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 120 &&
+        (!('categoryId' in data.keys()) || (data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 80)) &&
+        (!('serviceCategory' in data.keys()) || (data.serviceCategory is string && data.serviceCategory.size() >= 1 && data.serviceCategory.size() <= 80)) &&
+        data.servicePrice is number && data.servicePrice >= 0 && data.servicePrice <= 1000000 &&
+        data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 1000000 &&
+        data.finalAmount is number && data.finalAmount >= 0 && data.finalAmount <= 1000000 &&
+        data.designSize is string && data.designSize.size() >= 1 && data.designSize.size() <= 100 &&
+        data.language is string && data.language in ['Gujarati', 'Hindi', 'English'] &&
+        data.requirements is string && data.requirements.size() >= 1 && data.requirements.size() <= 3000 &&
+        (!('phoneKey' in data.keys()) || isValidTrackingKey(data.phoneKey)) &&
+        (!('orderIdKey' in data.keys()) || isValidTrackingKey(data.orderIdKey)) &&
+        (!('paymentStatus' in data.keys()) || (data.paymentStatus is string && isValidPaymentStatus(data.paymentStatus))) &&
+        data.diff(existing()).affectedKeys().hasOnly([
+          'customerName', 'mobile', 'maskedMobile', 'phoneKey', 'orderIdKey',
+          'serviceName', 'categoryId', 'serviceCategory', 'servicePrice', 'discountAmount', 'finalAmount',
+          'designSize', 'language', 'requirements',
+          'status', 'paymentStatus', 'adminNotes', 'updatedAt'
+        ]);
+    }
+
+    function isValidOrderTrackingCreate(data) {
+      return data.keys().hasAll([
+        'orderId', 'phoneKey', 'customerName', 'serviceName', 'servicePrice', 'discountAmount',
+        'finalAmount', 'paymentStatus', 'status', 'deliveryStatus', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'orderId', 'phoneKey', 'customerName', 'maskedMobile', 'serviceName', 'categoryId', 'serviceCategory',
+        'servicePrice', 'discountAmount', 'finalAmount', 'designSize', 'language', 'requirements',
+        'paymentStatus', 'status', 'deliveryStatus', 'createdAt', 'updatedAt'
+      ]) &&
+      data.orderId is string && data.orderId.size() >= 6 && data.orderId.size() <= 32 && data.orderId.matches('^[A-Z0-9\\-]+$') &&
+      isValidTrackingKey(data.phoneKey) &&
+      data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+      (!('maskedMobile' in data.keys()) || (data.maskedMobile is string && data.maskedMobile.size() >= 6 && data.maskedMobile.size() <= 24)) &&
+      data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 120 &&
+      (!('categoryId' in data.keys()) || (data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 80)) &&
+      (!('serviceCategory' in data.keys()) || (data.serviceCategory is string && data.serviceCategory.size() >= 1 && data.serviceCategory.size() <= 80)) &&
+      data.servicePrice is number && data.servicePrice >= 0 && data.servicePrice <= 1000000 &&
+      data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 1000000 &&
+      data.finalAmount is number && data.finalAmount >= 0 && data.finalAmount <= 1000000 &&
+      (!('designSize' in data.keys()) || (data.designSize is string && data.designSize.size() >= 1 && data.designSize.size() <= 100)) &&
+      (!('language' in data.keys()) || (data.language is string && data.language in ['Gujarati', 'Hindi', 'English'])) &&
+      (!('requirements' in data.keys()) || (data.requirements is string && data.requirements.size() <= 3000)) &&
+      data.paymentStatus is string && (
+        (data.paymentStatus == 'PAYMENT VERIFICATION PENDING' && data.status == 'Pending') ||
+        (data.paymentStatus == 'PAYMENT VERIFIED' && data.status == 'In Progress')
+      ) &&
+      data.deliveryStatus is string && data.deliveryStatus.size() >= 1 && data.deliveryStatus.size() <= 120 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidOrderTrackingAdminUpdate(data) {
+      return data.orderId == existing().orderId &&
+        data.createdAt == existing().createdAt &&
+        data.updatedAt is timestamp &&
+        data.status is string && isValidOrderStatus(data.status) &&
+        data.deliveryStatus is string && data.deliveryStatus.size() >= 1 && data.deliveryStatus.size() <= 120 &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+        (!('maskedMobile' in data.keys()) || (data.maskedMobile is string && data.maskedMobile.size() >= 6 && data.maskedMobile.size() <= 24)) &&
+        data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 120 &&
+        (!('categoryId' in data.keys()) || (data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 80)) &&
+        (!('serviceCategory' in data.keys()) || (data.serviceCategory is string && data.serviceCategory.size() >= 1 && data.serviceCategory.size() <= 80)) &&
+        data.servicePrice is number && data.servicePrice >= 0 && data.servicePrice <= 1000000 &&
+        data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 1000000 &&
+        data.finalAmount is number && data.finalAmount >= 0 && data.finalAmount <= 1000000 &&
+        (!('designSize' in data.keys()) || (data.designSize is string && data.designSize.size() >= 1 && data.designSize.size() <= 100)) &&
+        (!('language' in data.keys()) || (data.language is string && data.language in ['Gujarati', 'Hindi', 'English'])) &&
+        (!('requirements' in data.keys()) || (data.requirements is string && data.requirements.size() <= 3000)) &&
+        (!('phoneKey' in data.keys()) || isValidTrackingKey(data.phoneKey)) &&
+        (!('paymentStatus' in data.keys()) || (data.paymentStatus is string && isValidPaymentStatus(data.paymentStatus))) &&
+        data.diff(existing()).affectedKeys().hasOnly([
+          'customerName', 'maskedMobile', 'phoneKey',
+          'serviceName', 'categoryId', 'serviceCategory', 'servicePrice', 'discountAmount', 'finalAmount',
+          'designSize', 'language', 'requirements',
+          'status', 'paymentStatus', 'deliveryStatus', 'updatedAt'
+        ]);
+    }
+
+    function isValidOrderIdIndexCreate(orderIdKey, data) {
+      return data.keys().hasAll(['orderIdKey', 'trackingKey', 'updatedAt']) &&
+        data.keys().hasOnly(['orderIdKey', 'trackingKey', 'updatedAt']) &&
+        data.orderIdKey == orderIdKey &&
+        isValidTrackingKey(data.orderIdKey) &&
+        isValidTrackingKey(data.trackingKey) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPhoneIndexCreate(phoneKey, data) {
+      return data.keys().hasAll(['phoneKey', 'trackingKeys', 'updatedAt']) &&
+        data.keys().hasOnly(['phoneKey', 'trackingKeys', 'updatedAt']) &&
+        data.phoneKey == phoneKey &&
+        isValidTrackingKey(data.phoneKey) &&
+        data.trackingKeys is list &&
+        data.trackingKeys.size() == 1 &&
+        isValidTrackingKey(data.trackingKeys[0]) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPhoneIndexCustomerAppend(phoneKey, data) {
+      return data.keys().hasAll(['phoneKey', 'trackingKeys', 'updatedAt']) &&
+        data.keys().hasOnly(['phoneKey', 'trackingKeys', 'updatedAt']) &&
+        data.phoneKey == phoneKey &&
+        data.phoneKey == existing().phoneKey &&
+        data.trackingKeys is list &&
+        data.trackingKeys.size() >= 1 &&
+        data.trackingKeys.size() <= 50 &&
+        data.trackingKeys.size() <= existing().trackingKeys.size() + 1 &&
+        data.trackingKeys.hasAll(existing().trackingKeys) &&
+        isValidTrackingKey(data.trackingKeys[data.trackingKeys.size() - 1]) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll([
+        'brandName', 'logoUrl', 'whatsappNumber', 'instagramUrl', 'contactEmail',
+        'contactPhone', 'contactAddress', 'websiteDescription', 'paymentQrUrl',
+        'upiId', 'bannerTitle', 'bannerSubtitle', 'bannerImageUrl', 'menuVisibility', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'brandName', 'logoUrl', 'ownerName', 'ownerEmail', 'ownerProfilePhotoUrl', 'mediaBackups',
+        'whatsappNumber', 'whatsappCommunityUrl', 'instagramUrl', 'contactEmail',
+        'contactPhone', 'contactAddress', 'websiteDescription', 'paymentQrUrl',
+        'upiId', 'razorpayEnabled', 'razorpayKeyId', 'razorpayMerchantName',
+        'addFundsEnabled', 'addFundsMinAmount', 'addFundsMaxAmount',
+        'discountPercent', 'discountFlat', 'discountLabel',
+        'bannerTitle', 'bannerSubtitle', 'bannerImageUrl',
+        'sliderImages', 'galleryImages', 'sectionPhotos',
+        'categories', 'videoEditingSeeded', 'defaultPricesSeeded', 'menuVisibility', 'updatedAt'
+      ]) &&
+      data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 80 &&
+      data.logoUrl is string && data.logoUrl.size() <= 1000 &&
+      (!('ownerName' in data.keys()) || (data.ownerName is string && data.ownerName.size() <= 80)) &&
+      (!('ownerEmail' in data.keys()) || (data.ownerEmail is string && data.ownerEmail.size() <= 150)) &&
+      (!('ownerProfilePhotoUrl' in data.keys()) || (data.ownerProfilePhotoUrl is string && data.ownerProfilePhotoUrl.size() <= 1000)) &&
+      (!('mediaBackups' in data.keys()) || (data.mediaBackups is map && data.mediaBackups.size() <= 30)) &&
+      data.whatsappNumber is string && data.whatsappNumber.size() >= 8 && data.whatsappNumber.size() <= 20 &&
+      (!('whatsappCommunityUrl' in data.keys()) || (data.whatsappCommunityUrl is string && data.whatsappCommunityUrl.size() <= 500)) &&
+      data.instagramUrl is string && data.instagramUrl.size() <= 300 &&
+      data.contactEmail is string && data.contactEmail.size() <= 120 &&
+      data.contactPhone is string && data.contactPhone.size() <= 100 &&
+      data.contactAddress is string && data.contactAddress.size() <= 250 &&
+      data.websiteDescription is string && data.websiteDescription.size() >= 1 && data.websiteDescription.size() <= 600 &&
+      data.paymentQrUrl is string && data.paymentQrUrl.size() <= 1000 &&
+      data.upiId is string && data.upiId.size() <= 100 &&
+      (!('razorpayEnabled' in data.keys()) || data.razorpayEnabled is bool) &&
+      (!('razorpayKeyId' in data.keys()) || (data.razorpayKeyId is string && data.razorpayKeyId.size() <= 100)) &&
+      (!('razorpayMerchantName' in data.keys()) || (data.razorpayMerchantName is string && data.razorpayMerchantName.size() <= 100)) &&
+      (!('addFundsEnabled' in data.keys()) || data.addFundsEnabled is bool) &&
+      (!('addFundsMinAmount' in data.keys()) || (data.addFundsMinAmount is number && data.addFundsMinAmount >= 1 && data.addFundsMinAmount <= 100000)) &&
+      (!('addFundsMaxAmount' in data.keys()) || (data.addFundsMaxAmount is number && data.addFundsMaxAmount >= 1 && data.addFundsMaxAmount <= 1000000)) &&
+      (!('discountPercent' in data.keys()) || (data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 90)) &&
+      (!('discountFlat' in data.keys()) || (data.discountFlat is number && data.discountFlat >= 0 && data.discountFlat <= 100000)) &&
+      (!('discountLabel' in data.keys()) || (data.discountLabel is string && data.discountLabel.size() <= 80)) &&
+      data.bannerTitle is string && data.bannerTitle.size() >= 1 && data.bannerTitle.size() <= 120 &&
+      data.bannerSubtitle is string && data.bannerSubtitle.size() >= 1 && data.bannerSubtitle.size() <= 200 &&
+      data.bannerImageUrl is string && data.bannerImageUrl.size() <= 1000 &&
+      (!('sliderImages' in data.keys()) || (
+        data.sliderImages is list &&
+        data.sliderImages.size() <= 20 &&
+        (data.sliderImages.size() == 0 || (
+          data.sliderImages[0] is map &&
+          data.sliderImages[0].keys().hasOnly(['id', 'title', 'subtitle', 'imageUrl', 'linkUrl', 'enabled', 'displayOrder']) &&
+          data.sliderImages[0].imageUrl is string && data.sliderImages[0].imageUrl.size() <= 1000
+        ))
+      )) &&
+      (!('galleryImages' in data.keys()) || (
+        data.galleryImages is list &&
+        data.galleryImages.size() <= 60 &&
+        (data.galleryImages.size() == 0 || (
+          data.galleryImages[0] is map &&
+          data.galleryImages[0].keys().hasOnly(['id', 'title', 'category', 'imageUrl', 'enabled', 'displayOrder']) &&
+          data.galleryImages[0].imageUrl is string && data.galleryImages[0].imageUrl.size() <= 1000
+        ))
+      )) &&
+      (!('sectionPhotos' in data.keys()) || (
+        data.sectionPhotos is map &&
+        data.sectionPhotos.keys().hasOnly(['aboutImageUrl', 'whatsappBannerUrl', 'categoryFallbackUrl']) &&
+        (!('aboutImageUrl' in data.sectionPhotos.keys()) || (data.sectionPhotos.aboutImageUrl is string && data.sectionPhotos.aboutImageUrl.size() <= 1000)) &&
+        (!('whatsappBannerUrl' in data.sectionPhotos.keys()) || (data.sectionPhotos.whatsappBannerUrl is string && data.sectionPhotos.whatsappBannerUrl.size() <= 1000)) &&
+        (!('categoryFallbackUrl' in data.sectionPhotos.keys()) || (data.sectionPhotos.categoryFallbackUrl is string && data.sectionPhotos.categoryFallbackUrl.size() <= 1000))
+      )) &&
+      (!('categories' in data.keys()) || (
+        data.categories is list &&
+        data.categories.size() <= 10 &&
+        (data.categories.size() == 0 || isValidCategoryConfig(data.categories[0]))
+      )) &&
+      (!('videoEditingSeeded' in data.keys()) || data.videoEditingSeeded is bool) &&
+      (!('defaultPricesSeeded' in data.keys()) || data.defaultPricesSeeded is bool) &&
+      data.menuVisibility is map &&
+      data.menuVisibility.size() <= 25 &&
+      data.menuVisibility.keys().hasOnly([
+        'home', 'allServices', 'orders', 'addFunds', 'about', 'contact',
+        'whatsapp', 'paymentInfo', 'terms', 'privacy', 'refund', 'admin',
+        'socialMedia', 'business', 'invitation', 'shraddhanjali', 'festival', 'special'
+      ]) &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'addedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'addedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+        data.addedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'title', 'message', 'date', 'enabled']) &&
+        data.keys().hasOnly(['id', 'title', 'message', 'date', 'enabled', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 5000 &&
+        data.date is string && data.date.size() >= 1 && data.date.size() <= 30 &&
+        data.enabled is bool &&
+        (!('createdAt' in data.keys()) || data.createdAt is timestamp);
+    }
+
+    function isValidDemoGalleryItem(data) {
+      return data.keys().hasAll([
+        'id', 'mediaType', 'mediaUrl', 'title', 'description',
+        'category', 'enabled', 'displayOrder', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'id', 'mediaType', 'mediaUrl', 'thumbnailUrl', 'title', 'description',
+        'category', 'enabled', 'displayOrder', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.mediaType in ['photo', 'video'] &&
+      data.mediaUrl is string && data.mediaUrl.size() >= 1 && data.mediaUrl.size() <= 1000 &&
+      (!('thumbnailUrl' in data.keys()) || (data.thumbnailUrl is string && data.thumbnailUrl.size() <= 1000)) &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+      data.description is string && data.description.size() <= 500 &&
+      data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+      data.enabled is bool &&
+      data.displayOrder is number && data.displayOrder >= 0 && data.displayOrder <= 10000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // Admin role directory helper continues below
+
+    // Connection test document for startup verification
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // Public catalog of design services (Admin-editable)
+    match /services/{serviceId} {
+      allow get, list: if true;
+      allow create: if isAdmin() && isValidId(serviceId) && isValidService(incoming()) &&
+                    incoming().id == serviceId && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(serviceId) && isValidService(incoming()) &&
+                    incoming().id == serviceId && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(serviceId);
+    }
+
+    // Private customer orders (Admin read/update/delete; public create tied to tracking & phone index)
+    match /orders/{orderDocId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(orderDocId) && isValidOrderCreate(incoming()) &&
+                    incoming().createdAt == request.time &&
+                    incoming().updatedAt == request.time &&
+                    existsAfter(/databases/$(database)/documents/order_tracking/$(incoming().trackingKey)) &&
+                    getAfter(/databases/$(database)/documents/order_tracking/$(incoming().trackingKey)).data.orderId == incoming().orderId &&
+                    existsAfter(/databases/$(database)/documents/phone_indexes/$(incoming().phoneKey));
+      allow update: if isAdmin() && isValidId(orderDocId) &&
+                    incoming().updatedAt == request.time &&
+                    isValidOrderAdminUpdate(incoming());
+      allow delete: if isAdmin() && isValidId(orderDocId);
+    }
+
+    // Sanitized order tracking records keyed by SHA-256(orderId:mobileLast10)
+    match /order_tracking/{trackingKey} {
+      allow get: if isValidTrackingKey(trackingKey);
+      allow list: if false;
+      allow create: if isValidTrackingKey(trackingKey) && isValidOrderTrackingCreate(incoming()) &&
+                    incoming().createdAt == request.time &&
+                    incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidTrackingKey(trackingKey) &&
+                    incoming().updatedAt == request.time &&
+                    isValidOrderTrackingAdminUpdate(incoming());
+      allow delete: if isAdmin() && isValidTrackingKey(trackingKey);
+    }
+
+    // Hashed Order ID index for Live Order Tracking search (list forbidden, direct get by SHA-256 key)
+    match /order_id_indexes/{orderIdKey} {
+      allow get: if isValidTrackingKey(orderIdKey);
+      allow list: if false;
+      allow create: if isValidTrackingKey(orderIdKey) &&
+                    isValidOrderIdIndexCreate(orderIdKey, incoming()) &&
+                    incoming().updatedAt == request.time &&
+                    existsAfter(/databases/$(database)/documents/order_tracking/$(incoming().trackingKey));
+      allow update: if isAdmin() && isValidTrackingKey(orderIdKey) &&
+                    incoming().updatedAt == request.time &&
+                    isValidOrderIdIndexCreate(orderIdKey, incoming());
+      allow delete: if isAdmin() && isValidTrackingKey(orderIdKey);
+    }
+
+    // Hashed mobile index for real-time My Orders view (append-only for customers, no list)
+    match /phone_indexes/{phoneKey} {
+      allow get: if isValidTrackingKey(phoneKey);
+      allow list: if false;
+      allow create: if isValidTrackingKey(phoneKey) &&
+                    isValidPhoneIndexCreate(phoneKey, incoming()) &&
+                    incoming().updatedAt == request.time;
+      allow update: if isValidTrackingKey(phoneKey) &&
+                    incoming().updatedAt == request.time && (
+                      isValidPhoneIndexCustomerAppend(phoneKey, incoming()) ||
+                      (isAdmin() &&
+                        incoming().keys().hasAll(['phoneKey', 'trackingKeys', 'updatedAt']) &&
+                        incoming().keys().hasOnly(['phoneKey', 'trackingKeys', 'updatedAt']) &&
+                        incoming().phoneKey == phoneKey &&
+                        incoming().trackingKeys is list &&
+                        incoming().trackingKeys.size() <= 100)
+                    );
+      allow delete: if isAdmin() && isValidTrackingKey(phoneKey);
+    }
+
+    // Studio announcements and notifications (Public read, Admin write)
+    match /notifications/{notificationId} {
+      allow get, list: if true;
+      allow create: if isAdmin() && isValidId(notificationId) && isValidNotification(incoming()) &&
+                    incoming().id == notificationId;
+      allow update: if isAdmin() && isValidId(notificationId) && isValidNotification(incoming()) &&
+                    incoming().id == notificationId;
+      allow delete: if isAdmin() && isValidId(notificationId);
+    }
+
+    // Public Demo Gallery (Photos & MP4 Videos; Public read, Admin write/delete)
+    match /demo_gallery/{itemId} {
+      allow get, list: if true;
+      allow create: if isAdmin() && isValidId(itemId) && isValidDemoGalleryItem(incoming()) &&
+                    incoming().id == itemId &&
+                    incoming().createdAt == request.time &&
+                    incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(itemId) && isValidDemoGalleryItem(incoming()) &&
+                    incoming().id == itemId &&
+                    incoming().createdAt == existing().createdAt &&
+                    incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    // Website settings (/settings/site)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if false;
+      allow create: if isAdmin() && settingId == 'site' && isValidSiteSettings(incoming()) &&
+                    incoming().updatedAt == request.time;
+      allow update: if isAdmin() && settingId == 'site' && isValidSiteSettings(incoming()) &&
+                    incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Admin role directory
+    match /admins/{uid} {
+      allow get: if isAdmin() || (isVerified() && request.auth.uid == uid);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(uid) && isValidAdminUser(incoming()) &&
+                            incoming().uid == uid && incoming().addedAt == request.time;
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+  }
+}

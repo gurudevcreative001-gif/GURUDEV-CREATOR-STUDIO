@@ -1,0 +1,1907 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Camera,
+  Check,
+  Edit3,
+  Eye,
+  EyeOff,
+  Percent,
+  Plus,
+  RotateCcw,
+  Save,
+  Search,
+  Tag,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { useLoading } from '../../context/LoadingContext';
+import { SEED_SERVICES } from '../../data/seedCatalog';
+import {
+  batchUpdateServiceOffers,
+  deleteServiceItem,
+  reorderServices,
+  resetCatalogToDefaultPrices,
+  updateSiteSettings,
+  upsertService,
+} from '../../services/firebaseService';
+import type {
+  OfferStatus,
+  ServiceDiscountType,
+  ServiceIconKey,
+  ServiceItem,
+  SiteSettings,
+} from '../../types/design';
+import { resolveAssetUrl } from '../../utils/assetUrl';
+import {
+  MAX_CUSTOM_SERVICES,
+  countServicesByCategory,
+  getCustomAddedServiceCount,
+  hasDuplicateServiceInCategory,
+  normalizeCategoryConfigList,
+  PLATFORM_CATEGORY_IDS,
+  resolveServiceCategoryId,
+} from '../../utils/categoryUtils';
+import { uploadAdminWebsitePhoto } from '../../utils/mediaUpload';
+import { formatPriceINR } from '../../utils/orderUtils';
+import {
+  calculateServicePricing,
+  normalizeServiceDiscountFields,
+  validateServicePricingInput,
+} from '../../utils/pricing';
+import {
+  getServiceGalleryPhotos,
+  syncServicePhotosAndCover,
+} from '../../utils/serviceDetailsUtils';
+import { CategoryLogo } from '../CategoryLogo';
+import { BouncingDots } from '../Loaders';
+import { inferServiceIconKey, SERVICE_ICON_OPTIONS, ServiceIcon } from '../ServiceIcon';
+
+interface AdminServicesPanelProps {
+  services: ServiceItem[];
+  settings?: SiteSettings;
+  mode: 'services' | 'prices' | 'deals';
+}
+
+interface BulkPriceDraft {
+  price: string;
+  offerEnabled: boolean;
+  discountType: ServiceDiscountType;
+  discountValue: string;
+  customOfferPrice: string;
+  offerStartDate: string;
+  offerEndDate: string;
+}
+
+function getOfferStatusBadgeClass(status: OfferStatus): string {
+  switch (status) {
+    case 'active':
+      return 'bg-[#41D181] text-[#000000] border-[#2EBB6C]';
+    case 'scheduled':
+      return 'bg-[#ACC0ED]/45 text-[#000000] border-[#4975B9]/40';
+    case 'expired':
+      return 'bg-rose-50 text-rose-700 border-rose-200';
+    default:
+      return 'bg-[#ACC0ED]/25 text-[#000000]/70 border-[#ACC0ED]';
+  }
+}
+
+export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
+  services,
+  settings,
+  mode,
+}) => {
+  const { withLoading } = useLoading();
+  const [editingService, setEditingService] = useState<ServiceItem | null>(null);
+  const [modalPriceInput, setModalPriceInput] = useState('150');
+  const [modalDiscountInput, setModalDiscountInput] = useState('0');
+  const [modalCustomOfferInput, setModalCustomOfferInput] = useState('');
+  const [isNew, setIsNew] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [reordering, setReordering] = useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [serviceSearch, setServiceSearch] = useState('');
+  const [serviceImageUploadPct, setServiceImageUploadPct] = useState(0);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [imageUploadError, setImageUploadError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Storewide deals state (used in mode === 'deals')
+  const [discountPercent, setDiscountPercent] = useState<number>(settings?.discountPercent ?? 0);
+  const [discountFlat, setDiscountFlat] = useState<number>(settings?.discountFlat ?? 0);
+  const [discountLabel, setDiscountLabel] = useState<string>(settings?.discountLabel || '');
+
+  useEffect(() => {
+    setDiscountPercent(settings?.discountPercent ?? 0);
+    setDiscountFlat(settings?.discountFlat ?? 0);
+    setDiscountLabel(settings?.discountLabel || '');
+  }, [settings?.discountPercent, settings?.discountFlat, settings?.discountLabel]);
+
+  // Bulk Price & Discount editor local state
+  const [bulkEdits, setBulkEdits] = useState<Record<string, BulkPriceDraft>>({});
+
+  const liveCategories = useMemo(
+    () => normalizeCategoryConfigList(settings?.categories),
+    [settings?.categories]
+  );
+
+  const seedServiceIds = useMemo(() => new Set(SEED_SERVICES.map((s) => s.id)), []);
+  const customAddedCount = useMemo(
+    () => getCustomAddedServiceCount(services, seedServiceIds),
+    [services, seedServiceIds]
+  );
+  const isAtCustomServiceLimit = customAddedCount >= MAX_CUSTOM_SERVICES;
+  const serviceCountsByCategory = useMemo(
+    () => countServicesByCategory(services, liveCategories),
+    [services, liveCategories]
+  );
+
+  const isVideoEditingSelected =
+    mode === 'services' && categoryFilter === PLATFORM_CATEGORY_IDS.VIDEO_EDITING;
+
+  const sortedServices = useMemo(() => {
+    const allSorted = [...services].sort((a, b) => a.displayOrder - b.displayOrder);
+    const q = serviceSearch.trim().toLowerCase();
+    return allSorted.filter((svc) => {
+      if (mode === 'services' && categoryFilter !== 'ALL') {
+        if (resolveServiceCategoryId(svc, liveCategories) !== categoryFilter) {
+          return false;
+        }
+      }
+      if (q) {
+        const matchName = svc.name.toLowerCase().includes(q);
+        const matchCat = (svc.category || '').toLowerCase().includes(q);
+        if (!matchName && !matchCat) return false;
+      }
+      return true;
+    });
+  }, [services, mode, categoryFilter, serviceSearch, liveCategories]);
+
+  const videoEditingCategory = useMemo(
+    () => liveCategories.find((c) => c.id === PLATFORM_CATEGORY_IDS.VIDEO_EDITING) || null,
+    [liveCategories]
+  );
+
+  const getDraftForService = (svc: ServiceItem): BulkPriceDraft => {
+    const existing = bulkEdits[svc.id];
+    if (existing) return existing;
+    const norm = normalizeServiceDiscountFields(svc);
+    return {
+      price: String(norm.price),
+      offerEnabled: norm.offerEnabled,
+      discountType: norm.discountType,
+      discountValue: String(norm.discountValue),
+      customOfferPrice: norm.customOfferPrice === null ? '' : String(norm.customOfferPrice),
+      offerStartDate: norm.offerStartDate,
+      offerEndDate: norm.offerEndDate,
+    };
+  };
+
+  const updateBulkDraft = (svc: ServiceItem, patch: Partial<BulkPriceDraft>) => {
+    setBulkEdits((prev) => ({
+      ...prev,
+      [svc.id]: {
+        ...(prev[svc.id] || getDraftForService(svc)),
+        ...patch,
+      },
+    }));
+  };
+
+  const openNewService = () => {
+    if (isAtCustomServiceLimit) {
+      setFeedback({
+        type: 'error',
+        text: `Maximum limit of ${MAX_CUSTOM_SERVICES} custom added products/services reached. Edit or delete an existing custom item first.`,
+      });
+      return;
+    }
+    const maxOrder = services.reduce((acc, s) => Math.max(acc, s.displayOrder || 0), 0);
+    const nextOrder = maxOrder + 1;
+    const defaultCat =
+      (categoryFilter !== 'ALL' && liveCategories.find((c) => c.id === categoryFilter)) ||
+      liveCategories[0];
+    setIsNew(true);
+    setModalPriceInput('150');
+    setModalDiscountInput('0');
+    setModalCustomOfferInput('');
+    setServiceImageUploadPct(0);
+    setIsUploadingImage(false);
+    setImageUploadError(null);
+    setEditingService({
+      id: `custom-service-${Date.now().toString(36)}`,
+      name: '',
+      categoryId: defaultCat?.id || 'cat-other-designing',
+      category: defaultCat?.name || 'Other Designing Services',
+      iconKey: isVideoEditingSelected ? 'video' : 'design',
+      price: 150,
+      discountType: 'none',
+      discountValue: 0,
+      customOfferPrice: null,
+      offerEnabled: false,
+      offerStartDate: '',
+      offerEndDate: '',
+      description: '',
+      imageUrl: '',
+      enabled: true,
+      isActive: true,
+      status: 'active',
+      displayOrder: nextOrder,
+      turnaround: '24 hrs',
+      deliverables: isVideoEditingSelected
+        ? ['Full HD MP4 Export', '2 Free Revisions']
+        : ['High-Res PNG + PDF', '2 Free Revisions'],
+    });
+    setFeedback(null);
+  };
+
+  const openEditService = (svc: ServiceItem) => {
+    const resolvedCatId = resolveServiceCategoryId(svc, liveCategories);
+    const matchedCat = liveCategories.find((c) => c.id === resolvedCatId);
+    const norm = normalizeServiceDiscountFields(svc);
+    const galleryPhotos = getServiceGalleryPhotos(svc);
+    setIsNew(false);
+    setModalPriceInput(String(norm.price));
+    setModalDiscountInput(String(norm.discountValue));
+    setModalCustomOfferInput(norm.customOfferPrice === null ? '' : String(norm.customOfferPrice));
+    setServiceImageUploadPct(0);
+    setIsUploadingImage(false);
+    setImageUploadError(null);
+    setEditingService({
+      ...svc,
+      categoryId: resolvedCatId,
+      category: matchedCat?.name || svc.category,
+      iconKey: inferServiceIconKey(svc),
+      photos: galleryPhotos,
+      imageUrl: galleryPhotos[0] || '',
+      status: svc.enabled ? 'active' : 'inactive',
+      ...norm,
+    });
+    setFeedback(null);
+  };
+
+
+  const handleSaveService = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingService) return;
+    if (isUploadingImage) {
+      setFeedback({
+        type: 'error',
+        text: 'Photo upload is in progress. Please wait for it to reach 100% before saving.',
+      });
+      return;
+    }
+    if (isNew && isAtCustomServiceLimit) {
+      setFeedback({
+        type: 'error',
+        text: `Maximum limit of ${MAX_CUSTOM_SERVICES} custom added products/services reached.`,
+      });
+      return;
+    }
+    if (!editingService.name.trim() || !editingService.description.trim()) {
+      setFeedback({ type: 'error', text: 'Service name and description are required.' });
+      return;
+    }
+
+    const resolvedCatId =
+      editingService.categoryId || resolveServiceCategoryId(editingService, liveCategories);
+    if (
+      hasDuplicateServiceInCategory(
+        services,
+        editingService.name,
+        resolvedCatId,
+        liveCategories,
+        isNew ? undefined : editingService.id
+      )
+    ) {
+      setFeedback({
+        type: 'error',
+        text: 'A service with this name already exists in the selected category.',
+      });
+      return;
+    }
+
+    const validation = validateServicePricingInput({
+      serviceName: editingService.name,
+      price: modalPriceInput,
+      offerEnabled: editingService.offerEnabled,
+      discountType: editingService.discountType,
+      discountValue: modalDiscountInput,
+      customOfferPrice: modalCustomOfferInput === '' ? null : modalCustomOfferInput,
+      offerStartDate: editingService.offerStartDate,
+      offerEndDate: editingService.offerEndDate,
+    });
+    if (!validation.valid) {
+      setFeedback({
+        type: 'error',
+        text: validation.firstError || 'Please enter a valid price and discount.',
+      });
+      return;
+    }
+
+    const matchedCat = liveCategories.find((c) => c.id === resolvedCatId);
+
+    setSaving(true);
+    try {
+      await withLoading(async () => {
+        const normalized = normalizeServiceDiscountFields({
+          price: Number(modalPriceInput),
+          offerEnabled: editingService.offerEnabled,
+          discountType: editingService.discountType,
+          discountValue: Number(modalDiscountInput) || 0,
+          customOfferPrice: modalCustomOfferInput === '' ? null : Number(modalCustomOfferInput),
+          offerStartDate: editingService.offerStartDate,
+          offerEndDate: editingService.offerEndDate,
+        });
+        await upsertService(
+          {
+            ...editingService,
+            categoryId: resolvedCatId,
+            category: matchedCat?.name || editingService.category,
+            isActive: Boolean(editingService.enabled),
+            status: editingService.enabled ? 'active' : 'inactive',
+            ...normalized,
+            originalPrice: normalized.price,
+          },
+          liveCategories
+        );
+        setEditingService(null);
+        setFeedback({
+          type: 'success',
+          text: 'Product / service saved and synchronized live across website.',
+        });
+      }, 'Saving product/service...');
+    } catch {
+      setFeedback({ type: 'error', text: 'Failed to save service.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleEnabled = async (svc: ServiceItem) => {
+    const nextEnabled = !svc.enabled;
+    setFeedback(null);
+    try {
+      await withLoading(
+        () =>
+          upsertService(
+            {
+              ...svc,
+              enabled: nextEnabled,
+              isActive: nextEnabled,
+              status: nextEnabled ? 'active' : 'inactive',
+            },
+            liveCategories
+          ),
+        'Updating service status...'
+      );
+      setFeedback({
+        type: 'success',
+        text: `"${svc.name}" is now ${nextEnabled ? 'Active' : 'Inactive'}.`,
+      });
+    } catch {
+      setFeedback({ type: 'error', text: `Failed to update status for "${svc.name}".` });
+    }
+  };
+
+  const handleToggleVideoEditingVisibility = async () => {
+    if (!settings) return;
+    const nextEnabled = !(videoEditingCategory?.enabled !== false);
+    const nextCategories = liveCategories.map((cat) =>
+      cat.id === PLATFORM_CATEGORY_IDS.VIDEO_EDITING ? { ...cat, enabled: nextEnabled } : cat
+    );
+    setSaving(true);
+    try {
+      await withLoading(async () => {
+        await updateSiteSettings({
+          ...settings,
+          categories: nextCategories,
+        });
+        setFeedback({
+          type: 'success',
+          text: nextEnabled
+            ? 'Video Editing Services card is now VISIBLE on the Home Screen.'
+            : 'Video Editing Services card is now HIDDEN from the Home Screen.',
+        });
+      }, 'Updating visibility...');
+    } catch {
+      setFeedback({ type: 'error', text: 'Failed to update Home Screen visibility.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleMoveService = async (index: number, direction: -1 | 1) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= sortedServices.length || reordering) return;
+    const moved = sortedServices[index];
+    const swapPartner = sortedServices[targetIdx];
+    const fullSorted = [...services].sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
+    const fullIdxA = fullSorted.findIndex((s) => s.id === moved.id);
+    const fullIdxB = fullSorted.findIndex((s) => s.id === swapPartner.id);
+    if (fullIdxA < 0 || fullIdxB < 0) return;
+
+    const reordered = [...fullSorted];
+    [reordered[fullIdxA], reordered[fullIdxB]] = [reordered[fullIdxB], reordered[fullIdxA]];
+
+    setReordering(true);
+    try {
+      await withLoading(() => reorderServices(reordered), 'Reordering services...');
+      setFeedback({
+        type: 'success',
+        text: `Moved "${moved.name}" to position #${targetIdx + 1}.`,
+      });
+    } catch {
+      setFeedback({ type: 'error', text: 'Could not reorder services right now.' });
+    } finally {
+      setReordering(false);
+    }
+  };
+
+  const handleDeleteService = async (svc: ServiceItem) => {
+    setFeedback(null);
+    try {
+      await withLoading(async () => {
+        await deleteServiceItem(svc.id);
+        setFeedback({ type: 'success', text: `Deleted "${svc.name}".` });
+      }, 'Deleting service...');
+    } catch {
+      setFeedback({ type: 'error', text: `Failed to delete "${svc.name}".` });
+    }
+  };
+
+  const handleSaveStorewideOffer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settings) return;
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await withLoading(async () => {
+        await updateSiteSettings({
+          ...settings,
+          discountPercent: Math.max(0, Math.min(90, Math.round(Number(discountPercent) || 0))),
+          discountFlat: Math.max(0, Math.min(100000, Math.round(Number(discountFlat) || 0))),
+          discountLabel: discountLabel.trim().slice(0, 80),
+        });
+        setFeedback({
+          type: 'success',
+          text: 'Storewide promotional deal saved and synced across the website.',
+        });
+      }, 'Saving promotional offer...');
+    } catch {
+      setFeedback({ type: 'error', text: 'Failed to update promotional offer.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveAllPricesOrDeals = async () => {
+    const changedServices: ServiceItem[] = [];
+    for (const svc of sortedServices) {
+      const draft = bulkEdits[svc.id];
+      if (!draft) continue;
+
+      const validation = validateServicePricingInput({
+        serviceName: svc.name,
+        price: draft.price,
+        offerEnabled: draft.offerEnabled,
+        discountType: draft.discountType,
+        discountValue: draft.discountValue,
+        customOfferPrice: draft.customOfferPrice === '' ? null : draft.customOfferPrice,
+        offerStartDate: draft.offerStartDate,
+        offerEndDate: draft.offerEndDate,
+      });
+      if (!validation.valid) {
+        setFeedback({
+          type: 'error',
+          text: validation.firstError || `Invalid pricing on "${svc.name}".`,
+        });
+        return;
+      }
+
+      const nextNorm = normalizeServiceDiscountFields({
+        price: Number(draft.price),
+        offerEnabled: draft.offerEnabled,
+        discountType: draft.discountType,
+        discountValue: Number(draft.discountValue) || 0,
+        customOfferPrice:
+          draft.customOfferPrice === '' ? null : Number(draft.customOfferPrice),
+        offerStartDate: draft.offerStartDate,
+        offerEndDate: draft.offerEndDate,
+      });
+      const prevNorm = normalizeServiceDiscountFields(svc);
+      if (JSON.stringify(nextNorm) !== JSON.stringify(prevNorm)) {
+        changedServices.push({
+          ...svc,
+          ...nextNorm,
+          originalPrice: nextNorm.price,
+        });
+      }
+    }
+
+    if (changedServices.length === 0) {
+      setFeedback({ type: 'error', text: 'No price or offer changes detected.' });
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await withLoading(async () => {
+        await batchUpdateServiceOffers(changedServices, liveCategories);
+        setBulkEdits({});
+        setFeedback({
+          type: 'success',
+          text: `Synchronized ${changedServices.length} updates across the entire website.`,
+        });
+      }, 'Syncing prices & offers...');
+    } catch {
+      setFeedback({ type: 'error', text: 'Failed to save price & offer changes.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleConfirmResetDefaultPrices = async () => {
+    setSaving(true);
+    try {
+      await withLoading(async () => {
+        const count = await resetCatalogToDefaultPrices(services);
+        setBulkEdits({});
+        setResetConfirmOpen(false);
+        setFeedback({
+          type: 'success',
+          text: `Reset ${count} catalog services to default ₹150–₹800 prices in Firestore.`,
+        });
+      }, 'Resetting default prices...');
+    } catch {
+      setFeedback({ type: 'error', text: 'Failed to reset catalog prices.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const modalPricingPreview = editingService
+    ? calculateServicePricing(
+        {
+          ...editingService,
+          price: Number(modalPriceInput) || 0,
+          discountValue: Number(modalDiscountInput) || 0,
+          customOfferPrice:
+            modalCustomOfferInput === '' ? null : Number(modalCustomOfferInput) || 0,
+        },
+        settings
+      )
+    : null;
+
+  // ==========================================================
+  // MODE: MANAGE PRICES OR MANAGE DEALS / OFFERS
+  // ==========================================================
+  if (mode === 'prices' || mode === 'deals') {
+    const isDealsMode = mode === 'deals';
+    return (
+      <div className="space-y-5">
+        {isDealsMode && settings && (
+          <form onSubmit={handleSaveStorewideOffer} className="bg-white border border-[#ACC0ED] rounded-2xl p-5 space-y-4 shadow-[0_4px_20px_rgba(18,27,48,0.08)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2 text-[#4975B9] text-xs font-bold uppercase tracking-wider mb-1">
+                  <Percent className="w-4 h-4" aria-hidden="true" />
+                  <span>Storewide Promotional Deal</span>
+                </div>
+                <h3 className="font-display font-bold text-xl text-[#000000]">
+                  Manage Deals &amp; Promotional Offers
+                </h3>
+                <p className="text-xs text-[#000000]/70 mt-0.5">
+                  Configure an active festival or storewide offer applied automatically when a service does not have an individual custom offer.
+                </p>
+              </div>
+              <button
+                type="submit"
+                disabled={saving}
+                className="gd-glow-btn-royal px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 shadow-sm"
+              >
+                {saving ? (
+                  <BouncingDots size="xs" variant="white" label="Saving..." />
+                ) : (
+                  <>
+                    <Save className="w-4 h-4" aria-hidden="true" />
+                    <span>Save Storewide Deal</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1 min-w-0">
+                <label className="text-xs font-semibold text-[#000000]/75">Storewide Discount % (0–90)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={90}
+                  value={discountPercent}
+                  onChange={(e) => setDiscountPercent(Number(e.target.value) || 0)}
+                  className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm font-mono-tabular text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <label className="text-xs font-semibold text-[#000000]/75">Flat Discount (₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100000}
+                  value={discountFlat}
+                  onChange={(e) => setDiscountFlat(Number(e.target.value) || 0)}
+                  className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm font-mono-tabular text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <label className="text-xs font-semibold text-[#000000]/75">Promo Label</label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={discountLabel}
+                  onChange={(e) => setDiscountLabel(e.target.value)}
+                  placeholder="e.g. Festive Studio Offer"
+                  className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9]"
+                />
+              </div>
+            </div>
+          </form>
+        )}
+
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display font-bold text-xl text-[#000000]">
+              {isDealsMode
+                ? `Per-Service Offers & Scheduled Deals (${sortedServices.length})`
+                : `Manage Catalog Prices (${sortedServices.length})`}
+            </h3>
+            <p className="text-xs sm:text-sm text-[#000000]/75">
+              {isDealsMode
+                ? 'Toggle individual service offers, select Fixed (₹), Percentage (%), or Custom Price, set schedule dates, and click Save All Deal Changes.'
+                : 'Update base MRP prices across all products & services or restore standard studio pricing.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {!isDealsMode &&
+              (!resetConfirmOpen ? (
+                <button
+                  type="button"
+                  onClick={() => setResetConfirmOpen(true)}
+                  disabled={saving}
+                  className="gd-glow-btn-blue px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
+                  Reset Default Prices (₹150–₹800)
+                </button>
+              ) : (
+                <div className="inline-flex items-center gap-1.5 bg-[#ACC0ED]/35 border border-[#ACC0ED] px-3 py-1.5 rounded-xl">
+                  <span className="text-xs text-[#000000] font-semibold">Reset catalog prices?</span>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleConfirmResetDefaultPrices}
+                    className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer"
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => setResetConfirmOpen(false)}
+                    className="px-2 py-1 rounded-lg bg-white border border-[#ACC0ED] text-[#000000] text-xs font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ))}
+
+            <button
+              type="button"
+              onClick={handleSaveAllPricesOrDeals}
+              disabled={saving}
+              data-testid="save-all-prices-btn"
+              className="gd-glow-btn-royal px-5 py-2.5 rounded-xl text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer shrink-0 shadow-sm"
+            >
+              {saving ? (
+                <BouncingDots size="xs" variant="white" label="Saving..." />
+              ) : (
+                <>
+                  <Save className="w-4 h-4" aria-hidden="true" />
+                  <span>{isDealsMode ? 'Save All Deal Changes' : 'Save All Price Changes'}</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#ACC0ED] rounded-2xl p-3 shadow-xs">
+          <div className="relative">
+            <Search className="w-4 h-4 text-[#4975B9] absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+            <input
+              type="text"
+              value={serviceSearch}
+              onChange={(e) => setServiceSearch(e.target.value)}
+              placeholder="Filter services by name or category..."
+              className="w-full min-w-0 h-10 pl-10 pr-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white"
+            />
+          </div>
+        </div>
+
+        {feedback && (
+          <p
+            role={feedback.type === 'error' ? 'alert' : undefined}
+            className={`text-xs font-semibold px-3 py-2 rounded-xl border ${
+              feedback.type === 'error'
+                ? 'bg-rose-50 border-rose-200 text-rose-700'
+                : 'bg-[#41D181]/20 border-[#41D181] text-[#000000]'
+            }`}
+          >
+            {feedback.text}
+          </p>
+        )}
+
+        {/* Mobile Card View for Prices & Deals */}
+        <div className="md:hidden space-y-3">
+          {sortedServices.map((svc) => {
+            const draft = getDraftForService(svc);
+            const previewSvc: ServiceItem = {
+              ...svc,
+              price: Number(draft.price) || 0,
+              offerEnabled: draft.offerEnabled,
+              discountType: draft.discountType,
+              discountValue: Number(draft.discountValue) || 0,
+              customOfferPrice:
+                draft.customOfferPrice === '' ? null : Number(draft.customOfferPrice),
+              offerStartDate: draft.offerStartDate,
+              offerEndDate: draft.offerEndDate,
+            };
+            const preview = calculateServicePricing(previewSvc, settings);
+            const categoryLabel =
+              liveCategories.find((c) => c.id === resolveServiceCategoryId(svc, liveCategories))
+                ?.name || svc.category;
+
+            return (
+              <div
+                key={`mobile-price-${svc.id}`}
+                className="bg-white border border-[#ACC0ED] rounded-2xl p-4 space-y-3 shadow-[0_4px_14px_rgba(18,27,48,0.06)]"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold text-[#4975B9] truncate">
+                      #{svc.displayOrder} · {categoryLabel}
+                    </p>
+                    <h4 className="font-bold text-sm text-[#000000]">{svc.name}</h4>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="font-mono-tabular font-extrabold text-base text-[#000000]">
+                      {formatPriceINR(preview.finalOfferPrice)}
+                    </p>
+                    {preview.discountAmount > 0 && (
+                      <p className="text-[11px] font-semibold text-[#4975B9]">
+                        {preview.discountPercentage}% OFF
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1 min-w-0">
+                    <label className="block text-[11px] font-semibold text-[#000000]/70">
+                      Original Price (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={draft.price}
+                      onChange={(e) => updateBulkDraft(svc, { price: e.target.value })}
+                      className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] font-mono-tabular text-sm text-[#000000]"
+                    />
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <label className="block text-[11px] font-semibold text-[#000000]/70">
+                      Offer Active
+                    </label>
+                    <label className="w-full h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={draft.offerEnabled}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          updateBulkDraft(svc, {
+                            offerEnabled: checked,
+                            discountType:
+                              checked && draft.discountType === 'none'
+                                ? 'fixed'
+                                : draft.discountType,
+                          });
+                        }}
+                        className="w-4 h-4 accent-[#4975B9]"
+                      />
+                      <span className="text-xs font-bold text-[#000000]">
+                        {draft.offerEnabled ? 'ON' : 'OFF'}
+                      </span>
+                    </label>
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <label className="block text-[11px] font-semibold text-[#000000]/70">
+                      Discount Type
+                    </label>
+                    <select
+                      value={draft.discountType}
+                      onChange={(e) => {
+                        const nextType = e.target.value as ServiceDiscountType;
+                        updateBulkDraft(svc, {
+                          discountType: nextType,
+                          offerEnabled: nextType !== 'none' ? true : draft.offerEnabled,
+                        });
+                      }}
+                      className="w-full min-w-0 h-10 px-2.5 rounded-xl bg-white border border-[#ACC0ED] text-xs text-[#000000]"
+                    >
+                      <option value="none">No Discount</option>
+                      <option value="fixed">Fixed (₹)</option>
+                      <option value="percentage">Percent (%)</option>
+                      <option value="custom_price">Custom Price (₹)</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <label className="block text-[11px] font-semibold text-[#000000]/70">
+                      {draft.discountType === 'custom_price' ? 'Custom Offer ₹' : 'Discount Value'}
+                    </label>
+                    {draft.discountType === 'custom_price' ? (
+                      <input
+                        type="number"
+                        min={0}
+                        placeholder="Offer ₹"
+                        value={draft.customOfferPrice}
+                        onChange={(e) => updateBulkDraft(svc, { customOfferPrice: e.target.value })}
+                        className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#4975B9] font-mono-tabular text-sm font-bold text-[#4975B9]"
+                      />
+                    ) : draft.discountType === 'none' ? (
+                      <div className="h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center text-xs text-[#000000]/45">
+                        —
+                      </div>
+                    ) : (
+                      <input
+                        type="number"
+                        min={0}
+                        max={draft.discountType === 'percentage' ? 100 : undefined}
+                        value={draft.discountValue}
+                        onChange={(e) => updateBulkDraft(svc, { discountValue: e.target.value })}
+                        className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] font-mono-tabular text-sm text-[#000000]"
+                      />
+                    )}
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <label className="block text-[11px] font-semibold text-[#000000]/70">
+                      Offer Start
+                    </label>
+                    <input
+                      type="date"
+                      value={draft.offerStartDate}
+                      onChange={(e) => updateBulkDraft(svc, { offerStartDate: e.target.value })}
+                      className="w-full min-w-0 h-9 px-2.5 rounded-xl bg-white border border-[#ACC0ED] text-xs text-[#000000]"
+                    />
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <label className="block text-[11px] font-semibold text-[#000000]/70">
+                      Offer End
+                    </label>
+                    <input
+                      type="date"
+                      value={draft.offerEndDate}
+                      onChange={(e) => updateBulkDraft(svc, { offerEndDate: e.target.value })}
+                      className="w-full min-w-0 h-9 px-2.5 rounded-xl bg-white border border-[#ACC0ED] text-xs text-[#000000]"
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Desktop Table View for Prices & Deals */}
+        <div className="hidden md:block bg-white border border-[#ACC0ED] rounded-2xl overflow-hidden shadow-[0_4px_20px_rgba(18,27,48,0.08)]">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs sm:text-sm">
+              <thead className="bg-[#121B30] text-[11px] uppercase text-white border-b border-[#4975B9]/40">
+                <tr>
+                  <th className="px-3 py-3">#</th>
+                  <th className="px-3 py-3">Service</th>
+                  <th className="px-3 py-3">Original Price (₹)</th>
+                  <th className="px-3 py-3">Offer</th>
+                  <th className="px-3 py-3">Discount Type</th>
+                  <th className="px-3 py-3">Discount / Offer Value</th>
+                  <th className="px-3 py-3">Offer Dates</th>
+                  <th className="px-3 py-3">Final Offer Price</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#ACC0ED]/60">
+                {sortedServices.map((svc) => {
+                  const draft = getDraftForService(svc);
+                  const previewSvc: ServiceItem = {
+                    ...svc,
+                    price: Number(draft.price) || 0,
+                    offerEnabled: draft.offerEnabled,
+                    discountType: draft.discountType,
+                    discountValue: Number(draft.discountValue) || 0,
+                    customOfferPrice:
+                      draft.customOfferPrice === '' ? null : Number(draft.customOfferPrice),
+                    offerStartDate: draft.offerStartDate,
+                    offerEndDate: draft.offerEndDate,
+                  };
+                  const preview = calculateServicePricing(previewSvc, settings);
+
+                  return (
+                    <tr key={svc.id} className="hover:bg-[#ACC0ED]/15 align-top transition-colors">
+                      <td className="px-3 py-3 font-mono-tabular text-xs text-[#000000]/55">
+                        {svc.displayOrder}
+                      </td>
+                      <td className="px-3 py-3 min-w-[160px]">
+                        <p className="font-semibold text-[#000000]">{svc.name}</p>
+                        <p className="text-[11px] text-[#4975B9] font-semibold">
+                          {liveCategories.find(
+                            (c) => c.id === resolveServiceCategoryId(svc, liveCategories)
+                          )?.name || svc.category}
+                        </p>
+                      </td>
+                      <td className="px-3 py-3">
+                        <input
+                          type="number"
+                          min={0}
+                          value={draft.price}
+                          onChange={(e) => updateBulkDraft(svc, { price: e.target.value })}
+                          aria-label={`Original price for ${svc.name}`}
+                          className="w-24 h-9 px-2.5 rounded-lg bg-white border border-[#ACC0ED] font-mono-tabular text-sm text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                        />
+                      </td>
+                      <td className="px-3 py-3">
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer select-none pt-1.5">
+                          <input
+                            type="checkbox"
+                            checked={draft.offerEnabled}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              updateBulkDraft(svc, {
+                                offerEnabled: checked,
+                                discountType:
+                                  checked && draft.discountType === 'none'
+                                    ? 'fixed'
+                                    : draft.discountType,
+                              });
+                            }}
+                            aria-label={`Enable offer for ${svc.name}`}
+                            className="w-4 h-4 accent-[#4975B9] cursor-pointer"
+                          />
+                          <span className="text-xs font-semibold text-[#000000]">
+                            {draft.offerEnabled ? 'ON' : 'OFF'}
+                          </span>
+                        </label>
+                      </td>
+                      <td className="px-3 py-3">
+                        <select
+                          value={draft.discountType}
+                          onChange={(e) => {
+                            const nextType = e.target.value as ServiceDiscountType;
+                            updateBulkDraft(svc, {
+                              discountType: nextType,
+                              offerEnabled: nextType !== 'none' ? true : draft.offerEnabled,
+                            });
+                          }}
+                          aria-label={`Discount type for ${svc.name}`}
+                          className="h-9 px-2 rounded-lg bg-white border border-[#ACC0ED] text-xs text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                        >
+                          <option value="none">No Discount</option>
+                          <option value="fixed">Fixed (₹)</option>
+                          <option value="percentage">Percent (%)</option>
+                          <option value="custom_price">Custom Price (₹)</option>
+                        </select>
+                      </td>
+                      <td className="px-3 py-3">
+                        {draft.discountType === 'custom_price' ? (
+                          <input
+                            type="number"
+                            min={0}
+                            placeholder="Offer ₹"
+                            value={draft.customOfferPrice}
+                            onChange={(e) =>
+                              updateBulkDraft(svc, { customOfferPrice: e.target.value })
+                            }
+                            aria-label={`Custom offer price for ${svc.name}`}
+                            className="w-24 h-9 px-2.5 rounded-lg bg-white border border-[#4975B9] font-mono-tabular text-sm font-bold text-[#4975B9] focus:outline-none focus:border-[#121B30]"
+                          />
+                        ) : draft.discountType === 'none' ? (
+                          <span className="text-xs text-[#000000]/45 pt-2 inline-block">—</span>
+                        ) : (
+                          <input
+                            type="number"
+                            min={0}
+                            max={draft.discountType === 'percentage' ? 100 : undefined}
+                            value={draft.discountValue}
+                            onChange={(e) =>
+                              updateBulkDraft(svc, { discountValue: e.target.value })
+                            }
+                            aria-label={`Discount value for ${svc.name}`}
+                            className="w-24 h-9 px-2.5 rounded-lg bg-white border border-[#ACC0ED] font-mono-tabular text-sm text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                          />
+                        )}
+                      </td>
+                      <td className="px-3 py-3">
+                        <div className="flex flex-col gap-1">
+                          <input
+                            type="date"
+                            value={draft.offerStartDate}
+                            onChange={(e) =>
+                              updateBulkDraft(svc, { offerStartDate: e.target.value })
+                            }
+                            aria-label={`Offer start date for ${svc.name}`}
+                            className="h-8 px-2 rounded-lg bg-white border border-[#ACC0ED] text-[11px] text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                          />
+                          <input
+                            type="date"
+                            value={draft.offerEndDate}
+                            onChange={(e) =>
+                              updateBulkDraft(svc, { offerEndDate: e.target.value })
+                            }
+                            aria-label={`Offer end date for ${svc.name}`}
+                            className="h-8 px-2 rounded-lg bg-white border border-[#ACC0ED] text-[11px] text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                          />
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 min-w-[140px]">
+                        <div className="flex items-baseline gap-1.5">
+                          <p className="font-mono-tabular font-extrabold text-sm text-[#000000]">
+                            {formatPriceINR(preview.finalOfferPrice)}
+                          </p>
+                          {preview.discountAmount > 0 && (
+                            <span className="font-mono-tabular text-[11px] text-[#000000]/50 line-through">
+                              {formatPriceINR(preview.originalPrice)}
+                            </span>
+                          )}
+                        </div>
+                        {preview.discountAmount > 0 && (
+                          <p className="text-[11px] text-[#4975B9] font-semibold">
+                            -{formatPriceINR(preview.discountAmount)} ({preview.discountPercentage}% OFF)
+                          </p>
+                        )}
+                        <span
+                          className={`mt-1 inline-block px-1.5 py-0.5 rounded border text-[10px] font-bold uppercase ${getOfferStatusBadgeClass(
+                            preview.offerStatus
+                          )}`}
+                        >
+                          {preview.offerStatus}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================================
+  // MODE: PRODUCTS / SERVICES CATALOG
+  // ==========================================================
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-display font-bold text-xl text-[#000000]">
+              Products &amp; Services Catalog ({sortedServices.length})
+            </h3>
+            <span
+              className={`px-2.5 py-0.5 rounded-lg text-[11px] font-mono-tabular font-bold border ${
+                isAtCustomServiceLimit
+                  ? 'bg-amber-50 border-amber-300 text-amber-800'
+                  : 'bg-[#ACC0ED]/35 border-[#4975B9]/40 text-[#000000]'
+              }`}
+            >
+              Custom Added: {customAddedCount} / {MAX_CUSTOM_SERVICES}
+            </span>
+          </div>
+          <p className="text-xs sm:text-sm text-[#000000]/75 mt-0.5">
+            Add up to {MAX_CUSTOM_SERVICES} custom products/services alongside catalog items, edit details &amp; pricing, or enable/disable live.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={openNewService}
+          className={`gd-glow-btn-royal px-5 py-2.5 rounded-xl text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer shrink-0 ${
+            isAtCustomServiceLimit ? 'opacity-70' : ''
+          }`}
+        >
+          <Plus className="w-4 h-4" aria-hidden="true" />
+          {isAtCustomServiceLimit
+            ? `Custom Limit (${MAX_CUSTOM_SERVICES}) Reached`
+            : 'Add New Product / Service'}
+        </button>
+      </div>
+
+      {/* Category & Search Filter */}
+      <div className="gd-card rounded-2xl p-3.5 grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="relative min-w-0">
+          <Search className="w-4 h-4 text-[#4975B9] absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+          <input
+            type="text"
+            value={serviceSearch}
+            onChange={(e) => setServiceSearch(e.target.value)}
+            placeholder="Search products or services..."
+            className="w-full min-w-0 h-10 pl-10 pr-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white"
+          />
+        </div>
+        <select
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+          aria-label="Filter products by category"
+          className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] font-medium focus:outline-none focus:border-[#4975B9] focus:bg-white"
+        >
+          <option value="ALL" className="bg-white text-[#000000]">
+            All Categories ({services.length})
+          </option>
+          {liveCategories.map((c) => (
+            <option key={c.id} value={c.id} className="bg-white text-[#000000]">
+              {c.name} ({serviceCountsByCategory[c.id]?.total ?? 0})
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {isVideoEditingSelected && settings && (
+        <div className="gd-card rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-[#4975B9]/40">
+          <div className="flex items-center gap-3 min-w-0">
+            {videoEditingCategory && <CategoryLogo category={videoEditingCategory} size="md" />}
+            <div className="min-w-0">
+              <p className="font-display font-bold text-sm sm:text-base text-[#000000]">
+                Home Screen Visibility
+              </p>
+              <p className="text-xs text-[#000000]/70">
+                {videoEditingCategory?.enabled !== false
+                  ? 'Video Editing Services card is currently visible on the Home Screen.'
+                  : 'Video Editing Services card is currently hidden from the Home Screen.'}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleToggleVideoEditingVisibility}
+            className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold border inline-flex items-center justify-center gap-2 cursor-pointer shrink-0 transition-colors ${
+              videoEditingCategory?.enabled !== false
+                ? 'bg-[#41D181] border-[#2EBB6C] text-[#000000] hover:bg-[#34C273]'
+                : 'bg-[#ACC0ED]/25 border-[#ACC0ED] text-[#000000]/75 hover:bg-[#ACC0ED]/40'
+            }`}
+          >
+            {videoEditingCategory?.enabled !== false ? (
+              <>
+                <Eye className="w-4 h-4 text-[#000000]" aria-hidden="true" />
+                <span>Visible on Home Screen</span>
+              </>
+            ) : (
+              <>
+                <EyeOff className="w-4 h-4" aria-hidden="true" />
+                <span>Hidden on Home Screen</span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
+
+      {feedback && (
+        <p
+          role={feedback.type === 'error' ? 'alert' : undefined}
+          className={`text-xs font-semibold px-3 py-2 rounded-xl border ${
+            feedback.type === 'error'
+              ? 'bg-rose-50 border-rose-300 text-rose-700'
+              : 'bg-[#41D181]/20 border-[#41D181] text-[#000000]'
+          }`}
+        >
+          {feedback.text}
+        </p>
+      )}
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {sortedServices.map((svc, idx) => {
+          const svcPricing = calculateServicePricing(svc, settings);
+          const hasPrice = svcPricing.originalPrice > 0 || svcPricing.finalOfferPrice > 0;
+          const resolvedCatId = resolveServiceCategoryId(svc, liveCategories);
+          const catObj = liveCategories.find((c) => c.id === resolvedCatId);
+          return (
+            <div key={svc.id} className="gd-card rounded-2xl p-4 flex gap-3.5 justify-between items-start">
+              <div className="space-y-1.5 min-w-0 flex-1">
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="font-mono-tabular text-[#000000]/55">#{svc.displayOrder}</span>
+                  {catObj && <CategoryLogo category={catObj} size="xs" />}
+                  <span className="text-[#4975B9] font-semibold truncate">
+                    {catObj?.name || svc.category}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <ServiceIcon service={svc} size="sm" />
+                  <h4 className="font-bold text-[#000000] truncate">{svc.name}</h4>
+                </div>
+                <p className="text-xs text-[#000000]/70 line-clamp-2">{svc.description}</p>
+                <div className="flex flex-wrap items-center gap-1.5 text-xs pt-0.5">
+                  {hasPrice ? (
+                    <>
+                      <span className="font-mono-tabular text-sm font-bold text-[#000000]">
+                        {formatPriceINR(svcPricing.finalOfferPrice)}
+                      </span>
+                      {svcPricing.discountAmount > 0 && (
+                        <>
+                          <span className="font-mono-tabular text-[#000000]/45 line-through">
+                            {formatPriceINR(svcPricing.originalPrice)}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-[#41D181] border border-[#2EBB6C] text-[#000000] font-bold text-[10px]">
+                            {svcPricing.discountPercentage}% OFF
+                          </span>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-xs font-semibold text-[#4975B9]">
+                      No Price Yet (Quote on Request)
+                    </span>
+                  )}
+                  <span className="text-[#000000]/30">·</span>
+                  <span className={svc.enabled ? 'px-2 py-0.5 rounded bg-[#41D181]/25 border border-[#41D181] text-[#000000] font-bold text-[11px]' : 'text-rose-600 font-semibold'}>
+                    {svc.enabled ? 'Active' : 'Inactive'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5 shrink-0">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={idx === 0 || reordering}
+                    onClick={() => handleMoveService(idx, -1)}
+                    aria-label={`Move ${svc.name} up`}
+                    title="Move Up"
+                    className="flex-1 h-7 px-2 rounded-lg bg-[#ACC0ED]/25 border border-[#ACC0ED] text-[#4975B9] hover:text-[#121B30] hover:border-[#4975B9] inline-flex items-center justify-center cursor-pointer disabled:opacity-40"
+                  >
+                    <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === sortedServices.length - 1 || reordering}
+                    onClick={() => handleMoveService(idx, 1)}
+                    aria-label={`Move ${svc.name} down`}
+                    title="Move Down"
+                    className="flex-1 h-7 px-2 rounded-lg bg-[#ACC0ED]/25 border border-[#ACC0ED] text-[#4975B9] hover:text-[#121B30] hover:border-[#4975B9] inline-flex items-center justify-center cursor-pointer disabled:opacity-40"
+                  >
+                    <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openEditService(svc)}
+                  className="gd-glow-btn-blue px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleToggleEnabled(svc)}
+                  className="px-3 py-1.5 rounded-lg bg-[#ACC0ED]/25 border border-[#ACC0ED] text-xs font-semibold text-[#000000] hover:bg-[#ACC0ED]/45 cursor-pointer"
+                >
+                  {svc.enabled ? 'Disable' : 'Enable'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteService(svc)}
+                  aria-label={`Delete ${svc.name}`}
+                  className="px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-100 inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Delete
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Add/Edit Service + Offer Discount Control Modal */}
+      {editingService && (
+        <div
+          className="fixed inset-0 z-50 bg-[#121B30]/75 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-service-title"
+        >
+          <form
+            onSubmit={handleSaveService}
+            className="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-5 sm:p-6 space-y-4 relative shadow-2xl border border-[#ACC0ED] text-[#000000]"
+          >
+            <button
+              type="button"
+              onClick={() => setEditingService(null)}
+              aria-label="Close service editor"
+              className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-[#ACC0ED]/30 border border-[#ACC0ED] text-[#121B30] hover:bg-[#121B30] hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <h3 id="edit-service-title" className="font-display font-bold text-xl text-[#000000] pr-10">
+              {isNew ? 'Add New Product / Service' : `Edit ${editingService.name}`}
+            </h3>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="space-y-1 min-w-0">
+                <label htmlFor="edit-service-category" className="text-xs font-semibold text-[#000000]">
+                  Select Category
+                </label>
+                <select
+                  id="edit-service-category"
+                  value={
+                    editingService.categoryId ||
+                    resolveServiceCategoryId(editingService, liveCategories)
+                  }
+                  onChange={(e) => {
+                    const nextCatId = e.target.value;
+                    const matched = liveCategories.find((c) => c.id === nextCatId);
+                    setEditingService({
+                      ...editingService,
+                      categoryId: nextCatId,
+                      category: matched?.name || editingService.category,
+                    });
+                  }}
+                  className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+                >
+                  {liveCategories.map((c) => (
+                    <option key={c.id} value={c.id} className="bg-white text-[#000000]">
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1 min-w-0">
+                <label htmlFor="edit-service-name" className="text-xs font-semibold text-[#000000]">
+                  Service Name
+                </label>
+                <input
+                  id="edit-service-name"
+                  type="text"
+                  required
+                  value={editingService.name}
+                  onChange={(e) =>
+                    setEditingService({ ...editingService, name: e.target.value })
+                  }
+                  className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+                />
+              </div>
+
+              <div className="space-y-1 min-w-0">
+                <label htmlFor="edit-service-original-price" className="text-xs font-semibold text-[#000000]">
+                  Original Price (₹)
+                </label>
+                <input
+                  id="edit-service-original-price"
+                  type="number"
+                  min={0}
+                  required
+                  value={modalPriceInput}
+                  onChange={(e) => setModalPriceInput(e.target.value)}
+                  className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] font-mono-tabular focus:outline-none focus:border-[#4975B9] focus:bg-white"
+                />
+              </div>
+
+              <div className="space-y-1 min-w-0">
+                <label htmlFor="edit-service-order" className="text-xs font-semibold text-[#000000]">
+                  Display Order
+                </label>
+                <input
+                  id="edit-service-order"
+                  type="number"
+                  min={1}
+                  required
+                  value={editingService.displayOrder}
+                  onChange={(e) =>
+                    setEditingService({
+                      ...editingService,
+                      displayOrder: Number(e.target.value) || 1,
+                    })
+                  }
+                  className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] font-mono-tabular focus:outline-none focus:border-[#4975B9] focus:bg-white"
+                />
+              </div>
+
+              <div className="space-y-1 min-w-0">
+                <label htmlFor="edit-service-icon" className="text-xs font-semibold text-[#000000]">
+                  Service Fallback Icon
+                </label>
+                <div className="flex items-center gap-3 min-w-0">
+                  <ServiceIcon
+                    iconKey={editingService.iconKey || inferServiceIconKey(editingService)}
+                    size="sm"
+                  />
+                  <select
+                    id="edit-service-icon"
+                    value={editingService.iconKey || inferServiceIconKey(editingService)}
+                    onChange={(e) =>
+                      setEditingService({
+                        ...editingService,
+                        iconKey: e.target.value as ServiceIconKey,
+                      })
+                    }
+                    className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+                  >
+                    {SERVICE_ICON_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value} className="bg-white text-[#000000]">
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex items-end pb-1 min-w-0">
+                <label
+                  htmlFor="edit-service-active"
+                  className="w-full h-10 px-3 rounded-xl bg-[#ACC0ED]/25 border border-[#ACC0ED] flex items-center justify-between gap-2 cursor-pointer select-none"
+                >
+                  <span className="text-xs font-semibold text-[#000000]">
+                    Service Status: {editingService.enabled ? 'Active' : 'Inactive'}
+                  </span>
+                  <input
+                    id="edit-service-active"
+                    type="checkbox"
+                    checked={Boolean(editingService.enabled)}
+                    onChange={(e) => {
+                      const nextEnabled = e.target.checked;
+                      setEditingService({
+                        ...editingService,
+                        enabled: nextEnabled,
+                        isActive: nextEnabled,
+                        status: nextEnabled ? 'active' : 'inactive',
+                      });
+                    }}
+                    className="w-4 h-4 accent-[#4975B9] cursor-pointer"
+                  />
+                </label>
+              </div>
+
+            </div>
+
+            {/* ADMIN DISCOUNT CONTROL PANEL */}
+            <div className="rounded-2xl bg-[#ACC0ED]/20 border border-[#ACC0ED] p-4 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ACC0ED]/70 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <Tag className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
+                  <h4 className="font-display font-bold text-sm text-[#000000]">
+                    Service Offer &amp; Discount Control
+                  </h4>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    id="edit-service-offer-enabled"
+                    type="checkbox"
+                    checked={Boolean(editingService.offerEnabled)}
+                    onChange={(e) => {
+                      const enabled = e.target.checked;
+                      setEditingService({
+                        ...editingService,
+                        offerEnabled: enabled,
+                        discountType:
+                          enabled && (!editingService.discountType || editingService.discountType === 'none')
+                            ? 'fixed'
+                            : editingService.discountType,
+                      });
+                    }}
+                    className="w-4 h-4 accent-[#4975B9] cursor-pointer"
+                  />
+                  <span className="text-xs font-bold text-[#000000]">
+                    {editingService.offerEnabled ? 'Offer Enabled' : 'Offer Disabled'}
+                  </span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="space-y-1 min-w-0">
+                  <label htmlFor="edit-service-discount-type" className="text-xs font-semibold text-[#000000]">
+                    Discount Type
+                  </label>
+                  <select
+                    id="edit-service-discount-type"
+                    value={editingService.discountType || 'none'}
+                    onChange={(e) => {
+                      const nextType = e.target.value as ServiceDiscountType;
+                      setEditingService({
+                        ...editingService,
+                        discountType: nextType,
+                        offerEnabled: nextType !== 'none' ? true : Boolean(editingService.offerEnabled),
+                      });
+                    }}
+                    className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                  >
+                    <option value="none" className="bg-white text-[#000000]">No Service Discount</option>
+                    <option value="fixed" className="bg-white text-[#000000]">Fixed Amount Discount (₹)</option>
+                    <option value="percentage" className="bg-white text-[#000000]">Percentage Discount (%)</option>
+                    <option value="custom_price" className="bg-white text-[#000000]">Custom Offer Price (₹)</option>
+                  </select>
+                </div>
+
+                {editingService.discountType === 'custom_price' ? (
+                  <div className="space-y-1 min-w-0">
+                    <label htmlFor="edit-service-custom-offer" className="text-xs font-semibold text-[#000000]">
+                      Custom Offer Price (₹)
+                    </label>
+                    <input
+                      id="edit-service-custom-offer"
+                      type="number"
+                      min={1}
+                      value={modalCustomOfferInput}
+                      onChange={(e) => setModalCustomOfferInput(e.target.value)}
+                      placeholder="e.g. 120"
+                      className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#4975B9] text-sm text-[#4975B9] font-mono-tabular font-bold focus:outline-none focus:border-[#121B30]"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-1 min-w-0">
+                    <label htmlFor="edit-service-discount-value" className="text-xs font-semibold text-[#000000]">
+                      {editingService.discountType === 'percentage'
+                        ? 'Percentage Discount (%)'
+                        : 'Fixed Amount Discount (₹)'}
+                    </label>
+                    <input
+                      id="edit-service-discount-value"
+                      type="number"
+                      min={0}
+                      max={editingService.discountType === 'percentage' ? 100 : undefined}
+                      disabled={!editingService.discountType || editingService.discountType === 'none'}
+                      value={modalDiscountInput}
+                      onChange={(e) => setModalDiscountInput(e.target.value)}
+                      className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm text-[#000000] font-mono-tabular disabled:opacity-50 focus:outline-none focus:border-[#4975B9]"
+                    />
+                  </div>
+                )}
+
+                <div className="space-y-1 min-w-0">
+                  <label htmlFor="edit-service-start-date" className="text-xs font-semibold text-[#000000]">
+                    Offer Start Date (Optional)
+                  </label>
+                  <input
+                    id="edit-service-start-date"
+                    type="date"
+                    value={editingService.offerStartDate || ''}
+                    onChange={(e) =>
+                      setEditingService({
+                        ...editingService,
+                        offerStartDate: e.target.value,
+                      })
+                    }
+                    className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                  />
+                </div>
+
+                <div className="space-y-1 min-w-0">
+                  <label htmlFor="edit-service-end-date" className="text-xs font-semibold text-[#000000]">
+                    Offer End Date (Optional)
+                  </label>
+                  <input
+                    id="edit-service-end-date"
+                    type="date"
+                    value={editingService.offerEndDate || ''}
+                    onChange={(e) =>
+                      setEditingService({
+                        ...editingService,
+                        offerEndDate: e.target.value,
+                      })
+                    }
+                    className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                  />
+                </div>
+              </div>
+
+              {modalPricingPreview && (
+                <div className="rounded-xl bg-white border border-[#ACC0ED] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="space-y-0.5">
+                    <p className="text-[#000000]/70">
+                      Original:{' '}
+                      <strong className="text-[#000000] font-mono-tabular">
+                        {formatPriceINR(modalPricingPreview.originalPrice)}
+                      </strong>
+                      {' · '}
+                      Discount:{' '}
+                      <strong className="text-[#4975B9] font-mono-tabular">
+                        -{formatPriceINR(modalPricingPreview.discountAmount)} ({modalPricingPreview.discountPercentage}% OFF)
+                      </strong>
+                    </p>
+                    <p className="text-[#000000]/65">
+                      Status:{' '}
+                      <span className="uppercase font-bold text-[#000000]">
+                        {modalPricingPreview.offerStatus}
+                      </span>
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[11px] text-[#4975B9] font-semibold">Live Final Offer Price</p>
+                    <p className="font-mono-tabular text-lg font-extrabold text-[#000000]">
+                      {formatPriceINR(modalPricingPreview.finalOfferPrice)}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-[#000000]">Service Description</label>
+              <textarea
+                rows={3}
+                required
+                value={editingService.description}
+                onChange={(e) =>
+                  setEditingService({ ...editingService, description: e.target.value })
+                }
+                className="w-full min-w-0 p-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+              />
+            </div>
+
+            {/* Service Gallery Photos Manager */}
+            <div className="rounded-2xl bg-[#ACC0ED]/20 border border-[#ACC0ED] p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Camera className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
+                  <h4 className="font-display font-bold text-sm text-[#000000]">
+                    Service Gallery Photos (Multiple Photos)
+                  </h4>
+                </div>
+                <span className="text-xs font-mono-tabular font-bold text-[#4975B9]">
+                  {Array.isArray(editingService.photos) ? editingService.photos.length : 0} / 10 Photos
+                </span>
+              </div>
+              <p className="text-xs text-[#000000]/75">
+                Upload multiple sample design or video preview photos to display in the customer View Details gallery.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {(editingService.photos || []).map((photoUrl, pIdx) => {
+                  const cleanGalleryUrl = resolveAssetUrl(photoUrl);
+                  return (
+                    <div key={`${photoUrl}-${pIdx}`} className="relative w-20 h-20 rounded-xl overflow-hidden border border-[#4975B9]/40 bg-white shadow-xs group">
+                      {cleanGalleryUrl ? (
+                        <img src={cleanGalleryUrl} alt={`Gallery ${pIdx + 1}`} className="w-full h-full object-cover" />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center bg-[#ACC0ED]/25 text-[10px] font-bold text-[#4975B9] text-center p-1">
+                          Invalid photo
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const nextPhotos = [...(editingService.photos || [])];
+                          nextPhotos.splice(pIdx, 1);
+                          const synced = syncServicePhotosAndCover(nextPhotos);
+                          setEditingService({
+                            ...editingService,
+                            photos: synced.photos,
+                            imageUrl: synced.imageUrl,
+                          });
+                          if (!isNew) {
+                            const baseSvc = services.find((s) => s.id === editingService.id);
+                            if (baseSvc) {
+                              try {
+                                await upsertService(
+                                  {
+                                    ...baseSvc,
+                                    photos: synced.photos,
+                                    imageUrl: synced.imageUrl,
+                                  },
+                                  liveCategories
+                                );
+                              } catch {
+                                // User can still persist via Save Service
+                              }
+                            }
+                          }
+                        }}
+                        aria-label={`Remove photo ${pIdx + 1}`}
+                        className="absolute top-1 right-1 w-6 h-6 rounded-md bg-rose-600 text-white flex items-center justify-center opacity-90 hover:opacity-100 cursor-pointer shadow-sm"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+
+                <label className="w-20 h-20 rounded-xl border-2 border-dashed border-[#4975B9]/50 hover:border-[#4975B9] bg-white hover:bg-[#ACC0ED]/20 flex flex-col items-center justify-center gap-1 text-[#4975B9] cursor-pointer transition-all">
+                  <Plus className="w-5 h-5" />
+                  <span className="text-[10px] font-bold">Add Photo</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/*"
+                    multiple
+                    onChange={async (e) => {
+                      const files = e.target.files;
+                      if (!files || files.length === 0) return;
+                      const newUrls: string[] = [...(editingService.photos || [])];
+                      let uploadErrMsg: string | null = null;
+                      let uploadedNowCount = 0;
+                      setIsUploadingImage(true);
+                      setImageUploadError(null);
+                      for (let i = 0; i < files.length; i++) {
+                        if (newUrls.length >= 10) break;
+                        try {
+                          const res = await uploadAdminWebsitePhoto({
+                            file: files[i],
+                            folder: 'services',
+                            maxWidth: 900,
+                            onProgress: (pct) => setServiceImageUploadPct(pct),
+                          });
+                          if (res.url) {
+                            newUrls.push(res.url);
+                            uploadedNowCount += 1;
+                          }
+                        } catch (err) {
+                          uploadErrMsg =
+                            err instanceof Error
+                              ? err.message
+                              : 'Failed to upload gallery photo.';
+                        }
+                      }
+                      const synced = syncServicePhotosAndCover(newUrls);
+                      setEditingService({
+                        ...editingService,
+                        photos: synced.photos,
+                        imageUrl: synced.imageUrl,
+                      });
+                      if (uploadedNowCount > 0 && !isNew) {
+                        const baseSvc = services.find((s) => s.id === editingService.id);
+                        if (baseSvc) {
+                          try {
+                            await upsertService(
+                              {
+                                ...baseSvc,
+                                photos: synced.photos,
+                                imageUrl: synced.imageUrl,
+                              },
+                              liveCategories
+                            );
+                          } catch (saveErr) {
+                            uploadErrMsg =
+                              uploadErrMsg ||
+                              (saveErr instanceof Error
+                                ? saveErr.message
+                                : 'Uploaded photo, but failed to sync to Firebase.');
+                          }
+                        }
+                      }
+                      setIsUploadingImage(false);
+                      if (uploadErrMsg) {
+                        setImageUploadError(uploadErrMsg);
+                      }
+                      e.target.value = '';
+                    }}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+
+              {isUploadingImage && (
+                <div className="space-y-1 pt-1">
+                  <div className="w-full bg-white rounded-full h-2 overflow-hidden border border-[#ACC0ED]">
+                    <div
+                      className="bg-gradient-to-r from-[#121B30] to-[#4975B9] h-full transition-all duration-150"
+                      style={{ width: `${Math.max(5, serviceImageUploadPct)}%` }}
+                    />
+                  </div>
+                  <div className="flex justify-between items-center text-[10px] text-[#000000]/70">
+                    <span>Uploading View Details photo...</span>
+                    <span className="font-mono-tabular font-bold text-[#4975B9]">{serviceImageUploadPct}%</span>
+                  </div>
+                </div>
+              )}
+
+              {imageUploadError && !isUploadingImage && (
+                <p role="alert" className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-1.5">
+                  {imageUploadError}
+                </p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="space-y-1 min-w-0">
+                <label className="text-xs font-semibold text-[#000000]">Delivery Time (Turnaround)</label>
+                <input
+                  type="text"
+                  required
+                  value={editingService.turnaround}
+                  onChange={(e) =>
+                    setEditingService({ ...editingService, turnaround: e.target.value })
+                  }
+                  placeholder="e.g. 12–24 hrs"
+                  className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white"
+                />
+              </div>
+
+              <div className="space-y-1 min-w-0">
+                <label className="text-xs font-semibold text-[#000000]">Deliverables (comma-separated)</label>
+                <input
+                  type="text"
+                  value={(editingService.deliverables || []).join(', ')}
+                  onChange={(e) =>
+                    setEditingService({
+                      ...editingService,
+                      deliverables: e.target.value
+                        .split(',')
+                        .map((item) => item.trim())
+                        .filter(Boolean)
+                        .slice(0, 8),
+                    })
+                  }
+                  placeholder="e.g. HD PNG/JPG, 2 Free Revisions"
+                  className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-[#000000]">Features &amp; Benefits (comma-separated)</label>
+              <input
+                type="text"
+                value={(editingService.features || editingService.deliverables || []).join(', ')}
+                onChange={(e) => {
+                  const list = e.target.value.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 15);
+                  setEditingService({
+                    ...editingService,
+                    features: list,
+                    deliverables: list.slice(0, 8),
+                  });
+                }}
+                placeholder="e.g. High-Resolution Output, 2 Free Revisions, Source File Included"
+                className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white"
+              />
+            </div>
+
+            {feedback && feedback.type === 'error' && (
+              <p
+                role="alert"
+                className="text-xs font-semibold px-3 py-2 rounded-xl border bg-rose-50 border-rose-300 text-rose-700"
+              >
+                {feedback.text}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingService(null)}
+                className="gd-glow-btn-blue px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={saving || isUploadingImage}
+                className={`gd-glow-btn-royal px-5 py-2 rounded-xl text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer ${
+                  saving || isUploadingImage ? 'opacity-70 cursor-not-allowed' : ''
+                }`}
+              >
+                {saving ? (
+                  <BouncingDots size="xs" variant="white" label="Saving..." />
+                ) : isUploadingImage ? (
+                  <BouncingDots size="xs" variant="white" label="Uploading photo..." />
+                ) : (
+                  <>
+                    <Check className="w-4 h-4" aria-hidden="true" />
+                    <span>Save Service</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

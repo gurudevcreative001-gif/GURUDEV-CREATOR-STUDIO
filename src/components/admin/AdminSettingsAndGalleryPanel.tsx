@@ -1,0 +1,1507 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Bell,
+  Camera,
+  CreditCard,
+  Globe,
+  ImagePlus,
+  MessageCircle,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  Trash2,
+} from 'lucide-react';
+import { useLoading } from '../../context/LoadingContext';
+import { DEFAULT_MENU_VISIBILITY } from '../../data/seedCatalog';
+import {
+  batchUpdateServiceOffers,
+  seedDefaultsIfNeeded,
+  updateSiteSettings,
+} from '../../services/firebaseService';
+import {
+  type MenuItemKey,
+  type OrderRecord,
+  type ServiceCategoryConfig,
+  type ServiceItem,
+  type SiteSettings,
+} from '../../types/design';
+import { resolveAssetUrl } from '../../utils/assetUrl';
+import {
+  MAX_CATEGORIES,
+  countServicesByCategory,
+  normalizeCategoryConfigList,
+  resolveServiceCategoryId,
+} from '../../utils/categoryUtils';
+import {
+  deleteAdminWebsitePhoto,
+  uploadAdminWebsitePhoto,
+  validateCategoryLogoFile,
+  type AdminMediaFolder,
+} from '../../utils/mediaUpload';
+import { MENU_ITEMS, normalizeMenuVisibility } from '../../utils/menuConfig';
+import { buildWhatsAppUrl, formatPriceINR, formatWhatsAppMessage } from '../../utils/orderUtils';
+import { WHATSAPP_COMMUNITY_URL } from '../../utils/whatsappConfig';
+import { CategoryLogo } from '../CategoryLogo';
+import { BouncingDots } from '../Loaders';
+import { SafeImage } from '../SafeImage';
+import { AdminNotificationsPanel } from './AdminNotificationsPanel';
+
+interface CategoryLogoUploadState {
+  uploading: boolean;
+  percent: number;
+  previewUrl?: string;
+  error?: string;
+}
+
+interface AdminSettingsAndGalleryPanelProps {
+  section: 'categories' | 'customers' | 'website';
+  orders: OrderRecord[];
+  settings: SiteSettings;
+  services?: ServiceItem[];
+}
+
+type WebsiteSubTab = 'brand' | 'payments-whatsapp' | 'announcements';
+
+export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanelProps> = ({
+  section,
+  orders,
+  settings,
+  services = [],
+}) => {
+  const { withLoading } = useLoading();
+  const [formSettings, setFormSettings] = useState<SiteSettings>(settings);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [uploadPct, setUploadPct] = useState(0);
+  const [customerSearch, setCustomerSearch] = useState('');
+  const [websiteSubTab, setWebsiteSubTab] = useState<WebsiteSubTab>('brand');
+
+  // New Category form state
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatDesc, setNewCatDesc] = useState('');
+  const [newCatLogoUrl, setNewCatLogoUrl] = useState('');
+  const [newCatLogoUpload, setNewCatLogoUpload] = useState<CategoryLogoUploadState | null>(null);
+  const [categoryLogoUploads, setCategoryLogoUploads] = useState<
+    Record<string, CategoryLogoUploadState>
+  >({});
+  const [pendingDeleteCatId, setPendingDeleteCatId] = useState<string | null>(null);
+  const [reassignTargetCatId, setReassignTargetCatId] = useState<string>('');
+
+
+
+  React.useEffect(() => {
+    setFormSettings({
+      ...settings,
+      categories: normalizeCategoryConfigList(settings.categories),
+      menuVisibility: normalizeMenuVisibility(settings.menuVisibility, DEFAULT_MENU_VISIBILITY),
+    });
+  }, [settings]);
+
+  const categoriesList: ServiceCategoryConfig[] = useMemo(
+    () => normalizeCategoryConfigList(formSettings.categories),
+    [formSettings.categories]
+  );
+
+  const serviceCountsByCategory = useMemo(
+    () => countServicesByCategory(services, categoriesList),
+    [services, categoriesList]
+  );
+
+  const isAtCategoryLimit = categoriesList.length >= MAX_CATEGORIES;
+
+  const handleToggleMenuVisibility = (key: MenuItemKey) => {
+    setFormSettings((prev) => {
+      const current = normalizeMenuVisibility(prev.menuVisibility, DEFAULT_MENU_VISIBILITY);
+      return {
+        ...prev,
+        menuVisibility: {
+          ...current,
+          [key]: !current[key],
+        },
+      };
+    });
+  };
+
+  const customers = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        name: string;
+        mobile: string;
+        count: number;
+        totalSpent: number;
+        lastOrderId: string;
+      }
+    >();
+    for (const o of orders) {
+      const key = o.mobile.replace(/\D/g, '').slice(-10) || o.mobile;
+      const amt =
+        typeof o.finalAmount === 'number'
+          ? o.finalAmount
+          : typeof o.servicePrice === 'number'
+            ? o.servicePrice
+            : 0;
+      const isCancelled = (o.status || '').toLowerCase() === 'cancelled';
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, {
+          name: o.customerName,
+          mobile: o.mobile,
+          count: 1,
+          totalSpent: isCancelled ? 0 : amt,
+          lastOrderId: o.orderId,
+        });
+      } else {
+        existing.count += 1;
+        if (!isCancelled) {
+          existing.totalSpent += amt;
+        }
+      }
+    }
+    const q = customerSearch.trim().toLowerCase();
+    const list = Array.from(map.values());
+    if (!q) return list;
+    return list.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.mobile.toLowerCase().includes(q) ||
+        c.lastOrderId.toLowerCase().includes(q)
+    );
+  }, [orders, customerSearch]);
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setMsg(null);
+    setErrorMsg(null);
+    try {
+      await withLoading(async () => {
+        await updateSiteSettings(formSettings);
+        setMsg('Website settings saved and synced live across the storefront.');
+      }, 'Saving website settings...');
+    } catch {
+      setErrorMsg('Failed to update settings.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const persistCategories = async (nextCategories: ServiceCategoryConfig[], statusText: string) => {
+    const normalized = nextCategories.map((c, idx) => ({
+      ...c,
+      displayOrder: idx + 1,
+    }));
+    const updated = { ...formSettings, categories: normalized };
+    setFormSettings(updated);
+    setSaving(true);
+    setMsg(null);
+    setErrorMsg(null);
+    try {
+      await withLoading(async () => {
+        await updateSiteSettings(updated);
+        setMsg(statusText);
+      }, 'Saving categories...');
+    } catch {
+      setErrorMsg('Failed to save categories to Firestore.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (categoriesList.length >= MAX_CATEGORIES) {
+      setErrorMsg(
+        `Maximum limit of ${MAX_CATEGORIES} categories reached. Edit or delete an existing category first.`
+      );
+      return;
+    }
+    const cleanName = newCatName.trim();
+    if (!cleanName) {
+      setErrorMsg('Category name is required.');
+      return;
+    }
+    if (categoriesList.some((c) => c.name.trim().toLowerCase() === cleanName.toLowerCase())) {
+      setErrorMsg('A category with this name already exists.');
+      return;
+    }
+    if (newCatLogoUpload?.uploading) {
+      setErrorMsg('Please wait for the category logo upload to finish.');
+      return;
+    }
+    const slug = cleanName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40);
+    const nextId = `cat-${slug || Date.now().toString(36)}-${Date.now().toString(36).slice(-4)}`;
+    const next: ServiceCategoryConfig = {
+      id: nextId,
+      name: cleanName,
+      description: newCatDesc.trim() || 'Custom design category.',
+      imageUrl: '',
+      logoUrl: newCatLogoUrl.trim(),
+      iconKey: 'custom',
+      enabled: true,
+      displayOrder: categoriesList.length + 1,
+    };
+    setNewCatName('');
+    setNewCatDesc('');
+    setNewCatLogoUrl('');
+    setNewCatLogoUpload(null);
+    await persistCategories([...categoriesList, next], `Category "${cleanName}" added live.`);
+  };
+
+  const handleUploadNewCategoryLogo = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (!file || newCatLogoUpload?.uploading) return;
+
+    const validationError = validateCategoryLogoFile(file);
+    if (validationError) {
+      setErrorMsg(validationError);
+      setNewCatLogoUpload({ uploading: false, percent: 0, error: validationError });
+      return;
+    }
+
+    let previewUrl = '';
+    try {
+      previewUrl = URL.createObjectURL(file);
+    } catch {
+      // Ignore object URL failures
+    }
+
+    const previousUploadedUrl = newCatLogoUrl.trim();
+    setErrorMsg(null);
+    setMsg(null);
+    setNewCatLogoUpload({ uploading: true, percent: 4, previewUrl });
+
+    try {
+      const res = await uploadAdminWebsitePhoto({
+        file,
+        folder: 'categories',
+        onProgress: (pct) => {
+          setNewCatLogoUpload({ uploading: true, percent: pct, previewUrl });
+        },
+      });
+      setNewCatLogoUrl(res.url);
+      setNewCatLogoUpload(null);
+      setMsg('New category logo uploaded to studio storage. Tap "Add Category" to save.');
+      if (previousUploadedUrl && previousUploadedUrl !== res.url) {
+        void deleteAdminWebsitePhoto(previousUploadedUrl);
+      }
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Logo upload failed.';
+      setNewCatLogoUpload({ uploading: false, percent: 0, previewUrl, error: message });
+      setErrorMsg(message);
+    }
+  };
+
+  const handleRemoveNewCategoryLogo = () => {
+    const oldUrl = newCatLogoUrl.trim();
+    if (newCatLogoUpload?.previewUrl) {
+      URL.revokeObjectURL(newCatLogoUpload.previewUrl);
+    }
+    setNewCatLogoUrl('');
+    setNewCatLogoUpload(null);
+    if (oldUrl) {
+      void deleteAdminWebsitePhoto(oldUrl);
+    }
+  };
+
+  const handleUploadExistingCategoryLogo = async (
+    cat: ServiceCategoryConfig,
+    files: FileList | null
+  ) => {
+    const file = files?.[0];
+    if (!file || categoryLogoUploads[cat.id]?.uploading) return;
+
+    const validationError = validateCategoryLogoFile(file);
+    if (validationError) {
+      setErrorMsg(`${cat.name}: ${validationError}`);
+      setCategoryLogoUploads((prev) => ({
+        ...prev,
+        [cat.id]: { uploading: false, percent: 0, error: validationError },
+      }));
+      return;
+    }
+
+    let previewUrl = '';
+    try {
+      previewUrl = URL.createObjectURL(file);
+    } catch {
+      // Ignore object URL fallback
+    }
+
+    const previousLogoUrl = String(cat.logoUrl || '').trim();
+    setErrorMsg(null);
+    setMsg(null);
+    setCategoryLogoUploads((prev) => ({
+      ...prev,
+      [cat.id]: { uploading: true, percent: 4, previewUrl },
+    }));
+
+    try {
+      const res = await uploadAdminWebsitePhoto({
+        file,
+        folder: 'categories',
+        onProgress: (pct) => {
+          setCategoryLogoUploads((prev) => ({
+            ...prev,
+            [cat.id]: { uploading: true, percent: pct, previewUrl },
+          }));
+        },
+      });
+
+      const updatedCategories = categoriesList.map((c) =>
+        c.id === cat.id ? { ...c, logoUrl: res.url, iconKey: 'custom' as const } : c
+      );
+      await persistCategories(
+        updatedCategories,
+        `Logo for "${cat.name}" uploaded & saved live.`
+      );
+
+      if (previousLogoUrl && previousLogoUrl !== res.url) {
+        void deleteAdminWebsitePhoto(previousLogoUrl);
+      }
+
+      setCategoryLogoUploads((prev) => {
+        const next = { ...prev };
+        if (next[cat.id]?.previewUrl) {
+          URL.revokeObjectURL(next[cat.id].previewUrl!);
+        }
+        delete next[cat.id];
+        return next;
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Logo upload failed.';
+      setCategoryLogoUploads((prev) => ({
+        ...prev,
+        [cat.id]: { uploading: false, percent: 0, previewUrl, error: message },
+      }));
+      setErrorMsg(`${cat.name}: ${message}`);
+    }
+  };
+
+  const handleDeleteExistingCategoryLogo = async (cat: ServiceCategoryConfig) => {
+    const previousLogoUrl = String(cat.logoUrl || '').trim();
+    const updatedCategories = categoriesList.map((c) =>
+      c.id === cat.id ? { ...c, logoUrl: '', iconKey: 'custom' as const } : c
+    );
+    await persistCategories(updatedCategories, `Removed logo for "${cat.name}".`);
+    if (previousLogoUrl) {
+      void deleteAdminWebsitePhoto(previousLogoUrl);
+    }
+  };
+
+  const handleRequestDeleteCategory = (cat: ServiceCategoryConfig) => {
+    const counts = serviceCountsByCategory[cat.id];
+    const hasLinkedServices = (counts?.total || 0) > 0;
+    if (!hasLinkedServices) {
+      setPendingDeleteCatId(null);
+      void persistCategories(
+        categoriesList.filter((c) => c.id !== cat.id),
+        `Removed "${cat.name}".`
+      );
+      return;
+    }
+    const fallbackTarget = categoriesList.find((c) => c.id !== cat.id);
+    setPendingDeleteCatId(cat.id);
+    setReassignTargetCatId(fallbackTarget?.id || '');
+    setErrorMsg(null);
+  };
+
+  const handleConfirmReassignAndDeleteCategory = async (cat: ServiceCategoryConfig) => {
+    const remainingCategories = categoriesList
+      .filter((c) => c.id !== cat.id)
+      .map((c, idx) => ({ ...c, displayOrder: idx + 1 }));
+    const targetCategory = remainingCategories.find((c) => c.id === reassignTargetCatId);
+    if (!targetCategory) {
+      setErrorMsg('Please select a destination category before deleting.');
+      return;
+    }
+
+    const affectedServices = services
+      .filter((svc) => resolveServiceCategoryId(svc, categoriesList) === cat.id)
+      .map((svc) => ({
+        ...svc,
+        categoryId: targetCategory.id,
+        category: targetCategory.name,
+      }));
+
+    setSaving(true);
+    setMsg(null);
+    setErrorMsg(null);
+    try {
+      await withLoading(async () => {
+        if (affectedServices.length > 0) {
+          await batchUpdateServiceOffers(affectedServices, remainingCategories);
+        }
+        const updatedSettings = { ...formSettings, categories: remainingCategories };
+        setFormSettings(updatedSettings);
+        await updateSiteSettings(updatedSettings);
+        setPendingDeleteCatId(null);
+        setMsg(
+          `Moved ${affectedServices.length} service(s) to "${targetCategory.name}" and removed "${cat.name}".`
+        );
+      }, 'Reassigning services & deleting category...');
+    } catch {
+      setErrorMsg('Failed to reassign services and delete category.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleMoveCategory = async (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= categoriesList.length) return;
+    const copy = [...categoriesList];
+    const [item] = copy.splice(index, 1);
+    copy.splice(target, 0, item);
+    await persistCategories(copy, `Moved "${item.name}" to #${target + 1}.`);
+  };
+
+  const handleUploadAsset = async (
+    files: FileList | null,
+    folder: AdminMediaFolder,
+    applyAndBuildNext: (url: string, current: SiteSettings) => SiteSettings
+  ) => {
+    if (!files || !files[0] || uploadPct > 0) return;
+    const file = files[0];
+    setUploadPct(2);
+    setErrorMsg(null);
+    setMsg(null);
+    try {
+      await withLoading(async () => {
+        const res = await uploadAdminWebsitePhoto({
+          file,
+          folder,
+          onProgress: setUploadPct,
+        });
+        setUploadPct(100);
+        const nextSettings = applyAndBuildNext(res.url, formSettings);
+        setFormSettings(nextSettings);
+        await updateSiteSettings(nextSettings);
+        setMsg('Photo uploaded (100%) and saved live automatically.');
+      }, 'Uploading & saving photo...');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Upload failed. Please pick a valid JPG, PNG, or WebP photo.'
+      );
+    } finally {
+      setUploadPct(0);
+    }
+  };
+
+  // ==========================================================
+  // SECTION: MANAGE CATEGORIES
+  // ==========================================================
+  if (section === 'categories') {
+    return (
+      <div className="space-y-6">
+        <form onSubmit={handleAddCategory} className="gd-card rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display font-bold text-xl text-[#000000]">
+                Manage Service Categories ({categoriesList.length} / {MAX_CATEGORIES})
+              </h3>
+              <p className="text-xs sm:text-sm text-[#000000]/70">
+                Add up to {MAX_CATEGORIES} categories, edit category names, descriptions, or logos, reorder, or enable/disable live across Homepage and Services.
+              </p>
+            </div>
+            <span
+              className={`px-3 py-1 rounded-xl text-xs font-mono-tabular font-bold border ${
+                isAtCategoryLimit
+                  ? 'bg-amber-50 border-amber-300 text-amber-800'
+                  : 'bg-[#ACC0ED]/35 border-[#4975B9]/40 text-[#000000]'
+              }`}
+            >
+              {categoriesList.length} / {MAX_CATEGORIES} Used
+            </span>
+          </div>
+
+          {isAtCategoryLimit && (
+            <p
+              role="status"
+              className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2"
+            >
+              Maximum limit of {MAX_CATEGORIES} categories reached. Edit an existing category below or delete an unused one to add another.
+            </p>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <input
+              type="text"
+              value={newCatName}
+              onChange={(e) => setNewCatName(e.target.value)}
+              placeholder="New Category Name (e.g. Threads Services)"
+              className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white"
+            />
+            <input
+              type="text"
+              value={newCatDesc}
+              onChange={(e) => setNewCatDesc(e.target.value)}
+              placeholder="Short description"
+              className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white"
+            />
+          </div>
+
+          {/* Custom Category Logo Uploader for New Category (Gallery / Photos / Files) */}
+          <div className="rounded-xl bg-[#ACC0ED]/15 border border-[#ACC0ED] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <CategoryLogo
+                category={{
+                  id: 'new-category-preview',
+                  name: newCatName || 'New Category',
+                  iconKey: 'custom',
+                  logoUrl: newCatLogoUpload?.previewUrl || newCatLogoUrl,
+                }}
+                size="md"
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#000000]">
+                  Category Logo (Optional — Upload Any Design)
+                </p>
+                <p className="text-[11px] text-[#000000]/65">
+                  {newCatLogoUpload?.uploading
+                    ? `Uploading logo ${newCatLogoUpload.percent}%...`
+                    : newCatLogoUrl
+                      ? 'Custom logo uploaded and ready in preview'
+                      : 'Choose PNG, JPG, JPEG, or WEBP from Gallery, Photos, or Files'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <label
+                data-testid="new-category-upload-logo-btn"
+                className={`gd-glow-btn-blue px-3.5 min-h-[40px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  newCatLogoUpload?.uploading ? 'opacity-60 pointer-events-none' : ''
+                }`}
+              >
+                <Camera className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
+                <span>
+                  {newCatLogoUpload?.uploading
+                    ? `Uploading ${newCatLogoUpload.percent}%`
+                    : 'Upload From Gallery'}
+                </span>
+                <input
+                  type="file"
+                  disabled={Boolean(newCatLogoUpload?.uploading)}
+                  accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                  onChange={(e) => {
+                    void handleUploadNewCategoryLogo(e.target.files);
+                    e.target.value = '';
+                  }}
+                  className="sr-only"
+                />
+              </label>
+
+              {(newCatLogoUrl || newCatLogoUpload?.previewUrl) && !newCatLogoUpload?.uploading && (
+                <button
+                  type="button"
+                  data-testid="new-category-delete-logo-btn"
+                  onClick={handleRemoveNewCategoryLogo}
+                  className="px-3 min-h-[40px] rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700 hover:bg-rose-100 inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Delete</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {newCatLogoUpload?.uploading && (
+            <div className="w-full h-1.5 rounded-full bg-[#ACC0ED]/35 overflow-hidden border border-[#ACC0ED]">
+              <div
+                className="h-full bg-gradient-to-r from-[#121B30] to-[#4975B9] transition-all duration-150"
+                style={{ width: `${Math.max(6, newCatLogoUpload.percent)}%` }}
+              />
+            </div>
+          )}
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={saving || isAtCategoryLimit || Boolean(newCatLogoUpload?.uploading)}
+              className="gd-glow-btn-royal w-full sm:w-auto px-6 h-10 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {saving ? (
+                <BouncingDots size="xs" variant="white" />
+              ) : (
+                <>
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  <span>{isAtCategoryLimit ? `Limit (${MAX_CATEGORIES}) Reached` : 'Add Category'}</span>
+                </>
+              )}
+            </button>
+          </div>
+          {msg && <p className="text-xs font-semibold text-[#4975B9]">{msg}</p>}
+          {errorMsg && (
+            <p role="alert" className="text-xs font-semibold text-rose-600">
+              {errorMsg}
+            </p>
+          )}
+        </form>
+
+        <div className="space-y-3">
+          {categoriesList.map((cat, idx) => {
+            const counts = serviceCountsByCategory[cat.id] || { total: 0, active: 0 };
+            const isConfirmingReassign = pendingDeleteCatId === cat.id;
+            const targetOptions = categoriesList.filter((c) => c.id !== cat.id);
+            const logoUpload = categoryLogoUploads[cat.id];
+            const previewCategory = logoUpload?.previewUrl
+              ? { ...cat, logoUrl: logoUpload.previewUrl, iconKey: 'custom' as const }
+              : cat;
+            const hasLogoSet = Boolean(cat.logoUrl?.trim() || logoUpload?.previewUrl);
+
+            return (
+              <div
+                key={cat.id}
+                data-testid={`admin-category-card-${cat.id}`}
+                className="gd-card rounded-2xl p-4 space-y-3"
+              >
+                <div className="flex flex-col lg:flex-row lg:items-center gap-4">
+                  {/* Live Logo Preview + Upload / Replace / Delete Controls */}
+                  <div className="flex items-center gap-3.5 shrink-0">
+                    <CategoryLogo category={previewCategory} size="lg" />
+                    <div className="flex flex-col gap-1.5 min-w-[140px]">
+                      <span className="text-[11px] font-bold text-[#4975B9]">
+                        {logoUpload?.uploading
+                          ? `Uploading ${logoUpload.percent}%`
+                          : cat.logoUrl?.trim()
+                            ? 'Custom Logo Uploaded'
+                            : 'No Custom Logo'}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <label
+                          data-testid={`cat-upload-logo-${cat.id}`}
+                          className={`gd-glow-btn-blue px-3 min-h-[34px] rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                            logoUpload?.uploading ? 'opacity-60 pointer-events-none' : ''
+                          }`}
+                        >
+                          <Camera className="w-3.5 h-3.5 text-[#4975B9]" aria-hidden="true" />
+                          <span>
+                            {logoUpload?.uploading
+                              ? `${logoUpload.percent}%`
+                              : 'Upload From Gallery'}
+                          </span>
+                          <input
+                            type="file"
+                            disabled={Boolean(logoUpload?.uploading)}
+                            accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                            onChange={(e) => {
+                              void handleUploadExistingCategoryLogo(cat, e.target.files);
+                              e.target.value = '';
+                            }}
+                            className="sr-only"
+                          />
+                        </label>
+                        {hasLogoSet && !logoUpload?.uploading && (
+                          <button
+                            type="button"
+                            disabled={saving}
+                            data-testid={`cat-delete-logo-${cat.id}`}
+                            onClick={() => void handleDeleteExistingCategoryLogo(cat)}
+                            aria-label={`Delete logo for ${cat.name}`}
+                            className="px-2.5 min-h-[34px] rounded-xl bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-700 hover:bg-rose-100 inline-flex items-center justify-center gap-1 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Delete</span>
+                          </button>
+                        )}
+                      </div>
+                      <span className="text-[10px] text-[#000000]/55">
+                        PNG, JPG, JPEG, WEBP (Gallery / Files)
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Category Name & Description Inputs */}
+                  <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2.5 min-w-0">
+                    <input
+                      type="text"
+                      value={cat.name}
+                      aria-label={`Category name for ${cat.name}`}
+                      onChange={(e) =>
+                        setFormSettings((prev) => ({
+                          ...prev,
+                          categories: categoriesList.map((c) =>
+                            c.id === cat.id ? { ...c, name: e.target.value } : c
+                          ),
+                        }))
+                      }
+                      className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-xs sm:text-sm font-bold text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={cat.description}
+                      aria-label={`Description for ${cat.name}`}
+                      onChange={(e) =>
+                        setFormSettings((prev) => ({
+                          ...prev,
+                          categories: categoriesList.map((c) =>
+                            c.id === cat.id ? { ...c, description: e.target.value } : c
+                          ),
+                        }))
+                      }
+                      className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-xs text-[#000000]/80 focus:outline-none focus:border-[#4975B9] focus:bg-white"
+                    />
+                  </div>
+
+                  {/* Order, Visibility, Save & Delete Category Actions */}
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap lg:flex-col items-center gap-1.5 shrink-0">
+                    <div className="flex gap-1 w-full">
+                      <button
+                        type="button"
+                        disabled={idx === 0 || saving}
+                        onClick={() => handleMoveCategory(idx, -1)}
+                        aria-label={`Move ${cat.name} up`}
+                        className="flex-1 h-9 px-2 rounded-lg bg-[#ACC0ED]/25 border border-[#ACC0ED] text-[#4975B9] hover:text-[#121B30] hover:border-[#4975B9] inline-flex items-center justify-center cursor-pointer disabled:opacity-40"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === categoriesList.length - 1 || saving}
+                        onClick={() => handleMoveCategory(idx, 1)}
+                        aria-label={`Move ${cat.name} down`}
+                        className="flex-1 h-9 px-2 rounded-lg bg-[#ACC0ED]/25 border border-[#ACC0ED] text-[#4975B9] hover:text-[#121B30] hover:border-[#4975B9] inline-flex items-center justify-center cursor-pointer disabled:opacity-40"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() =>
+                        void persistCategories(
+                          categoriesList.map((c) =>
+                            c.id === cat.id ? { ...c, enabled: !c.enabled } : c
+                          ),
+                          `${cat.name} ${cat.enabled ? 'disabled' : 'enabled'}.`
+                        )
+                      }
+                      className={`w-full h-9 px-3 rounded-lg text-xs font-bold border cursor-pointer ${
+                        cat.enabled
+                          ? 'bg-[#41D181] border-[#2EBB6C] text-[#000000]'
+                          : 'bg-[#ACC0ED]/25 border-[#ACC0ED] text-[#000000]/65'
+                      }`}
+                    >
+                      {cat.enabled ? 'Enabled' : 'Disabled'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() =>
+                        void persistCategories(categoriesList, `Saved "${cat.name}".`)
+                      }
+                      className="w-full h-9 gd-glow-btn-royal px-3 rounded-lg text-xs font-bold cursor-pointer"
+                    >
+                      Save
+                    </button>
+                    {categoriesList.length > 1 && (
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => handleRequestDeleteCategory(cat)}
+                        aria-label={`Delete ${cat.name}`}
+                        className="w-full h-9 px-3 rounded-lg bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                      >
+                        Delete Cat.
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {logoUpload?.uploading && (
+                  <div className="w-full h-1.5 rounded-full bg-[#ACC0ED]/35 overflow-hidden border border-[#ACC0ED]">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#121B30] to-[#4975B9] transition-all duration-150"
+                      style={{ width: `${Math.max(6, logoUpload.percent)}%` }}
+                    />
+                  </div>
+                )}
+
+                {logoUpload?.error && (
+                  <p role="alert" className="text-xs font-semibold text-rose-600">
+                    {logoUpload.error}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#000000]/65 pt-1.5 border-t border-[#ACC0ED]/60">
+                  <span>
+                    Assigned Services:{' '}
+                    <strong className="text-[#000000] font-mono-tabular">
+                      {counts.total} total ({counts.active} active)
+                    </strong>
+                  </span>
+                  <span className="font-mono-tabular text-[#000000]/50">ID: {cat.id}</span>
+                </div>
+
+                {isConfirmingReassign && (
+                  <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 space-y-2.5 text-xs">
+                    <p className="font-semibold text-rose-700">
+                      "{cat.name}" currently has {counts.total} service(s). Choose which category should receive them before deleting:
+                    </p>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <select
+                        value={reassignTargetCatId}
+                        onChange={(e) => setReassignTargetCatId(e.target.value)}
+                        aria-label={`Destination category for services from ${cat.name}`}
+                        className="flex-1 h-9 px-3 rounded-lg bg-white border border-[#ACC0ED] text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                      >
+                        {targetOptions.map((opt) => (
+                          <option key={opt.id} value={opt.id} className="bg-white text-[#000000]">
+                            {opt.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={saving || !reassignTargetCatId}
+                        onClick={() => void handleConfirmReassignAndDeleteCategory(cat)}
+                        className="px-3.5 h-9 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        Move {counts.total} &amp; Delete
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => setPendingDeleteCatId(null)}
+                        className="gd-glow-btn-blue px-3 h-9 rounded-lg font-semibold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  // ==========================================================
+  // SECTION: CUSTOMERS
+  // ==========================================================
+  if (section === 'customers') {
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display font-bold text-xl text-[#000000]">
+              Customer Directory ({customers.length})
+            </h3>
+            <p className="text-xs sm:text-sm text-[#000000]/70">
+              View customer contact details, order history counts, total spend, and chat directly via WhatsApp.
+            </p>
+          </div>
+          <div className="relative w-full sm:w-72">
+            <Search className="w-4 h-4 text-[#4975B9] absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+            <input
+              type="text"
+              value={customerSearch}
+              onChange={(e) => setCustomerSearch(e.target.value)}
+              placeholder="Search name, phone, order ID..."
+              className="w-full h-10 pl-10 pr-3 rounded-xl bg-white border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9]"
+            />
+          </div>
+        </div>
+
+        {customers.length === 0 ? (
+          <div className="gd-card rounded-2xl p-8 text-center text-[#000000]/65">
+            Customers will appear automatically as orders arrive.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {customers.map((c) => (
+              <div
+                key={c.mobile}
+                className="gd-card rounded-2xl p-4 flex items-center justify-between gap-3"
+              >
+                <div className="space-y-0.5 min-w-0">
+                  <p className="font-bold text-[#000000] truncate">{c.name}</p>
+                  <p className="font-mono-tabular text-xs text-[#000000]/65">{c.mobile}</p>
+                  <p className="text-xs text-[#000000]/75 pt-0.5">
+                    {c.count} Order(s) · Total: <strong className="text-[#4975B9]">{formatPriceINR(c.totalSpent)}</strong> · Latest: {c.lastOrderId}
+                  </p>
+                </div>
+                <a
+                  href={buildWhatsAppUrl(c.mobile, `Hello ${c.name} from ${settings.brandName}`)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="gd-glow-btn-whatsapp px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                >
+                  <MessageCircle className="w-4 h-4 text-[#000000]" aria-hidden="true" />
+                  Chat
+                </a>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ==========================================================
+  // SECTION: WEBSITE SETTINGS (Brand Info | Payment & WhatsApp | Studio Announcements)
+  // ==========================================================
+  const sampleWaMsg = formatWhatsAppMessage({
+    brandName: formSettings.brandName || 'gurudev_designs',
+    orderId: 'GD-261125-4829',
+    customerName: 'Rakesh Patel',
+    mobile: '+91 98765 43210',
+    serviceName: 'Business Poster',
+    servicePrice: 399,
+    discountAmount: 0,
+    finalAmount: 399,
+    paymentMethod: 'Scan & Pay QR',
+    paymentReference: 'UTR432910884712',
+    paymentStatus: 'PAYMENT VERIFICATION PENDING',
+    designSize: '1080 x 1080 px',
+    language: 'Gujarati',
+    requirements: 'Diwali offer poster with gold theme',
+    designText: 'શુભ દિવાળી',
+    specialInstructions: 'High resolution PNG',
+  });
+
+  return (
+    <div className="space-y-5">
+      {/* Website Settings Sub-Navigation */}
+      <div className="gd-card rounded-2xl p-2.5 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setWebsiteSubTab('brand')}
+          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-all ${
+            websiteSubTab === 'brand'
+              ? 'bg-[#4975B9] text-white shadow-sm'
+              : 'bg-[#ACC0ED]/25 text-[#000000] border border-[#ACC0ED] hover:bg-[#ACC0ED]/45'
+          }`}
+        >
+          <Globe className="w-4 h-4" aria-hidden="true" />
+          <span>Website Text &amp; Brand Info</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setWebsiteSubTab('payments-whatsapp')}
+          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-all ${
+            websiteSubTab === 'payments-whatsapp'
+              ? 'bg-[#4975B9] text-white shadow-sm'
+              : 'bg-[#ACC0ED]/25 text-[#000000] border border-[#ACC0ED] hover:bg-[#ACC0ED]/45'
+          }`}
+        >
+          <CreditCard className="w-4 h-4" aria-hidden="true" />
+          <span>Payment, UPI &amp; WhatsApp</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setWebsiteSubTab('announcements')}
+          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-all ${
+            websiteSubTab === 'announcements'
+              ? 'bg-[#4975B9] text-white shadow-sm'
+              : 'bg-[#ACC0ED]/25 text-[#000000] border border-[#ACC0ED] hover:bg-[#ACC0ED]/45'
+          }`}
+        >
+          <Bell className="w-4 h-4" aria-hidden="true" />
+          <span>Studio Announcements</span>
+        </button>
+      </div>
+
+      {websiteSubTab === 'announcements' && <AdminNotificationsPanel />}
+
+      {websiteSubTab === 'payments-whatsapp' && (
+        <form onSubmit={handleSaveSettings} className="gd-card rounded-2xl p-5 sm:p-6 space-y-5 max-w-3xl">
+          <h3 className="font-display font-bold text-xl text-[#000000]">
+            Payment Gateway, UPI &amp; WhatsApp Settings
+          </h3>
+
+          <div className="rounded-2xl bg-[#ACC0ED]/20 border border-[#ACC0ED] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-bold text-[#4975B9]">Razorpay Checkout Gateway</p>
+                <p className="text-xs text-[#000000]/70">
+                  Server API keys are kept securely in server environment secrets.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#000000] cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={formSettings.razorpayEnabled !== false}
+                  onChange={(e) =>
+                    setFormSettings({ ...formSettings, razorpayEnabled: e.target.checked })
+                  }
+                  className="w-4 h-4 accent-[#4975B9] cursor-pointer"
+                />
+                Enable Razorpay
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1 min-w-0">
+                <label className="text-xs font-semibold text-[#000000]">Checkout Merchant Name</label>
+                <input
+                  type="text"
+                  value={formSettings.razorpayMerchantName || ''}
+                  onChange={(e) =>
+                    setFormSettings({ ...formSettings, razorpayMerchantName: e.target.value })
+                  }
+                  placeholder="gurudev_designs"
+                  className="w-full h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9]"
+                />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <label className="text-xs font-semibold text-[#000000]">Public Key Reference (Optional)</label>
+                <input
+                  type="text"
+                  value={formSettings.razorpayKeyId || ''}
+                  onChange={(e) =>
+                    setFormSettings({ ...formSettings, razorpayKeyId: e.target.value })
+                  }
+                  placeholder="rzp_live_... or configured on server"
+                  className="w-full h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm font-mono-tabular text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9]"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-[#000000]">UPI ID</label>
+            <input
+              type="text"
+              value={formSettings.upiId}
+              onChange={(e) => setFormSettings({ ...formSettings, upiId: e.target.value })}
+              className="w-full h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] font-mono-tabular focus:outline-none focus:border-[#4975B9] focus:bg-white"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-[#000000]">Payment QR Code Image</label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={formSettings.paymentQrUrl}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, paymentQrUrl: e.target.value })
+                }
+                placeholder="Paste QR image URL or upload..."
+                className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white"
+              />
+              <label className="gd-glow-btn-blue px-4 h-10 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0">
+                <Camera className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
+                <span>{uploadPct > 0 ? `Uploading ${uploadPct}%` : 'Upload QR'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    void handleUploadAsset(e.target.files, 'qr', (url, current) => ({
+                      ...current,
+                      paymentQrUrl: url,
+                    }));
+                    e.target.value = '';
+                  }}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+            {uploadPct > 0 && (
+              <div className="w-full h-1.5 rounded-full bg-[#ACC0ED]/35 overflow-hidden border border-[#ACC0ED]">
+                <div
+                  className="h-full bg-gradient-to-r from-[#121B30] to-[#4975B9] transition-all duration-150"
+                  style={{ width: `${Math.max(5, uploadPct)}%` }}
+                />
+              </div>
+            )}
+            {resolveAssetUrl(formSettings.paymentQrUrl) && (
+              <img
+                src={resolveAssetUrl(formSettings.paymentQrUrl)}
+                alt="Payment QR Preview"
+                className="w-28 h-28 rounded-xl bg-white border border-[#ACC0ED] p-1.5 object-contain mt-2 shadow-sm"
+              />
+            )}
+          </div>
+
+          <div className="space-y-3 pt-2 border-t border-[#ACC0ED]/60">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-[#000000]">
+                Admin WhatsApp Number (with country code, e.g. 919876543210)
+              </label>
+              <input
+                type="text"
+                required
+                value={formSettings.whatsappNumber}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, whatsappNumber: e.target.value })
+                }
+                className="w-full h-11 px-3.5 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm font-mono-tabular text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-[#000000]">
+                  WhatsApp Community Group Invite Link
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFormSettings({
+                      ...formSettings,
+                      whatsappCommunityUrl: WHATSAPP_COMMUNITY_URL,
+                    })
+                  }
+                  className="text-[11px] font-bold text-[#4975B9] hover:underline cursor-pointer"
+                >
+                  Reset Default
+                </button>
+              </div>
+              <input
+                type="url"
+                data-testid="admin-whatsapp-community-url-input"
+                value={formSettings.whatsappCommunityUrl || ''}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, whatsappCommunityUrl: e.target.value })
+                }
+                placeholder={WHATSAPP_COMMUNITY_URL}
+                className="w-full h-11 px-3.5 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-xs sm:text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+              />
+              <p className="text-[11px] text-[#000000]/65">
+                Used by the green WhatsApp Community Join banner on the Home Screen and floating support widget.
+              </p>
+            </div>
+
+            <div className="pt-2 space-y-1">
+              <p className="text-xs font-semibold text-[#4975B9]">Live WhatsApp Message Preview</p>
+              <pre className="bg-[#ACC0ED]/20 border border-[#ACC0ED] rounded-xl p-3.5 text-xs text-[#000000] whitespace-pre-wrap font-mono-tabular overflow-x-auto">
+                {sampleWaMsg}
+              </pre>
+            </div>
+          </div>
+
+          {msg && <p className="text-xs font-semibold text-[#4975B9]">{msg}</p>}
+          {errorMsg && (
+            <p role="alert" className="text-xs font-semibold text-rose-600">
+              {errorMsg}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="gd-glow-btn-royal px-6 py-2.5 rounded-xl text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
+          >
+            {saving ? (
+              <BouncingDots size="xs" variant="white" label="Saving..." />
+            ) : (
+              <>
+                <Save className="w-4 h-4" aria-hidden="true" />
+                <span>Save Payment &amp; WhatsApp Settings</span>
+              </>
+            )}
+          </button>
+        </form>
+      )}
+
+      {websiteSubTab === 'brand' && (
+        <form onSubmit={handleSaveSettings} className="gd-card rounded-2xl p-5 sm:p-6 space-y-4 max-w-3xl">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="font-display font-bold text-xl text-[#000000]">
+              Website Text, Brand Info &amp; Menu Settings
+            </h3>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={async () => {
+                setSaving(true);
+                try {
+                  await withLoading(async () => {
+                    await seedDefaultsIfNeeded(true);
+                    setMsg('All 53 default services synced to Firestore.');
+                  }, 'Syncing 53 default services...');
+                } finally {
+                  setSaving(false);
+                }
+              }}
+              className="gd-glow-btn-blue px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-[#4975B9]" aria-hidden="true" />
+              Sync Default 53 Services
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1 min-w-0">
+              <label className="text-xs font-semibold text-[#000000]">Brand Name</label>
+              <input
+                type="text"
+                required
+                value={formSettings.brandName}
+                onChange={(e) => setFormSettings({ ...formSettings, brandName: e.target.value })}
+                className="w-full h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+              />
+            </div>
+            <div className="space-y-1 min-w-0">
+              <label className="text-xs font-semibold text-[#000000]">Instagram Profile Link</label>
+              <input
+                type="text"
+                value={formSettings.instagramUrl}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, instagramUrl: e.target.value })
+                }
+                className="w-full h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+              />
+            </div>
+            <div className="space-y-1 min-w-0">
+              <label className="text-xs font-semibold text-[#000000]">Contact Email</label>
+              <input
+                type="email"
+                value={formSettings.contactEmail}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, contactEmail: e.target.value })
+                }
+                className="w-full h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+              />
+            </div>
+            <div className="space-y-1 min-w-0">
+              <label className="text-xs font-semibold text-[#000000]">Contact Phone</label>
+              <input
+                type="text"
+                value={formSettings.contactPhone}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, contactPhone: e.target.value })
+                }
+                className="w-full h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+              />
+            </div>
+            <div className="space-y-1 min-w-0">
+              <label className="text-xs font-semibold text-[#000000]">WhatsApp Number (with country code)</label>
+              <input
+                type="text"
+                required
+                value={formSettings.whatsappNumber}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, whatsappNumber: e.target.value })
+                }
+                className="w-full h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm font-mono-tabular text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+              />
+            </div>
+            <div className="space-y-1 min-w-0">
+              <label className="text-xs font-semibold text-[#000000]">Contact Address</label>
+              <input
+                type="text"
+                value={formSettings.contactAddress}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, contactAddress: e.target.value })
+                }
+                className="w-full h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+              />
+            </div>
+            <div className="sm:col-span-2 space-y-1 min-w-0">
+              <label className="text-xs font-semibold text-[#000000]">
+                WhatsApp Community Group Link
+              </label>
+              <input
+                type="url"
+                value={formSettings.whatsappCommunityUrl || ''}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, whatsappCommunityUrl: e.target.value })
+                }
+                placeholder={WHATSAPP_COMMUNITY_URL}
+                className="w-full h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-xs font-semibold text-[#000000]">Website Description</label>
+            <textarea
+              rows={2}
+              required
+              value={formSettings.websiteDescription}
+              onChange={(e) =>
+                setFormSettings({ ...formSettings, websiteDescription: e.target.value })
+              }
+              className="w-full p-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1 min-w-0">
+              <label className="text-xs font-semibold text-[#000000]">Homepage Banner Title</label>
+              <input
+                type="text"
+                required
+                value={formSettings.bannerTitle}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, bannerTitle: e.target.value })
+                }
+                className="w-full h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+              />
+            </div>
+            <div className="space-y-1 min-w-0">
+              <label className="text-xs font-semibold text-[#000000]">Homepage Banner Subtitle</label>
+              <input
+                type="text"
+                required
+                value={formSettings.bannerSubtitle}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, bannerSubtitle: e.target.value })
+                }
+                className="w-full h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+              />
+            </div>
+          </div>
+
+          {/* Quick Logo Upload */}
+          <div className="rounded-2xl bg-[#ACC0ED]/20 border border-[#ACC0ED] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h4 className="font-display font-bold text-sm text-[#4975B9]">Brand Logo</h4>
+                <p className="text-xs text-[#000000]/70">
+                  Upload or replace brand logo. Updates Header, Footer, and Admin Console.
+                </p>
+              </div>
+              {formSettings.logoUrl && (
+                <button
+                  type="button"
+                  onClick={() => setFormSettings({ ...formSettings, logoUrl: '' })}
+                  className="text-xs font-semibold text-rose-600 hover:text-rose-800 cursor-pointer"
+                >
+                  Remove Logo
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-center gap-4">
+              <div className="w-16 h-16 rounded-xl overflow-hidden bg-white border border-[#ACC0ED] flex items-center justify-center shrink-0">
+                {formSettings.logoUrl ? (
+                  <SafeImage
+                    src={formSettings.logoUrl}
+                    alt="Logo Preview"
+                    className="w-full h-full object-cover"
+                    fallbackLabel="Logo"
+                  />
+                ) : (
+                  <span className="font-display font-extrabold text-xs text-[#4975B9]">GD</span>
+                )}
+              </div>
+
+              <div className="flex-1 w-full space-y-2">
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={formSettings.logoUrl}
+                    onChange={(e) => setFormSettings({ ...formSettings, logoUrl: e.target.value })}
+                    placeholder="Logo image URL or upload file..."
+                    className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-xs text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9]"
+                  />
+                  <label className="gd-glow-btn-blue px-4 h-10 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0">
+                    <Camera className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
+                    <span>{uploadPct > 0 ? `Uploading ${uploadPct}%` : 'Change Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => {
+                        void handleUploadAsset(e.target.files, 'brand', (url, current) => ({
+                          ...current,
+                          logoUrl: url,
+                        }));
+                        e.target.value = '';
+                      }}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+                {uploadPct > 0 && (
+                  <div className="w-full h-1.5 rounded-full bg-white overflow-hidden border border-[#ACC0ED]">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#121B30] to-[#4975B9] transition-all duration-150"
+                      style={{ width: `${Math.max(5, uploadPct)}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Website Menu Visibility Controls */}
+          <div className="rounded-2xl bg-[#ACC0ED]/20 border border-[#ACC0ED] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="font-display font-bold text-sm text-[#4975B9]">
+                  Website Menu Visibility
+                </h4>
+                <p className="text-xs text-[#000000]/70">
+                  Choose which items appear inside the slide-in navigation menu.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setFormSettings((prev) => ({
+                    ...prev,
+                    menuVisibility: { ...DEFAULT_MENU_VISIBILITY },
+                  }))
+                }
+                className="text-xs font-semibold text-[#4975B9] hover:text-[#121B30] cursor-pointer"
+              >
+                Show All Menu Items
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {MENU_ITEMS.map((item) => {
+                const visible =
+                  formSettings.menuVisibility?.[item.key] ?? DEFAULT_MENU_VISIBILITY[item.key];
+                return (
+                  <label
+                    key={item.key}
+                    className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-white border border-[#ACC0ED] cursor-pointer hover:border-[#4975B9]"
+                  >
+                    <span className="text-xs font-medium text-[#000000]">{item.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={visible}
+                      onChange={() => handleToggleMenuVisibility(item.key)}
+                      aria-label={`Show ${item.label} in menu`}
+                      className="w-4 h-4 accent-[#4975B9] cursor-pointer"
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          {msg && <p className="text-xs font-semibold text-[#4975B9]">{msg}</p>}
+          {errorMsg && (
+            <p role="alert" className="text-xs font-semibold text-rose-600">
+              {errorMsg}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={saving}
+            className="gd-glow-btn-royal px-6 py-2.5 rounded-xl text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer"
+          >
+            {saving ? (
+              <BouncingDots size="xs" variant="white" label="Saving..." />
+            ) : (
+              <>
+                <Save className="w-4 h-4" aria-hidden="true" />
+                <span>Save Website Settings</span>
+              </>
+            )}
+          </button>
+        </form>
+      )}
+    </div>
+  );
+};
