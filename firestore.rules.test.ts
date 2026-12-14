@@ -90,6 +90,9 @@ test('settings/site validates website photo collections, 10-category cap, and no
   assert.ok(rulesContent.includes('data.categories.size() <= 10'));
   assert.ok(rulesContent.includes("'sliderImages', 'galleryImages', 'sectionPhotos'"));
   assert.ok(rulesContent.includes("'videoEditingSeeded', 'defaultPricesSeeded'"));
+  assert.ok(rulesContent.includes("'logoEditorSettings'"));
+  assert.ok(rulesContent.includes("data.logoEditorSettings.defaultPosition in ['center', 'top-left', 'top-right', 'bottom-left', 'bottom-right']"));
+  assert.ok(blueprint.entities.SiteSettings.properties.logoEditorSettings);
   assert.ok(rulesContent.includes("(!('defaultPricesSeeded' in data.keys()) || data.defaultPricesSeeded is bool)"));
   assert.ok(rulesContent.includes('match /notifications/{notificationId}'));
   assert.ok(rulesContent.includes('allow get, list: if true;'));

@@ -190,17 +190,21 @@ export const Footer: React.FC<FooterProps> = ({ settings, onNavigate }) => {
               className="inline-flex items-center gap-3 text-left cursor-pointer group focus-visible:outline-2 focus-visible:outline-[#ACC0ED] rounded-xl"
             >
               <div className="w-12 h-12 rounded-xl overflow-hidden bg-white border border-white/20 p-0.5 shadow-xs shrink-0 gd-icon-blink-glow">
-                <SafeImage
-                  src={
-                    !settings.logoUrl?.trim() || settings.logoUrl === '/icons/icon-192.png'
+                {(() => {
+                  const cleanLogo =
+                    settings.logoUrl === '/icons/icon-192.png'
                       ? '/assets/aistudio/gurudev_20261125_095441_0000_824c6cf7.png'
-                      : settings.logoUrl
-                  }
-                  fallbackSrc="/assets/aistudio/gurudev_20261125_095441_0000_824c6cf7.png"
-                  alt={FOOTER_BRAND_COPY.name}
-                  className="w-full h-full object-contain rounded-lg"
-                  fallbackLabel="GD"
-                />
+                      : (settings.logoUrl || '').trim();
+                  return (
+                    <SafeImage
+                      src={cleanLogo}
+                      fallbackSrc={cleanLogo}
+                      alt={FOOTER_BRAND_COPY.name}
+                      className="w-full h-full object-contain rounded-lg"
+                      fallbackLabel="GD"
+                    />
+                  );
+                })()}
               </div>
               <div>
                 <p className="font-display font-extrabold text-lg tracking-tight text-white group-hover:text-[#ACC0ED] transition-colors">

@@ -54,7 +54,9 @@ test('normalizeCategoryConfigList upgrades older 5-category Firestore doc by ins
     { id: PLATFORM_CATEGORY_IDS.WHATSAPP, name: 'WhatsApp Services', description: '', imageUrl: '', iconKey: 'whatsapp', enabled: true, displayOrder: 4 },
     { id: PLATFORM_CATEGORY_IDS.OTHER_DESIGNING, name: 'Other Designing Services', description: '', imageUrl: '', iconKey: 'design', enabled: true, displayOrder: 5 },
   ];
-  const upgraded = normalizeCategoryConfigList(preVideoFive);
+  const upgraded = normalizeCategoryConfigList(preVideoFive, {
+    allowLegacyVideoUpgrade: true,
+  });
   assert.equal(upgraded.length, 6);
   assert.deepEqual(
     upgraded.map((c) => c.id),
@@ -440,6 +442,14 @@ test('custom category logo with empty logoUrl and iconKey custom stays cleared w
   );
 });
 
-
-
-
+test('normalizeCategoryConfigList keeps Video Editing deleted once videoEditingSeeded is true (default)', () => {
+  const afterDeletingVideoEditing = DEFAULT_PLATFORM_CATEGORIES.filter(
+    (c) => c.id !== PLATFORM_CATEGORY_IDS.VIDEO_EDITING
+  );
+  const normalized = normalizeCategoryConfigList(afterDeletingVideoEditing);
+  assert.equal(normalized.length, 5);
+  assert.equal(
+    normalized.some((c) => c.id === PLATFORM_CATEGORY_IDS.VIDEO_EDITING),
+    false
+  );
+});

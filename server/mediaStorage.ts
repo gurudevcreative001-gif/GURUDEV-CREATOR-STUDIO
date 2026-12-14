@@ -188,41 +188,60 @@ export function isValidCloudflareAccountId(accountId: string): boolean {
   return CLOUDFLARE_ACCOUNT_ID_PATTERN.test(cleanEnvValue(accountId));
 }
 
-export function normalizeR2AccountId(raw: string): string {
+export function extractAccountIdFromEndpoint(endpointEnv?: string): string {
+  const raw = cleanEnvValue(endpointEnv);
+  if (!raw) return '';
+  const match = /([a-f0-9]{32})(?:\.(?:eu|fedramp))?\.r2\.cloudflarestorage\.com/i.exec(raw);
+  return match ? match[1].toLowerCase() : '';
+}
+
+export function extractJurisdictionFromEndpoint(endpointEnv?: string): string {
+  const raw = cleanEnvValue(endpointEnv);
+  if (!raw) return '';
+  const match = /\.(eu|fedramp)\.r2\.cloudflarestorage\.com/i.exec(raw);
+  return match ? match[1].toLowerCase() : '';
+}
+
+export function normalizeR2AccountId(raw?: string): string {
   let clean = cleanEnvValue(raw);
   if (!clean) return '';
   clean = clean.replace(/^https?:\/\//i, '');
   clean = clean.split('/')[0] || '';
   clean = clean.replace(/\.(?:eu\.|fedramp\.)?r2\.cloudflarestorage\.com$/i, '');
-  const virtualHostedAccountMatch = /^.+\.([a-f0-9]{32})$/i.exec(clean);
-  if (virtualHostedAccountMatch) {
-    clean = virtualHostedAccountMatch[1];
+  const hexMatch = /([a-f0-9]{32})/i.exec(clean);
+  if (hexMatch) {
+    return hexMatch[1].toLowerCase();
   }
-  return clean.trim();
+  return clean.trim().toLowerCase();
 }
 
 export function normalizeR2EndpointHost(endpointEnv: string, accountId: string): string {
+  const cleanAccount = normalizeR2AccountId(accountId);
   const rawEndpoint = cleanEnvValue(endpointEnv);
+  const jurisdiction = extractJurisdictionFromEndpoint(rawEndpoint);
+  const jurisdictionSuffix = jurisdiction ? `.${jurisdiction}` : '';
+
+  if (cleanAccount && isValidCloudflareAccountId(cleanAccount)) {
+    return `${cleanAccount}${jurisdictionSuffix}.r2.cloudflarestorage.com`;
+  }
+
+  const extractedFromEndpoint = extractAccountIdFromEndpoint(rawEndpoint);
+  if (extractedFromEndpoint) {
+    return `${extractedFromEndpoint}${jurisdictionSuffix}.r2.cloudflarestorage.com`;
+  }
+
   if (rawEndpoint) {
     let stripped = rawEndpoint.replace(/^https?:\/\//i, '').split('/')[0] || '';
-    stripped = stripped.replace(/:\d+$/, '').trim();
+    stripped = stripped.replace(/:\d+$/, '').trim().toLowerCase();
     if (stripped) {
-      // Prevent virtual-hosted bucket prefixes (e.g. bucket.<32hex>.r2.cloudflarestorage.com)
-      // which cause Cloudflare R2 TLS SNI handshake failures when combined with dotted buckets or S3 SDK paths
-      const virtualHostMatch = /^.+\.([a-f0-9]{32}(?:\.(?:eu|fedramp))?\.r2\.cloudflarestorage\.com)$/i.exec(
-        stripped
-      );
-      if (virtualHostMatch) {
-        return virtualHostMatch[1].toLowerCase();
-      }
-      // If user accidentally pasted their public r2.dev domain into R2_ENDPOINT, fall back to ACCOUNT_ID S3 API host
-      if (/\.r2\.dev$/i.test(stripped) && accountId) {
-        return `${accountId}.r2.cloudflarestorage.com`;
+      if (/\.r2\.dev$/i.test(stripped) && cleanAccount) {
+        return `${cleanAccount}.r2.cloudflarestorage.com`;
       }
       return stripped;
     }
   }
-  return accountId ? `${accountId}.r2.cloudflarestorage.com` : '';
+
+  return cleanAccount ? `${cleanAccount}.r2.cloudflarestorage.com` : '';
 }
 
 export function normalizeR2PublicUrl(raw: string): string {
@@ -234,36 +253,69 @@ export function normalizeR2PublicUrl(raw: string): string {
   return clean;
 }
 
-export function getR2DiagnosticStatus(): R2DiagnosticStatus {
-  const rawAccount = cleanEnvValue(process.env.R2_ACCOUNT_ID);
-  const rawEndpoint = cleanEnvValue(process.env.R2_ENDPOINT);
-  const accountId = normalizeR2AccountId(rawAccount);
+export function resolveR2EffectiveCredentials(env = process.env): {
+  accountId: string;
+  endpointHost: string;
+  endpointUrl: string | null;
+  region: 'auto';
+  accessKeyId: string;
+  secretAccessKey: string;
+  bucketName: string;
+  publicUrl: string;
+  missingFields: string[];
+  warnings: string[];
+} {
+  const rawAccount = cleanEnvValue(env.R2_ACCOUNT_ID);
+  const rawEndpoint = cleanEnvValue(env.R2_ENDPOINT);
+  const accountFromEndpoint = extractAccountIdFromEndpoint(rawEndpoint);
+  let accountId = normalizeR2AccountId(rawAccount);
+
+  const warnings: string[] = [];
+
+  if (!accountId && accountFromEndpoint) {
+    accountId = accountFromEndpoint;
+    warnings.push(`R2_ACCOUNT_ID was omitted and auto-extracted from R2_ENDPOINT ("${accountFromEndpoint}").`);
+  } else if (accountId && accountFromEndpoint && accountId !== accountFromEndpoint) {
+    warnings.push(
+      `Cloudflare Account ID mismatch: R2_ACCOUNT_ID is "${accountId}" but R2_ENDPOINT contains "${accountFromEndpoint}". Using R2_ACCOUNT_ID to ensure TLS certificate validity.`
+    );
+  }
+
   const endpointHost = normalizeR2EndpointHost(rawEndpoint, accountId);
-  const accessKeyId = cleanEnvValue(process.env.R2_ACCESS_KEY_ID);
-  const secretAccessKey = cleanEnvValue(process.env.R2_SECRET_ACCESS_KEY);
-  const bucketName = cleanEnvValue(process.env.R2_BUCKET_NAME).replace(/^\/+|\/+$/g, '');
-  const publicUrl = normalizeR2PublicUrl(process.env.R2_PUBLIC_URL || '');
+  const accessKeyId = cleanEnvValue(env.R2_ACCESS_KEY_ID);
+  const secretAccessKey = cleanEnvValue(env.R2_SECRET_ACCESS_KEY);
+  const bucketName = cleanEnvValue(env.R2_BUCKET_NAME).replace(/^\/+|\/+$/g, '');
+  const publicUrl = normalizeR2PublicUrl(env.R2_PUBLIC_URL || '');
 
   const missingFields: string[] = [];
-  if (!endpointHost) missingFields.push('R2_ACCOUNT_ID');
+  if (!accountId && !endpointHost) {
+    missingFields.push('R2_ACCOUNT_ID');
+  }
   if (!accessKeyId) missingFields.push('R2_ACCESS_KEY_ID');
   if (!secretAccessKey) missingFields.push('R2_SECRET_ACCESS_KEY');
   if (!bucketName) missingFields.push('R2_BUCKET_NAME');
   if (!publicUrl) missingFields.push('R2_PUBLIC_URL');
 
-  const warnings: string[] = [];
   if (rawAccount && rawAccount.includes('r2.cloudflarestorage.com')) {
     warnings.push('R2_ACCOUNT_ID contained a full URL/domain and was auto-normalized to account ID.');
   }
   if (accountId && !isValidCloudflareAccountId(accountId)) {
     warnings.push(
-      'R2_ACCOUNT_ID does not look like a 32-character hexadecimal Cloudflare Account ID. Incorrect account IDs cause TLS handshake failures on Cloudflare R2.'
+      'R2_ACCOUNT_ID does not look like a 32-character hexadecimal Cloudflare Account ID. Incorrect account IDs cause TLS handshake failures (EPROTO / alert 40) on Cloudflare R2.'
     );
   }
   if (rawEndpoint && /\.r2\.dev\b/i.test(rawEndpoint)) {
     warnings.push(
       'R2_ENDPOINT was set to an r2.dev public domain and was ignored; S3 API uploads must use https://ACCOUNT_ID.r2.cloudflarestorage.com.'
     );
+  }
+  if (rawEndpoint && rawEndpoint.includes('r2.cloudflarestorage.com')) {
+    const rawHost = rawEndpoint.replace(/^https?:\/\//i, '').split('/')[0] || '';
+    if (endpointHost && rawHost.toLowerCase() !== endpointHost.toLowerCase()) {
+      warnings.push(
+        `R2_ENDPOINT "${rawHost}" was auto-corrected to canonical endpoint "${endpointHost}" to prevent SSL/TLS handshake failures.`
+      );
+    }
   }
   if (endpointHost && /\.r2\.cloudflarestorage\.com$/i.test(endpointHost)) {
     const hostPrefix = endpointHost.replace(/\.(?:eu\.|fedramp\.)?r2\.cloudflarestorage\.com$/i, '');
@@ -277,42 +329,56 @@ export function getR2DiagnosticStatus(): R2DiagnosticStatus {
     warnings.push('R2_PUBLIC_URL should use HTTPS.');
   }
 
-  const configured = missingFields.length === 0;
-  return {
-    configured,
-    storageMode: configured ? 'r2' : 'local',
-    missingFields,
-    r2Host: endpointHost || null,
-    endpointUrl: endpointHost ? `https://${endpointHost}` : null,
-    region: 'auto',
-    bucketName: bucketName || null,
-    publicUrl: publicUrl || null,
-    warnings,
-  };
-}
-
-export function getR2Config(): R2Config | null {
-  const rawAccount = cleanEnvValue(process.env.R2_ACCOUNT_ID);
-  const rawEndpoint = cleanEnvValue(process.env.R2_ENDPOINT);
-  const accountId = normalizeR2AccountId(rawAccount);
-  const endpointHost = normalizeR2EndpointHost(rawEndpoint, accountId);
-  const accessKeyId = cleanEnvValue(process.env.R2_ACCESS_KEY_ID);
-  const secretAccessKey = cleanEnvValue(process.env.R2_SECRET_ACCESS_KEY);
-  const bucketName = cleanEnvValue(process.env.R2_BUCKET_NAME).replace(/^\/+|\/+$/g, '');
-  const publicUrl = normalizeR2PublicUrl(process.env.R2_PUBLIC_URL || '');
-
-  if (!endpointHost || !accessKeyId || !secretAccessKey || !bucketName || !publicUrl) {
-    return null;
-  }
   return {
     accountId,
     endpointHost,
-    endpointUrl: `https://${endpointHost}`,
+    endpointUrl: endpointHost ? `https://${endpointHost}` : null,
     region: 'auto',
     accessKeyId,
     secretAccessKey,
     bucketName,
     publicUrl,
+    missingFields,
+    warnings,
+  };
+}
+
+export function getR2DiagnosticStatus(): R2DiagnosticStatus {
+  const resolved = resolveR2EffectiveCredentials();
+  const configured = resolved.missingFields.length === 0;
+  return {
+    configured,
+    storageMode: configured ? 'r2' : 'local',
+    missingFields: resolved.missingFields,
+    r2Host: resolved.endpointHost || null,
+    endpointUrl: resolved.endpointUrl,
+    region: 'auto',
+    bucketName: resolved.bucketName || null,
+    publicUrl: resolved.publicUrl || null,
+    warnings: resolved.warnings,
+  };
+}
+
+export function getR2Config(): R2Config | null {
+  const resolved = resolveR2EffectiveCredentials();
+  if (
+    !resolved.endpointHost ||
+    !resolved.accessKeyId ||
+    !resolved.secretAccessKey ||
+    !resolved.bucketName ||
+    !resolved.publicUrl
+  ) {
+    return null;
+  }
+  return {
+    accountId: resolved.accountId,
+    endpointHost: resolved.endpointHost,
+    endpointUrl: resolved.endpointUrl!,
+    region: 'auto',
+    accessKeyId: resolved.accessKeyId,
+    secretAccessKey: resolved.secretAccessKey,
+    bucketName: resolved.bucketName,
+    publicUrl: resolved.publicUrl,
   };
 }
 
@@ -447,10 +513,16 @@ export function classifyR2Error(
     combined.includes('handshake failure') ||
     combined.includes('tls_alert_handshake_failure') ||
     combined.includes('ssl alert number 40') ||
+    combined.includes('alert 40') ||
+    combined.includes('ssl3_read_bytes') ||
+    combined.includes('tlsv1 alert') ||
+    combined.includes('err_ssl_protocol_error') ||
+    combined.includes('cert_altname_invalid') ||
+    combined.includes('hostname/ip does not match') ||
     combined.includes('eproto')
   ) {
     return new UpstreamStorageError(
-      `Cloudflare R2 SSL/TLS handshake failed for ${config.endpointHost} (${details.code || 'TLS_HANDSHAKE_FAILURE'}). Verify that R2_ACCOUNT_ID is your exact 32-character Cloudflare Account ID (no quotes or bucket prefix), R2_ENDPOINT is https://${config.accountId || 'ACCOUNT_ID'}.r2.cloudflarestorage.com, and R2 is active on the account.`,
+      `Cloudflare R2 SSL/TLS handshake failed for ${config.endpointHost} (${details.code || 'TLS_HANDSHAKE_FAILURE'}). Verify that R2_ACCOUNT_ID is your exact 32-character Cloudflare Account ID (no quotes or bucket prefix), R2_ENDPOINT is canonical https://${config.accountId || 'ACCOUNT_ID'}.r2.cloudflarestorage.com, and R2 is active on the account.`,
       502,
       details.code || 'ERR_SSL_TLS_ALERT_HANDSHAKE_FAILURE'
     );

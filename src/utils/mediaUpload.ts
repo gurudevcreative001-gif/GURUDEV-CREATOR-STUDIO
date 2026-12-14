@@ -207,24 +207,33 @@ export function formatStorageUploadError(err: unknown): string {
       ? String((err as { code?: string }).code || '')
       : '';
   const msg = err instanceof Error ? err.message : String(err || '');
+  const lowerMsg = msg.toLowerCase();
 
-  if (code === 'storage/unauthorized' || msg.includes('storage/unauthorized')) {
+  if (code === 'storage/unauthorized' || lowerMsg.includes('storage/unauthorized')) {
     return `Permission denied in Firebase Storage. Sign in as verified owner ${BOOTSTRAPPED_ADMIN_EMAIL} and ensure Storage rules are deployed.`;
   }
-  if (code === 'storage/unauthenticated' || msg.includes('storage/unauthenticated')) {
+  if (code === 'storage/unauthenticated' || lowerMsg.includes('storage/unauthenticated')) {
     return 'Authentication expired. Please sign in again and retry upload.';
   }
-  if (code === 'storage/bucket-not-found' || msg.includes('storage/bucket-not-found')) {
+  if (code === 'storage/bucket-not-found' || lowerMsg.includes('storage/bucket-not-found')) {
     return 'Firebase Storage bucket is unavailable. Using studio server storage failed — please retry.';
   }
-  if (code === 'storage/canceled' || msg.includes('storage/canceled')) {
+  if (code === 'storage/canceled' || lowerMsg.includes('storage/canceled')) {
     return 'Upload was canceled. Tap Retry to upload again.';
   }
-  if (code === 'storage/retry-limit-exceeded' || msg.includes('retry-limit-exceeded')) {
+  if (code === 'storage/retry-limit-exceeded' || lowerMsg.includes('retry-limit-exceeded')) {
     return 'Network interrupted during upload. Check your internet connection and tap Retry.';
   }
-  if (code === 'storage/quota-exceeded' || msg.includes('quota-exceeded')) {
+  if (code === 'storage/quota-exceeded' || lowerMsg.includes('quota-exceeded')) {
     return 'Firebase Storage quota reached. Please free space or upgrade Storage plan.';
+  }
+  if (
+    lowerMsg.includes('ssl/tls alert handshake failure') ||
+    lowerMsg.includes('handshake failed') ||
+    lowerMsg.includes('ssl alert number 40') ||
+    lowerMsg.includes('eproto')
+  ) {
+    return msg || 'Cloudflare R2 SSL/TLS handshake failed. Verify Account ID and endpoint format, then tap Retry.';
   }
   return msg || 'Upload failed. Please check connection and tap Retry.';
 }
@@ -737,15 +746,17 @@ export async function uploadAdminWebsitePhoto(params: {
 export async function uploadCustomerOrderMedia(params: {
   file: File;
   sessionId: string;
+  skipCompression?: boolean;
   onProgress?: (percent: number) => void;
 }): Promise<string> {
-  const { file, sessionId, onProgress } = params;
+  const { file, sessionId, skipCompression = false, onProgress } = params;
   const isPdf = (file.type || '').toLowerCase() === 'application/pdf' || /\.pdf$/i.test(file.name);
   onProgress?.(3);
 
-  const processedFile = isPdf
-    ? file
-    : await compressAndOptimizeImage(file, 1400, 0.82);
+  const processedFile =
+    isPdf || skipCompression
+      ? file
+      : await compressAndOptimizeImage(file, 1400, 0.82);
   onProgress?.(10);
 
   const bucketReady = await checkFirebaseStorageBucketAvailable();

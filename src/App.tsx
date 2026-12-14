@@ -40,9 +40,11 @@ import {
   canNavigateBackInsideApp,
   getHashForAppView,
   getParentBackView,
+  isInAppHistoryState,
   parseAppViewFromLocation,
   pushViewHistoryStack,
   readInAppHistoryDepth,
+  resolveInitialBootView,
   resolveNavigationHistoryTransition,
   resolvePoppedAppView,
   resolveTopOverlayToClose,
@@ -67,14 +69,18 @@ declare global {
   }
 }
 
-function getInitialView(): AppView {
-  if (typeof window === 'undefined') return 'home';
-  return parseAppViewFromLocation(window.location.pathname, window.location.hash);
-}
+const INITIAL_BOOT_ROUTE =
+  typeof window === 'undefined'
+    ? { initialView: 'home' as AppView, shouldNormalizeUrl: false, targetUrl: '/' }
+    : resolveInitialBootView({
+        pathname: window.location.pathname,
+        hash: window.location.hash,
+        search: window.location.search,
+      });
 
 function AppShell() {
   const { startLoading, stopLoading } = useLoading();
-  const [activeView, setActiveView] = useState<AppView>(getInitialView);
+  const [activeView, setActiveView] = useState<AppView>(INITIAL_BOOT_ROUTE.initialView);
   const [catalogBrowseMode, setCatalogBrowseMode] = useState<CatalogBrowseMode>('category');
   const [services, setServices] = useState<ServiceItem[]>(SEED_SERVICES);
   const [settings, setSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
@@ -124,9 +130,8 @@ function AppShell() {
   const hasCategoryContextRef = useRef(false);
   const skipNextPopCountRef = useRef(0);
   const pushedOverlayDepthRef = useRef(0);
-  const inAppHistoryDepthRef = useRef<number>(
-    typeof window !== 'undefined' ? (readInAppHistoryDepth(window.history.state) ?? 0) : 0
-  );
+  const inAppHistoryDepthRef = useRef<number>(0);
+  const lastPopStateAtRef = useRef<number>(0);
   const backStepCooldownUntilRef = useRef(0);
   const drawerOpenRef = useRef(false);
   const logoutConfirmOpenRef = useRef(false);
@@ -333,6 +338,7 @@ function AppShell() {
     [pushOverlayHistoryEntry, popOverlayHistoryIfNeeded]
   );
 
+
   const handleMarkAllNotificationsAsRead = useCallback(() => {
     const updated = markAllNotificationsAsRead(notifications.map((n) => n.id));
     setReadNotificationIds(new Set(updated));
@@ -392,23 +398,15 @@ function AppShell() {
     };
 
     const handleHashChange = () => {
-      const nextView = getInitialView();
-      if (readInAppHistoryDepth(window.history.state) === null) {
-        inAppHistoryDepthRef.current += 1;
-        try {
-          window.history.replaceState(
-            {
-              gdApp: true,
-              gdDepth: inAppHistoryDepthRef.current,
-              gdView: nextView,
-            },
-            '',
-            window.location.href
-          );
-        } catch {
-          // Ignore restricted history API calls
-        }
+      if (Date.now() - lastPopStateAtRef.current < 80) {
+        return;
       }
+      if (!isInAppHistoryState(window.history.state)) {
+        inAppHistoryDepthRef.current = 0;
+        navigateToRef.current('home', { historyMode: 'replace' });
+        return;
+      }
+      const nextView = parseAppViewFromLocation(window.location.pathname, window.location.hash);
       viewStackRef.current = pushViewHistoryStack(viewStackRef.current, nextView);
       setActiveView(nextView);
     };
@@ -570,15 +568,18 @@ function AppShell() {
     [catalogBrowseMode, selectedCategory, startLoading, stopLoading]
   );
 
+  const navigateToRef = useRef(navigateTo);
+  navigateToRef.current = navigateTo;
+
   // Android WebView & Browser Back-Button Navigation
   const performAndroidBackStep = useCallback(
     (fromPopState = false, poppedState: unknown = null): boolean => {
       const topOverlay = resolveTopOverlayToClose({
-        logoutConfirmOpen,
-        drawerOpen,
-        serviceDetailOpen: Boolean(detailService),
-        notificationsOpen: isNotificationModalOpen,
-        whatsappPanelOpen,
+        logoutConfirmOpen: logoutConfirmOpenRef.current || logoutConfirmOpen,
+        drawerOpen: drawerOpenRef.current || drawerOpen,
+        serviceDetailOpen: Boolean(detailServiceRef.current || detailService),
+        notificationsOpen: notificationModalOpenRef.current || isNotificationModalOpen,
+        whatsappPanelOpen: whatsappPanelOpenRef.current || whatsappPanelOpen,
       });
 
       if (topOverlay === 'logoutConfirm') {
@@ -718,32 +719,36 @@ function AppShell() {
     ]
   );
 
-  // Tag initial history entry with in-app root depth (0) if not already tagged
+  // Always reset initial history entry cleanly to root depth (0) on load or refresh
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (readInAppHistoryDepth(window.history.state) === null) {
-      inAppHistoryDepthRef.current = 0;
-      try {
-        window.history.replaceState(
-          {
-            gdApp: true,
-            gdDepth: 0,
-            gdView: getInitialView(),
-          },
-          '',
-          window.location.href
-        );
-      } catch {
-        // Ignore restricted history API calls
-      }
+    inAppHistoryDepthRef.current = 0;
+    try {
+      window.history.replaceState(
+        {
+          gdApp: true,
+          gdDepth: 0,
+          gdView: INITIAL_BOOT_ROUTE.initialView,
+        },
+        '',
+        INITIAL_BOOT_ROUTE.shouldNormalizeUrl ? INITIAL_BOOT_ROUTE.targetUrl : window.location.href
+      );
+    } catch {
+      // Ignore restricted history API calls
     }
   }, []);
 
   useEffect(() => {
     const onPopState = (event: PopStateEvent) => {
+      lastPopStateAtRef.current = Date.now();
       backStepCooldownUntilRef.current = 0;
       if (skipNextPopCountRef.current > 0) {
         skipNextPopCountRef.current -= 1;
+        return;
+      }
+      if (!isInAppHistoryState(event.state)) {
+        inAppHistoryDepthRef.current = 0;
+        navigateToRef.current('home', { historyMode: 'replace' });
         return;
       }
       const nextDepth = readInAppHistoryDepth(event.state);
@@ -986,11 +991,19 @@ function AppShell() {
               selectedService={liveSelectedOrderService}
               services={servicesForDisplay}
               settings={settings}
-              onBackToServices={() =>
-                navigateTo(hasCategoryContextRef.current ? 'services' : 'home')
-              }
+              onBackToServices={() => {
+                const stepped = performAndroidBackStep(false);
+                if (!stepped) {
+                  navigateTo(hasCategoryContextRef.current ? 'services' : 'home');
+                }
+              }}
               onProceedToPayment={() => navigateTo('payment')}
-              onBackToOrderForm={() => navigateTo('order-form')}
+              onBackToOrderForm={() => {
+                const stepped = performAndroidBackStep(false);
+                if (!stepped) {
+                  navigateTo('order-form');
+                }
+              }}
               onOrderConfirmed={handleOrderConfirmed}
             />
           )}

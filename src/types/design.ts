@@ -323,6 +323,23 @@ export interface DemoGalleryItem {
   updatedAt?: unknown;
 }
 
+export type LogoPositionPreset =
+  | 'center'
+  | 'top-left'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-right';
+
+export interface LogoEditorSettings {
+  enabled: boolean;
+  defaultLogoUrl: string;
+  defaultSizePercent: number;
+  defaultPosition: LogoPositionPreset;
+  defaultTransparentBg: boolean;
+  allowMultipleLogos: boolean;
+  exportQuality: 'high' | 'ultra';
+}
+
 export interface SiteSettings {
   brandName: string;
   logoUrl: string;
@@ -352,6 +369,7 @@ export interface SiteSettings {
   galleryImages?: WebsiteGalleryItem[];
   sectionPhotos?: WebsiteSectionPhotos;
   categories?: ServiceCategoryConfig[];
+  logoEditorSettings?: LogoEditorSettings;
   videoEditingSeeded?: boolean;
   defaultPricesSeeded?: boolean;
   menuVisibility: MenuVisibility;

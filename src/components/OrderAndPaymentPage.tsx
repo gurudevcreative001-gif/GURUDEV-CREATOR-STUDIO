@@ -6,12 +6,14 @@ import {
   Copy,
   CreditCard,
   Edit3,
+  Image as ImageIcon,
   QrCode,
   ReceiptText,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -165,6 +167,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
   const [paymentCompletedChecked, setPaymentCompletedChecked] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState(false);
 
+
   // Validation & Submit
   const [errors, setErrors] = useState<OrderValidationErrors>({});
   const [fileError, setFileError] = useState<string | null>(null);
@@ -201,6 +204,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
       setServiceId(enabledServices[0].id);
     }
   }, [initialService, liveCategories, enabledServices, selectedCategoryId, serviceId]);
+
 
   const servicesInSelectedCategory = useMemo(
     () =>
@@ -396,6 +400,8 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
     pendingOrderIdRef.current = stableOrderId;
     const normalizedMobile = formatIndianWhatsAppNumber(mobile);
 
+    const resolvedEditedLogoUrl = '';
+
     const saved = await submitCustomerOrder({
       orderId: stableOrderId,
       customerName,
@@ -412,8 +418,8 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
       designText,
       requirements,
       specialInstructions,
-      referencePhotos: [],
-      logoUrl: '',
+      referencePhotos: resolvedEditedLogoUrl ? [resolvedEditedLogoUrl] : [],
+      logoUrl: resolvedEditedLogoUrl,
       paymentMethod: opts.method,
       paymentReference: opts.paymentRef,
       paymentScreenshotUrl: opts.paymentShotUrl,
@@ -1057,6 +1063,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
             )}
           </div>
 
+
           {/* Gujarati Photo / Video WhatsApp Instructions */}
           <div
             data-testid="whatsapp-photo-instructions"
@@ -1368,10 +1375,10 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                   )}
 
                   {paymentMethod === 'Scan & Pay QR' && (() => {
-                    const resolvedQr = resolveAssetUrl(settings.paymentQrUrl) || resolveAssetUrl('/assets/aistudio/IMG_20261124_164417_229847fc.jpg');
+                    const resolvedQr = resolveAssetUrl(settings.paymentQrUrl);
                     return (
                     <div className="flex flex-col items-center text-center gap-2.5 pt-1">
-                      {resolvedQr && (
+                      {resolvedQr ? (
                         <div className="w-48 h-48 rounded-2xl bg-white p-1.5 border-2 border-[#4975B9] shadow-sm flex items-center justify-center overflow-hidden">
                           <img
                             src={resolvedQr}
@@ -1380,9 +1387,13 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                             className="w-full h-full object-contain rounded-xl"
                           />
                         </div>
+                      ) : (
+                        <div className="w-full rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] p-3 text-xs font-semibold text-[#121B30]">
+                          QR code is currently unavailable. Please pay using the UPI ID shown above or choose Razorpay / UPI Payment.
+                        </div>
                       )}
                       <p className="text-xs text-[#000000]/75">
-                        Scan QR &amp; pay{' '}
+                        {resolvedQr ? 'Scan QR & pay ' : 'Pay '}
                         <strong className="text-[#000000] font-mono-tabular">
                           {formatPriceINR(pricing.finalOfferPrice)}
                         </strong>{' '}

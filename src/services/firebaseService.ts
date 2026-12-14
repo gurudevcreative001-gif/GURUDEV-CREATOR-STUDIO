@@ -48,8 +48,10 @@ import {
   normalizeServiceRecord,
   PLATFORM_CATEGORY_IDS,
   resolveServiceCategoryId,
+  type NormalizeCategoryOptions,
 } from '../utils/categoryUtils';
 import { normalizeDemoGalleryItem } from '../utils/demoGalleryUtils';
+import { normalizeLogoEditorSettings } from '../utils/logoEditorUtils';
 import { normalizeMenuVisibility } from '../utils/menuConfig';
 import {
   normalizeMediaBackupsMap,
@@ -78,6 +80,15 @@ import {
 import { resolveWhatsAppCommunityUrl } from '../utils/whatsappConfig';
 
 
+import {
+  buildSiteSettingsFirestorePayload,
+  normalizeGalleryImages,
+  normalizeSectionPhotos,
+  normalizeSliderImages,
+} from './siteSettingsPayload';
+
+export { normalizeGalleryImages, normalizeSectionPhotos, normalizeSliderImages };
+
 const ORDER_DOC_ID_SAFE = () =>
   `ord_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -93,60 +104,11 @@ function timestampToMs(ts: unknown): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-export function normalizeCategories(raw: unknown): ServiceCategoryConfig[] {
-  return normalizeCategoryConfigList(raw);
-}
-
-export function normalizeSliderImages(raw: unknown): WebsiteSliderItem[] {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .slice(0, 20)
-    .map((entry, idx) => {
-      const item = (entry || {}) as Partial<WebsiteSliderItem>;
-      const imageUrl = sanitizePersistedMediaUrl(item.imageUrl, 1000);
-      if (!imageUrl) return null;
-      return {
-        id: String(item.id || `slide_${idx + 1}`).trim().slice(0, 64) || `slide_${idx + 1}`,
-        title: String(item.title || '').trim().slice(0, 120),
-        subtitle: String(item.subtitle || '').trim().slice(0, 200),
-        imageUrl,
-        linkUrl: String(item.linkUrl || '').trim().slice(0, 300),
-        enabled: item.enabled !== false,
-        displayOrder: typeof item.displayOrder === 'number' ? item.displayOrder : idx + 1,
-      } satisfies WebsiteSliderItem;
-    })
-    .filter((item): item is NonNullable<typeof item> => item !== null)
-    .sort((a, b) => a.displayOrder - b.displayOrder);
-}
-
-export function normalizeGalleryImages(raw: unknown): WebsiteGalleryItem[] {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .slice(0, 60)
-    .map((entry, idx) => {
-      const item = (entry || {}) as Partial<WebsiteGalleryItem>;
-      const imageUrl = sanitizePersistedMediaUrl(item.imageUrl, 1000);
-      if (!imageUrl) return null;
-      return {
-        id: String(item.id || `gal_${idx + 1}`).trim().slice(0, 64) || `gal_${idx + 1}`,
-        title: String(item.title || 'Studio Design').trim().slice(0, 120),
-        category: String(item.category || 'Portfolio').trim().slice(0, 80),
-        imageUrl,
-        enabled: item.enabled !== false,
-        displayOrder: typeof item.displayOrder === 'number' ? item.displayOrder : idx + 1,
-      } satisfies WebsiteGalleryItem;
-    })
-    .filter((item): item is NonNullable<typeof item> => item !== null)
-    .sort((a, b) => a.displayOrder - b.displayOrder);
-}
-
-export function normalizeSectionPhotos(raw: unknown): WebsiteSectionPhotos {
-  const obj = (raw && typeof raw === 'object' ? raw : {}) as Partial<WebsiteSectionPhotos>;
-  return {
-    aboutImageUrl: sanitizePersistedMediaUrl(obj.aboutImageUrl, 1000),
-    whatsappBannerUrl: sanitizePersistedMediaUrl(obj.whatsappBannerUrl, 1000),
-    categoryFallbackUrl: sanitizePersistedMediaUrl(obj.categoryFallbackUrl, 1000),
-  };
+export function normalizeCategories(
+  raw: unknown,
+  options?: NormalizeCategoryOptions
+): ServiceCategoryConfig[] {
+  return normalizeCategoryConfigList(raw, options);
 }
 
 export function subscribeServices(
@@ -404,7 +366,10 @@ export function subscribeSiteSettings(
         ownerName: OFFICIAL_OWNER_NAME,
         ownerEmail: OFFICIAL_OWNER_EMAIL,
         ownerProfilePhotoUrl: sanitizePersistedMediaUrl(raw.ownerProfilePhotoUrl, 1000),
-        logoUrl: sanitizePersistedMediaUrl(raw.logoUrl, 1000) || DEFAULT_SITE_SETTINGS.logoUrl,
+        logoUrl:
+          typeof raw.logoUrl === 'string'
+            ? sanitizePersistedMediaUrl(raw.logoUrl, 1000)
+            : DEFAULT_SITE_SETTINGS.logoUrl,
         bannerImageUrl: sanitizePersistedMediaUrl(raw.bannerImageUrl, 1000),
         mediaBackups: normalizeMediaBackupsMap(raw.mediaBackups),
         whatsappNumber:
@@ -417,8 +382,9 @@ export function subscribeSiteSettings(
             ? DEFAULT_SITE_SETTINGS.contactPhone
             : raw.contactPhone,
         paymentQrUrl:
-          sanitizePersistedMediaUrl(raw.paymentQrUrl, 1000) ||
-          DEFAULT_SITE_SETTINGS.paymentQrUrl,
+          typeof raw.paymentQrUrl === 'string'
+            ? sanitizePersistedMediaUrl(raw.paymentQrUrl, 1000)
+            : DEFAULT_SITE_SETTINGS.paymentQrUrl,
         razorpayEnabled:
           typeof raw.razorpayEnabled === 'boolean'
             ? raw.razorpayEnabled
@@ -434,7 +400,10 @@ export function subscribeSiteSettings(
         sliderImages: normalizeSliderImages(raw.sliderImages),
         galleryImages: normalizeGalleryImages(raw.galleryImages),
         sectionPhotos: normalizeSectionPhotos(raw.sectionPhotos),
-        categories: normalizeCategories(raw.categories),
+        categories: normalizeCategories(raw.categories, {
+          allowLegacyVideoUpgrade: !raw.videoEditingSeeded,
+        }),
+        logoEditorSettings: normalizeLogoEditorSettings(raw.logoEditorSettings),
         videoEditingSeeded: Boolean(raw.videoEditingSeeded),
         defaultPricesSeeded: Boolean(raw.defaultPricesSeeded),
         menuVisibility: normalizeMenuVisibility(raw.menuVisibility, DEFAULT_MENU_VISIBILITY),
@@ -1596,40 +1565,7 @@ export async function updateSiteSettings(settings: SiteSettings): Promise<void> 
   const path = 'settings/site';
   try {
     await setDoc(doc(db, 'settings', 'site'), {
-      brandName: settings.brandName.trim().slice(0, 80),
-      logoUrl: sanitizePersistedMediaUrl(settings.logoUrl, 1000),
-      ownerName: OFFICIAL_OWNER_NAME,
-      ownerEmail: OFFICIAL_OWNER_EMAIL,
-      ownerProfilePhotoUrl: sanitizePersistedMediaUrl(settings.ownerProfilePhotoUrl, 1000),
-      mediaBackups: normalizeMediaBackupsMap(settings.mediaBackups),
-      whatsappNumber: settings.whatsappNumber.trim().slice(0, 20),
-      whatsappCommunityUrl: resolveWhatsAppCommunityUrl(settings.whatsappCommunityUrl),
-      instagramUrl: settings.instagramUrl.trim().slice(0, 300),
-      contactEmail: settings.contactEmail.trim().slice(0, 120),
-      contactPhone: settings.contactPhone.trim().slice(0, 100),
-      contactAddress: settings.contactAddress.trim().slice(0, 250),
-      websiteDescription: settings.websiteDescription.trim().slice(0, 600),
-      paymentQrUrl: sanitizePersistedMediaUrl(settings.paymentQrUrl, 1000),
-      upiId: settings.upiId.trim().slice(0, 100),
-      razorpayEnabled: Boolean(settings.razorpayEnabled ?? true),
-      razorpayKeyId: (settings.razorpayKeyId || '').trim().slice(0, 100),
-      razorpayMerchantName: (settings.razorpayMerchantName || settings.brandName || 'gurudev_designs')
-        .trim()
-        .slice(0, 100),
-      discountPercent: Math.max(0, Math.min(90, Number(settings.discountPercent) || 0)),
-      discountFlat: Math.max(0, Math.min(100000, Math.round(Number(settings.discountFlat) || 0))),
-      discountLabel: (settings.discountLabel || '').trim().slice(0, 80),
-      bannerTitle: settings.bannerTitle.trim().slice(0, 120),
-      bannerSubtitle: settings.bannerSubtitle.trim().slice(0, 200),
-      bannerImageUrl: sanitizePersistedMediaUrl(settings.bannerImageUrl, 1000),
-      sliderImages: normalizeSliderImages(settings.sliderImages),
-      galleryImages: normalizeGalleryImages(settings.galleryImages),
-      sectionPhotos: normalizeSectionPhotos(settings.sectionPhotos),
-      categories: normalizeCategories(settings.categories),
-      videoEditingSeeded: Boolean(settings.videoEditingSeeded),
-      defaultPricesSeeded:
-        typeof settings.defaultPricesSeeded === 'boolean' ? settings.defaultPricesSeeded : true,
-      menuVisibility: normalizeMenuVisibility(settings.menuVisibility, DEFAULT_MENU_VISIBILITY),
+      ...buildSiteSettingsFirestorePayload(settings),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1677,7 +1613,8 @@ export async function seedDefaultsIfNeeded(force = false): Promise<void> {
     const seedPriceMap = new Map(SEED_SERVICES.map((svc) => [svc.id, svc.price]));
 
     const prevCategories = normalizeCategoryConfigList(
-      prevData.categories || DEFAULT_SITE_SETTINGS.categories
+      prevData.categories || DEFAULT_SITE_SETTINGS.categories,
+      { allowLegacyVideoUpgrade: needsVideoEditingSeed }
     );
     const toWrite: ServiceItem[] = [];
     const seenToWriteIds = new Set<string>();
@@ -1746,39 +1683,11 @@ export async function seedDefaultsIfNeeded(force = false): Promise<void> {
 
     if (force || !existingSettings.exists() || needsVideoEditingSeed || needsDefaultPricesSeed) {
       await setDoc(doc(db, 'settings', 'site'), {
-        brandName: (prevData.brandName || DEFAULT_SITE_SETTINGS.brandName).trim().slice(0, 80),
-        logoUrl: sanitizePersistedMediaUrl(prevData.logoUrl, 1000) || DEFAULT_SITE_SETTINGS.logoUrl,
-        ownerName: OFFICIAL_OWNER_NAME,
-        ownerEmail: OFFICIAL_OWNER_EMAIL,
-        ownerProfilePhotoUrl: sanitizePersistedMediaUrl(prevData.ownerProfilePhotoUrl, 1000),
-        mediaBackups: normalizeMediaBackupsMap(prevData.mediaBackups),
-        whatsappNumber: (prevData.whatsappNumber || DEFAULT_SITE_SETTINGS.whatsappNumber).trim().slice(0, 20),
-        whatsappCommunityUrl: resolveWhatsAppCommunityUrl(prevData.whatsappCommunityUrl),
-        instagramUrl: (prevData.instagramUrl || DEFAULT_SITE_SETTINGS.instagramUrl).trim().slice(0, 300),
-        contactEmail: (prevData.contactEmail || DEFAULT_SITE_SETTINGS.contactEmail).trim().slice(0, 120),
-        contactPhone: (prevData.contactPhone || DEFAULT_SITE_SETTINGS.contactPhone).trim().slice(0, 100),
-        contactAddress: (prevData.contactAddress || DEFAULT_SITE_SETTINGS.contactAddress).trim().slice(0, 250),
-        websiteDescription: (prevData.websiteDescription || DEFAULT_SITE_SETTINGS.websiteDescription).trim().slice(0, 600),
-        paymentQrUrl:
-          sanitizePersistedMediaUrl(prevData.paymentQrUrl, 1000) ||
-          DEFAULT_SITE_SETTINGS.paymentQrUrl,
-        upiId: (prevData.upiId || DEFAULT_SITE_SETTINGS.upiId).trim().slice(0, 100),
-        razorpayEnabled: typeof prevData.razorpayEnabled === 'boolean' ? prevData.razorpayEnabled : DEFAULT_SITE_SETTINGS.razorpayEnabled,
-        razorpayKeyId: (prevData.razorpayKeyId || DEFAULT_SITE_SETTINGS.razorpayKeyId || '').trim().slice(0, 100),
-        razorpayMerchantName: (prevData.razorpayMerchantName || DEFAULT_SITE_SETTINGS.razorpayMerchantName || 'gurudev_designs').trim().slice(0, 100),
-        discountPercent: typeof prevData.discountPercent === 'number' ? Math.max(0, Math.min(90, prevData.discountPercent)) : DEFAULT_SITE_SETTINGS.discountPercent,
-        discountFlat: typeof prevData.discountFlat === 'number' ? Math.max(0, Math.min(100000, Math.round(prevData.discountFlat))) : DEFAULT_SITE_SETTINGS.discountFlat,
-        discountLabel: (prevData.discountLabel || DEFAULT_SITE_SETTINGS.discountLabel || '').trim().slice(0, 80),
-        bannerTitle: (prevData.bannerTitle || DEFAULT_SITE_SETTINGS.bannerTitle).trim().slice(0, 120),
-        bannerSubtitle: (prevData.bannerSubtitle || DEFAULT_SITE_SETTINGS.bannerSubtitle).trim().slice(0, 200),
-        bannerImageUrl: sanitizePersistedMediaUrl(prevData.bannerImageUrl, 1000),
-        sliderImages: normalizeSliderImages(prevData.sliderImages),
-        galleryImages: normalizeGalleryImages(prevData.galleryImages),
-        sectionPhotos: normalizeSectionPhotos(prevData.sectionPhotos),
-        categories: normalizeCategories(prevData.categories || DEFAULT_SITE_SETTINGS.categories),
-        videoEditingSeeded: true,
-        defaultPricesSeeded: true,
-        menuVisibility: normalizeMenuVisibility(prevData.menuVisibility, DEFAULT_MENU_VISIBILITY),
+        ...buildSiteSettingsFirestorePayload(prevData, {
+          useDefaultLogoIfMissing: true,
+          useDefaultQrIfMissing: true,
+          forceSeededFlags: true,
+        }),
         updatedAt: serverTimestamp(),
       });
     }

@@ -22,6 +22,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { auth, googleProvider } from '../lib/firebase';
 import type { AppView, SiteSettings } from '../types/design';
 import { UI_LANGUAGES } from '../types/design';
+import { markPendingOAuthReturnView } from '../utils/androidNavigation';
 import { resolveAssetUrl } from '../utils/assetUrl';
 import {
   clearCustomerLocalSession,
@@ -104,6 +105,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
         code === 'auth/cancelled-popup-request'
       ) {
         try {
+          markPendingOAuthReturnView('profile');
           await signInWithRedirect(auth, googleProvider);
           return;
         } catch (redirectErr) {

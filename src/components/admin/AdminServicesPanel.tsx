@@ -9,6 +9,7 @@ import {
   EyeOff,
   Percent,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Search,
@@ -43,7 +44,12 @@ import {
   PLATFORM_CATEGORY_IDS,
   resolveServiceCategoryId,
 } from '../../utils/categoryUtils';
-import { uploadAdminWebsitePhoto } from '../../utils/mediaUpload';
+import { shouldDeleteStorageMediaUrl } from '../../utils/adminMediaCleanup';
+import {
+  deleteAdminWebsitePhoto,
+  uploadAdminWebsitePhoto,
+  validateImageFileForUpload,
+} from '../../utils/mediaUpload';
 import { formatPriceINR } from '../../utils/orderUtils';
 import {
   calculateServicePricing,
@@ -57,6 +63,8 @@ import {
 import { CategoryLogo } from '../CategoryLogo';
 import { BouncingDots } from '../Loaders';
 import { inferServiceIconKey, SERVICE_ICON_OPTIONS, ServiceIcon } from '../ServiceIcon';
+import { AdminDeleteConfirmModal } from './AdminDeleteConfirmModal';
+import { AdminSavePreviewModal } from './AdminSavePreviewModal';
 
 interface AdminServicesPanelProps {
   services: ServiceItem[];
@@ -87,6 +95,18 @@ function getOfferStatusBadgeClass(status: OfferStatus): string {
   }
 }
 
+type ServiceDeleteTarget =
+  | { kind: 'service'; svc: ServiceItem }
+  | { kind: 'gallery-photo'; index: number; photoUrl: string };
+
+interface SinglePhotoPreviewState {
+  file: File;
+  previewUrl: string;
+  uploading: boolean;
+  percent: number;
+  error: string | null;
+}
+
 export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
   services,
   settings,
@@ -106,7 +126,12 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
   const [serviceImageUploadPct, setServiceImageUploadPct] = useState(0);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [imageUploadError, setImageUploadError] = useState<string | null>(null);
+  const [failedServicePhotos, setFailedServicePhotos] = useState<File[] | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ServiceDeleteTarget | null>(null);
+  const [deletingTarget, setDeletingTarget] = useState(false);
+  const [singlePhotoPreview, setSinglePhotoPreview] = useState<SinglePhotoPreviewState | null>(null);
+  const [servicePreviewOpen, setServicePreviewOpen] = useState(false);
 
   // Storewide deals state (used in mode === 'deals')
   const [discountPercent, setDiscountPercent] = useState<number>(settings?.discountPercent ?? 0);
@@ -262,26 +287,25 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
   };
 
 
-  const handleSaveService = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingService) return;
+  const validateEditingServiceDraft = (): boolean => {
+    if (!editingService) return false;
     if (isUploadingImage) {
       setFeedback({
         type: 'error',
         text: 'Photo upload is in progress. Please wait for it to reach 100% before saving.',
       });
-      return;
+      return false;
     }
     if (isNew && isAtCustomServiceLimit) {
       setFeedback({
         type: 'error',
         text: `Maximum limit of ${MAX_CUSTOM_SERVICES} custom added products/services reached.`,
       });
-      return;
+      return false;
     }
     if (!editingService.name.trim() || !editingService.description.trim()) {
       setFeedback({ type: 'error', text: 'Service name and description are required.' });
-      return;
+      return false;
     }
 
     const resolvedCatId =
@@ -299,7 +323,7 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
         type: 'error',
         text: 'A service with this name already exists in the selected category.',
       });
-      return;
+      return false;
     }
 
     const validation = validateServicePricingInput({
@@ -317,9 +341,15 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
         type: 'error',
         text: validation.firstError || 'Please enter a valid price and discount.',
       });
-      return;
+      return false;
     }
+    return true;
+  };
 
+  const commitSaveService = async () => {
+    if (!editingService || !validateEditingServiceDraft()) return;
+    const resolvedCatId =
+      editingService.categoryId || resolveServiceCategoryId(editingService, liveCategories);
     const matchedCat = liveCategories.find((c) => c.id === resolvedCatId);
 
     setSaving(true);
@@ -346,6 +376,7 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
           },
           liveCategories
         );
+        setServicePreviewOpen(false);
         setEditingService(null);
         setFeedback({
           type: 'success',
@@ -357,6 +388,17 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSaveService = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await commitSaveService();
+  };
+
+  const handleOpenServiceSavePreview = () => {
+    if (!validateEditingServiceDraft()) return;
+    setFeedback(null);
+    setServicePreviewOpen(true);
   };
 
   const handleToggleEnabled = async (svc: ServiceItem) => {
@@ -439,15 +481,141 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
     }
   };
 
-  const handleDeleteService = async (svc: ServiceItem) => {
+  const handleDeleteService = (svc: ServiceItem) => {
     setFeedback(null);
+    setDeleteTarget({ kind: 'service', svc });
+  };
+
+  const handleConfirmDeleteTarget = async () => {
+    if (!deleteTarget || deletingTarget) return;
+    setDeletingTarget(true);
+    setFeedback(null);
+    const safeSettings = (settings || { categories: liveCategories }) as SiteSettings;
+
     try {
-      await withLoading(async () => {
-        await deleteServiceItem(svc.id);
-        setFeedback({ type: 'success', text: `Deleted "${svc.name}".` });
-      }, 'Deleting service...');
+      if (deleteTarget.kind === 'service') {
+        const svc = deleteTarget.svc;
+        const servicePhotos = getServiceGalleryPhotos(svc);
+        const remainingServices = services.filter((s) => s.id !== svc.id);
+        await withLoading(async () => {
+          await deleteServiceItem(svc.id);
+          for (const url of servicePhotos) {
+            if (shouldDeleteStorageMediaUrl(url, safeSettings, remainingServices)) {
+              void deleteAdminWebsitePhoto(url);
+            }
+          }
+          setFeedback({
+            type: 'success',
+            text: `Deleted "${svc.name}" permanently from catalog and unused Storage.`,
+          });
+        }, 'Deleting service...');
+      } else if (deleteTarget.kind === 'gallery-photo' && editingService) {
+        const nextPhotos = [...(editingService.photos || [])];
+        nextPhotos.splice(deleteTarget.index, 1);
+        const synced = syncServicePhotosAndCover(nextPhotos);
+        const updatedDraft = {
+          ...editingService,
+          photos: synced.photos,
+          imageUrl: synced.imageUrl,
+        };
+        setEditingService(updatedDraft);
+
+        let updatedServicesList = services;
+        if (!isNew) {
+          const baseSvc = services.find((s) => s.id === editingService.id);
+          if (baseSvc) {
+            const persistedSvc = {
+              ...baseSvc,
+              photos: synced.photos,
+              imageUrl: synced.imageUrl,
+            };
+            await upsertService(persistedSvc, liveCategories);
+            updatedServicesList = services.map((s) =>
+              s.id === baseSvc.id ? persistedSvc : s
+            );
+          }
+        }
+        if (
+          deleteTarget.photoUrl &&
+          shouldDeleteStorageMediaUrl(deleteTarget.photoUrl, safeSettings, updatedServicesList)
+        ) {
+          void deleteAdminWebsitePhoto(deleteTarget.photoUrl);
+        }
+      }
+      setDeleteTarget(null);
     } catch {
-      setFeedback({ type: 'error', text: `Failed to delete "${svc.name}".` });
+      setFeedback({
+        type: 'error',
+        text:
+          deleteTarget.kind === 'service'
+            ? `Failed to delete "${deleteTarget.svc.name}".`
+            : 'Failed to delete gallery photo.',
+      });
+    } finally {
+      setDeletingTarget(false);
+    }
+  };
+
+  const closeSinglePhotoPreview = () => {
+    if (singlePhotoPreview?.uploading) return;
+    if (singlePhotoPreview?.previewUrl?.startsWith('blob:')) {
+      URL.revokeObjectURL(singlePhotoPreview.previewUrl);
+    }
+    setSinglePhotoPreview(null);
+  };
+
+  const handleConfirmSinglePhotoUpload = async () => {
+    if (!singlePhotoPreview || !editingService || singlePhotoPreview.uploading) return;
+    setSinglePhotoPreview((prev) =>
+      prev ? { ...prev, uploading: true, percent: 5, error: null } : null
+    );
+    setIsUploadingImage(true);
+    setImageUploadError(null);
+
+    try {
+      const res = await uploadAdminWebsitePhoto({
+        file: singlePhotoPreview.file,
+        folder: 'services',
+        maxWidth: 900,
+        onProgress: (pct) => {
+          setServiceImageUploadPct(pct);
+          setSinglePhotoPreview((prev) => (prev ? { ...prev, percent: pct } : null));
+        },
+      });
+      const nextPhotos = [...(editingService.photos || []), res.url].slice(0, 10);
+      const synced = syncServicePhotosAndCover(nextPhotos);
+      setEditingService({
+        ...editingService,
+        photos: synced.photos,
+        imageUrl: synced.imageUrl,
+      });
+
+      if (!isNew) {
+        const baseSvc = services.find((s) => s.id === editingService.id);
+        if (baseSvc) {
+          await upsertService(
+            {
+              ...baseSvc,
+              photos: synced.photos,
+              imageUrl: synced.imageUrl,
+            },
+            liveCategories
+          );
+        }
+      }
+
+      if (singlePhotoPreview.previewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(singlePhotoPreview.previewUrl);
+      }
+      setSinglePhotoPreview(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to upload gallery photo.';
+      setSinglePhotoPreview((prev) =>
+        prev ? { ...prev, uploading: false, percent: 0, error: msg } : null
+      );
+      setImageUploadError(msg);
+    } finally {
+      setIsUploadingImage(false);
     }
   };
 
@@ -1678,33 +1846,13 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
                       )}
                       <button
                         type="button"
-                        onClick={async () => {
-                          const nextPhotos = [...(editingService.photos || [])];
-                          nextPhotos.splice(pIdx, 1);
-                          const synced = syncServicePhotosAndCover(nextPhotos);
-                          setEditingService({
-                            ...editingService,
-                            photos: synced.photos,
-                            imageUrl: synced.imageUrl,
-                          });
-                          if (!isNew) {
-                            const baseSvc = services.find((s) => s.id === editingService.id);
-                            if (baseSvc) {
-                              try {
-                                await upsertService(
-                                  {
-                                    ...baseSvc,
-                                    photos: synced.photos,
-                                    imageUrl: synced.imageUrl,
-                                  },
-                                  liveCategories
-                                );
-                              } catch {
-                                // User can still persist via Save Service
-                              }
-                            }
-                          }
-                        }}
+                        onClick={() =>
+                          setDeleteTarget({
+                            kind: 'gallery-photo',
+                            index: pIdx,
+                            photoUrl,
+                          })
+                        }
                         aria-label={`Remove photo ${pIdx + 1}`}
                         className="absolute top-1 right-1 w-6 h-6 rounded-md bg-rose-600 text-white flex items-center justify-center opacity-90 hover:opacity-100 cursor-pointer shadow-sm"
                       >
@@ -1722,18 +1870,54 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
                     accept="image/jpeg,image/png,image/webp,image/*"
                     multiple
                     onChange={async (e) => {
-                      const files = e.target.files;
-                      if (!files || files.length === 0) return;
+                      const fileList = e.target.files;
+                      if (!fileList || fileList.length === 0) return;
+                      const filesArray = Array.from(fileList);
+                      e.target.value = '';
+
+                      if ((editingService.photos || []).length >= 10) {
+                        setImageUploadError('Maximum 10 photos allowed per service.');
+                        return;
+                      }
+
+                      if (filesArray.length === 1) {
+                        const file = filesArray[0];
+                        const validationErr = validateImageFileForUpload(file);
+                        if (validationErr) {
+                          setImageUploadError(validationErr);
+                          return;
+                        }
+                        let previewUrl = '';
+                        try {
+                          previewUrl = URL.createObjectURL(file);
+                        } catch {
+                          // Ignore preview failure
+                        }
+                        setImageUploadError(null);
+                        setSinglePhotoPreview({
+                          file,
+                          previewUrl,
+                          uploading: false,
+                          percent: 0,
+                          error: null,
+                        });
+                        return;
+                      }
+
                       const newUrls: string[] = [...(editingService.photos || [])];
                       let uploadErrMsg: string | null = null;
                       let uploadedNowCount = 0;
+                      const unuploaded: File[] = [];
                       setIsUploadingImage(true);
                       setImageUploadError(null);
-                      for (let i = 0; i < files.length; i++) {
+                      setFailedServicePhotos(null);
+
+                      for (let i = 0; i < filesArray.length; i++) {
                         if (newUrls.length >= 10) break;
+                        const file = filesArray[i];
                         try {
                           const res = await uploadAdminWebsitePhoto({
-                            file: files[i],
+                            file,
                             folder: 'services',
                             maxWidth: 900,
                             onProgress: (pct) => setServiceImageUploadPct(pct),
@@ -1743,18 +1927,21 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
                             uploadedNowCount += 1;
                           }
                         } catch (err) {
+                          unuploaded.push(file);
                           uploadErrMsg =
                             err instanceof Error
                               ? err.message
                               : 'Failed to upload gallery photo.';
                         }
                       }
+
                       const synced = syncServicePhotosAndCover(newUrls);
                       setEditingService({
                         ...editingService,
                         photos: synced.photos,
                         imageUrl: synced.imageUrl,
                       });
+
                       if (uploadedNowCount > 0 && !isNew) {
                         const baseSvc = services.find((s) => s.id === editingService.id);
                         if (baseSvc) {
@@ -1776,11 +1963,12 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
                           }
                         }
                       }
+
                       setIsUploadingImage(false);
                       if (uploadErrMsg) {
                         setImageUploadError(uploadErrMsg);
+                        setFailedServicePhotos(unuploaded.length > 0 ? unuploaded : filesArray);
                       }
-                      e.target.value = '';
                     }}
                     className="sr-only"
                   />
@@ -1803,9 +1991,86 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
               )}
 
               {imageUploadError && !isUploadingImage && (
-                <p role="alert" className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-1.5">
-                  {imageUploadError}
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                  <span role="alert" className="flex-1">{imageUploadError}</span>
+                  {failedServicePhotos && failedServicePhotos.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const retryFiles = [...failedServicePhotos];
+                        const newUrls: string[] = [...(editingService.photos || [])];
+                        let uploadErrMsg: string | null = null;
+                        let uploadedNowCount = 0;
+                        const unuploaded: File[] = [];
+                        setIsUploadingImage(true);
+                        setImageUploadError(null);
+                        setFailedServicePhotos(null);
+
+                        for (let i = 0; i < retryFiles.length; i++) {
+                          if (newUrls.length >= 10) break;
+                          const file = retryFiles[i];
+                          try {
+                            const res = await uploadAdminWebsitePhoto({
+                              file,
+                              folder: 'services',
+                              maxWidth: 900,
+                              onProgress: (pct) => setServiceImageUploadPct(pct),
+                            });
+                            if (res.url) {
+                              newUrls.push(res.url);
+                              uploadedNowCount += 1;
+                            }
+                          } catch (err) {
+                            unuploaded.push(file);
+                            uploadErrMsg =
+                              err instanceof Error
+                                ? err.message
+                                : 'Failed to upload gallery photo.';
+                          }
+                        }
+
+                        const synced = syncServicePhotosAndCover(newUrls);
+                        setEditingService({
+                          ...editingService,
+                          photos: synced.photos,
+                          imageUrl: synced.imageUrl,
+                        });
+
+                        if (uploadedNowCount > 0 && !isNew) {
+                          const baseSvc = services.find((s) => s.id === editingService.id);
+                          if (baseSvc) {
+                            try {
+                              await upsertService(
+                                {
+                                  ...baseSvc,
+                                  photos: synced.photos,
+                                  imageUrl: synced.imageUrl,
+                                },
+                                liveCategories
+                              );
+                            } catch (saveErr) {
+                              uploadErrMsg =
+                                uploadErrMsg ||
+                                (saveErr instanceof Error
+                                  ? saveErr.message
+                                  : 'Uploaded photo, but failed to sync to Firebase.');
+                            }
+                          }
+                        }
+
+                        setIsUploadingImage(false);
+                        if (uploadErrMsg) {
+                          setImageUploadError(uploadErrMsg);
+                          setFailedServicePhotos(unuploaded.length > 0 ? unuploaded : retryFiles);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 text-xs font-bold cursor-pointer shrink-0 transition-colors"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Retry Upload</span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 
@@ -1872,13 +2137,23 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
               </p>
             )}
 
-            <div className="flex justify-end gap-3 pt-2">
+            <div className="flex flex-wrap justify-end gap-3 pt-2">
               <button
                 type="button"
                 onClick={() => setEditingService(null)}
                 className="gd-glow-btn-blue px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer"
               >
                 Cancel
+              </button>
+              <button
+                type="button"
+                disabled={saving || isUploadingImage}
+                onClick={handleOpenServiceSavePreview}
+                data-testid="service-save-preview-btn"
+                className="gd-glow-btn-blue px-4 py-2 rounded-xl text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Eye className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
+                <span>Preview Before Saving</span>
               </button>
               <button
                 type="submit"
@@ -1902,6 +2177,111 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
           </form>
         </div>
       )}
+
+      <AdminSavePreviewModal
+        open={Boolean(singlePhotoPreview)}
+        title="Service Photo Preview"
+        subtitle={
+          editingService?.name
+            ? `Review photo before uploading to "${editingService.name}".`
+            : 'Review photo before uploading to studio storage.'
+        }
+        file={singlePhotoPreview?.file || null}
+        previewUrl={singlePhotoPreview?.previewUrl}
+        isContain={false}
+        uploading={Boolean(singlePhotoPreview?.uploading)}
+        progressPercent={singlePhotoPreview?.percent || 0}
+        error={singlePhotoPreview?.error || null}
+        confirmLabel="Confirm & Upload Photo"
+        onCancel={closeSinglePhotoPreview}
+        onConfirm={handleConfirmSinglePhotoUpload}
+      />
+
+      <AdminSavePreviewModal
+        open={Boolean(servicePreviewOpen && editingService)}
+        title={
+          editingService
+            ? `${isNew ? 'New Service' : 'Updated Service'}: ${editingService.name}`
+            : 'Preview Service'
+        }
+        subtitle="Customer card & View Details preview before publishing live."
+        previewUrl={resolveAssetUrl(editingService?.imageUrl || editingService?.photos?.[0])}
+        isContain={false}
+        uploading={saving}
+        confirmLabel="Confirm & Save Service Live"
+        onCancel={() => {
+          if (!saving) setServicePreviewOpen(false);
+        }}
+        onConfirm={commitSaveService}
+      >
+        {editingService && modalPricingPreview && (
+          <div className="rounded-2xl bg-[#EEF3FC] border border-[#ACC0ED] p-4 space-y-2.5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold text-[#4975B9]">
+                  {liveCategories.find((c) => c.id === editingService.categoryId)?.name ||
+                    editingService.category}
+                  {' · '}
+                  {editingService.turnaround}
+                </p>
+                <h4 className="font-display font-bold text-base text-[#000000]">
+                  {editingService.name}
+                </h4>
+              </div>
+              <div className="text-right shrink-0">
+                <span className="font-mono-tabular font-extrabold text-base text-[#000000]">
+                  {formatPriceINR(modalPricingPreview.finalOfferPrice)}
+                </span>
+                {modalPricingPreview.discountAmount > 0 && (
+                  <p className="text-[10px] font-bold text-[#2EBB6C]">
+                    {modalPricingPreview.discountPercentage}% OFF
+                  </p>
+                )}
+              </div>
+            </div>
+            <p className="text-xs text-[#000000]/80 leading-relaxed">
+              {editingService.description}
+            </p>
+            {(editingService.features || editingService.deliverables || []).length > 0 && (
+              <p className="text-[11px] text-[#121B30]/75 font-semibold">
+                Includes: {(editingService.features || editingService.deliverables || []).slice(0, 5).join(' · ')}
+              </p>
+            )}
+          </div>
+        )}
+      </AdminSavePreviewModal>
+
+      <AdminDeleteConfirmModal
+        open={Boolean(deleteTarget)}
+        title={
+          deleteTarget?.kind === 'service'
+            ? 'Delete Product / Service?'
+            : 'Delete Service Photo?'
+        }
+        itemName={
+          deleteTarget?.kind === 'service'
+            ? deleteTarget.svc.name
+            : deleteTarget?.kind === 'gallery-photo'
+              ? `Photo #${deleteTarget.index + 1}`
+              : ''
+        }
+        itemTypeLabel={deleteTarget?.kind === 'service' ? 'Service' : 'Service Photo'}
+        description={
+          deleteTarget?.kind === 'service'
+            ? 'This will permanently delete this service from customers and remove any unique Storage photos. Other services remain untouched.'
+            : 'This will remove the photo from this service and permanently delete unused Storage files.'
+        }
+        imageUrl={
+          deleteTarget?.kind === 'service'
+            ? getServiceGalleryPhotos(deleteTarget.svc)[0]
+            : deleteTarget?.photoUrl
+        }
+        deleting={deletingTarget}
+        onCancel={() => {
+          if (!deletingTarget) setDeleteTarget(null);
+        }}
+        onConfirm={handleConfirmDeleteTarget}
+      />
     </div>
   );
 };

@@ -28,6 +28,8 @@ import type {
   ServiceItem,
   SiteSettings,
 } from '../../types/design';
+import { resolveAssetUrl } from '../../utils/assetUrl';
+import { shouldDeleteStorageMediaUrl } from '../../utils/adminMediaCleanup';
 import {
   normalizeCategoryConfigList,
   resolveServiceCategoryId,
@@ -37,6 +39,7 @@ import {
   formatStorageUploadError,
   uploadAdminWebsitePhoto,
   uploadMultipleMediaFiles,
+  validateImageFileForUpload,
   type BatchUploadItemState,
 } from '../../utils/mediaUpload';
 import { formatPriceINR } from '../../utils/orderUtils';
@@ -61,11 +64,32 @@ import { CategoryLogo } from '../CategoryLogo';
 import { BouncingDots } from '../Loaders';
 import { SafeImage } from '../SafeImage';
 import { ServiceIcon } from '../ServiceIcon';
+import { AdminDeleteConfirmModal } from './AdminDeleteConfirmModal';
+import { AdminSavePreviewModal } from './AdminSavePreviewModal';
 
 interface AdminServiceDetailsManagerProps {
   services: ServiceItem[];
   settings: SiteSettings;
 }
+
+type DetailsPhotoPreview =
+  | {
+      mode: 'add';
+      file: File;
+      previewUrl: string;
+      uploading: boolean;
+      percent: number;
+      error: string | null;
+    }
+  | {
+      mode: 'replace';
+      targetIdx: number;
+      file: File;
+      previewUrl: string;
+      uploading: boolean;
+      percent: number;
+      error: string | null;
+    };
 
 export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProps> = ({
   services,
@@ -112,6 +136,10 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
+  const [pendingDeletePhotoIdx, setPendingDeletePhotoIdx] = useState<number | null>(null);
+  const [deletingPhoto, setDeletingPhoto] = useState(false);
+  const [photoPreview, setPhotoPreview] = useState<DetailsPhotoPreview | null>(null);
+  const [detailsPreviewOpen, setDetailsPreviewOpen] = useState(false);
 
   const multiUploadInputRef = useRef<HTMLInputElement | null>(null);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
@@ -313,6 +341,30 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
     const selectedFiles = Array.from(fileList).slice(0, remainingSlots);
     setFeedback(null);
 
+    if (selectedFiles.length === 1) {
+      const file = selectedFiles[0];
+      const validationErr = validateImageFileForUpload(file);
+      if (validationErr) {
+        setFeedback({ type: 'error', text: validationErr });
+        return;
+      }
+      let previewUrl = '';
+      try {
+        previewUrl = URL.createObjectURL(file);
+      } catch {
+        // Ignore preview URL creation failure
+      }
+      setPhotoPreview({
+        mode: 'add',
+        file,
+        previewUrl,
+        uploading: false,
+        percent: 0,
+        error: null,
+      });
+      return;
+    }
+
     let persistedCount = 0;
     const results = await uploadMultipleMediaFiles({
       files: selectedFiles,
@@ -356,45 +408,170 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
     }
   };
 
+  const handleRetryBatchItem = async (failedItem: BatchUploadItemState) => {
+    if (!activeService) return;
+    const targetService = activeService;
+    setFeedback(null);
+    setBatchUploads((prev) =>
+      prev.map((item) =>
+        item.id === failedItem.id ? { ...item, status: 'uploading', progress: 5, error: undefined } : item
+      )
+    );
+
+    try {
+      const res = await uploadAdminWebsitePhoto({
+        file: failedItem.file,
+        folder: 'services',
+        maxWidth: 900,
+        onProgress: (pct) => {
+          setBatchUploads((prev) =>
+            prev.map((item) => (item.id === failedItem.id ? { ...item, progress: pct } : item))
+          );
+        },
+      });
+
+      const ok = await enqueueServicePhotoSave(targetService, (prev) =>
+        syncServicePhotosAndCover([...prev, res.url]).photos
+      );
+
+      setBatchUploads((prev) =>
+        prev.map((item) =>
+          item.id === failedItem.id ? { ...item, status: 'done', progress: 100, url: res.url } : item
+        )
+      );
+
+      if (ok) {
+        setFeedback({
+          type: 'success',
+          text: 'Retried and saved photo live to Firebase!',
+        });
+      }
+    } catch (err) {
+      const msg = formatStorageUploadError(err);
+      setBatchUploads((prev) =>
+        prev.map((item) =>
+          item.id === failedItem.id ? { ...item, status: 'error', progress: 0, error: msg } : item
+        )
+      );
+      setFeedback({
+        type: 'error',
+        text: msg,
+      });
+    }
+  };
+
   const handleTriggerReplacePhoto = (index: number) => {
     if (isUploadingAny) return;
     replaceTargetIdxRef.current = index;
     replaceInputRef.current?.click();
   };
 
-  const handleReplacePhotoFile = async (fileList: FileList | null) => {
+  const handleReplacePhotoFile = (fileList: FileList | null) => {
     const file = fileList && fileList[0];
     const targetIdx = replaceTargetIdxRef.current;
     replaceTargetIdxRef.current = null;
     if (!file || targetIdx === null || !activeService) return;
+
+    const validationErr = validateImageFileForUpload(file);
+    if (validationErr) {
+      setFeedback({ type: 'error', text: validationErr });
+      return;
+    }
+
+    let previewUrl = '';
+    try {
+      previewUrl = URL.createObjectURL(file);
+    } catch {
+      // Ignore preview URL creation failure
+    }
+
+    setFeedback(null);
+    setPhotoPreview({
+      mode: 'replace',
+      targetIdx,
+      file,
+      previewUrl,
+      uploading: false,
+      percent: 0,
+      error: null,
+    });
+  };
+
+  const closePhotoPreviewModal = () => {
+    if (photoPreview?.uploading) return;
+    if (photoPreview?.previewUrl?.startsWith('blob:')) {
+      URL.revokeObjectURL(photoPreview.previewUrl);
+    }
+    setPhotoPreview(null);
+  };
+
+  const handleConfirmPhotoPreview = async () => {
+    if (!photoPreview || !activeService || photoPreview.uploading) return;
     const targetService = activeService;
 
-    setReplacingIndex(targetIdx);
-    setReplaceProgress(5);
-    setFeedback(null);
+    setPhotoPreview((prev) => (prev ? { ...prev, uploading: true, percent: 6, error: null } : null));
+    if (photoPreview.mode === 'replace') {
+      setReplacingIndex(photoPreview.targetIdx);
+      setReplaceProgress(6);
+    }
 
     try {
-      const oldUrl = latestPhotosRef.current[targetIdx];
+      const oldUrl =
+        photoPreview.mode === 'replace'
+          ? latestPhotosRef.current[photoPreview.targetIdx]
+          : undefined;
       const res = await uploadAdminWebsitePhoto({
-        file,
+        file: photoPreview.file,
         folder: 'services',
         maxWidth: 900,
-        onProgress: (pct) => setReplaceProgress(pct),
+        onProgress: (pct) => {
+          setPhotoPreview((prev) => (prev ? { ...prev, percent: pct } : null));
+          if (photoPreview.mode === 'replace') setReplaceProgress(pct);
+        },
       });
 
-      const saved = await enqueueServicePhotoSave(
-        targetService,
-        (prev) => replaceGalleryPhoto(prev, targetIdx, res.url),
-        `Photo #${targetIdx + 1} replaced and saved live to Firebase!`
-      );
-      if (saved && oldUrl) {
-        void deleteAdminWebsitePhoto(oldUrl);
+      if (photoPreview.mode === 'replace') {
+        const nextPhotos = replaceGalleryPhoto(
+          latestPhotosRef.current,
+          photoPreview.targetIdx,
+          res.url
+        );
+        const saved = await enqueueServicePhotoSave(
+          targetService,
+          (prev) => replaceGalleryPhoto(prev, photoPreview.targetIdx, res.url),
+          `Photo #${photoPreview.targetIdx + 1} replaced and saved live to Firebase!`
+        );
+        const updatedServicesList = services.map((s) =>
+          s.id === targetService.id
+            ? { ...s, photos: nextPhotos, imageUrl: nextPhotos[0] || '' }
+            : s
+        );
+        if (
+          saved &&
+          oldUrl &&
+          oldUrl !== res.url &&
+          shouldDeleteStorageMediaUrl(oldUrl, settings, updatedServicesList)
+        ) {
+          void deleteAdminWebsitePhoto(oldUrl);
+        }
+      } else {
+        await enqueueServicePhotoSave(
+          targetService,
+          (prev) => syncServicePhotosAndCover([...prev, res.url]).photos,
+          'Photo uploaded and saved live to Firebase!'
+        );
       }
+
+      if (photoPreview.previewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(photoPreview.previewUrl);
+      }
+      setPhotoPreview(null);
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: formatStorageUploadError(err),
-      });
+      const message = formatStorageUploadError(err);
+      setPhotoPreview((prev) =>
+        prev ? { ...prev, uploading: false, percent: 0, error: message } : null
+      );
+      setFeedback({ type: 'error', text: message });
     } finally {
       setReplacingIndex(null);
       setReplaceProgress(0);
@@ -421,16 +598,38 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
 
   const handleDeletePhoto = (index: number) => {
     if (!activeService) return;
+    setPendingDeletePhotoIdx(index);
+  };
+
+  const handleConfirmDeletePhoto = async () => {
+    if (pendingDeletePhotoIdx === null || !activeService || deletingPhoto) return;
+    const index = pendingDeletePhotoIdx;
     const targetUrl = latestPhotosRef.current[index];
-    void enqueueServicePhotoSave(
-      activeService,
-      (prev) => removeGalleryPhoto(prev, index),
-      'Service photo removed and synced live!'
-    ).then((ok) => {
-      if (ok && targetUrl) {
-        void deleteAdminWebsitePhoto(targetUrl);
+    setDeletingPhoto(true);
+
+    try {
+      const nextPhotos = removeGalleryPhoto(latestPhotosRef.current, index);
+      const ok = await enqueueServicePhotoSave(
+        activeService,
+        (prev) => removeGalleryPhoto(prev, index),
+        'Service photo removed permanently and synced live!'
+      );
+      const updatedServicesList = services.map((s) =>
+        s.id === activeService.id
+          ? { ...s, photos: nextPhotos, imageUrl: nextPhotos[0] || '' }
+          : s
+      );
+      if (
+        ok &&
+        targetUrl &&
+        shouldDeleteStorageMediaUrl(targetUrl, settings, updatedServicesList)
+      ) {
+        await deleteAdminWebsitePhoto(targetUrl);
       }
-    });
+      setPendingDeletePhotoIdx(null);
+    } finally {
+      setDeletingPhoto(false);
+    }
   };
 
   const handleAddFeature = () => {
@@ -477,15 +676,14 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
     setDirty(true);
   };
 
-  const handleSaveChanges = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeService) return;
+  const validateDetailsDraft = (): boolean => {
+    if (!activeService) return false;
     if (isUploadingAny) {
       setFeedback({
         type: 'error',
         text: 'Please wait until all photo uploads finish before saving.',
       });
-      return;
+      return false;
     }
 
     const cleanName = nameInput.trim();
@@ -495,7 +693,7 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
         type: 'error',
         text: 'Service title and full description are required.',
       });
-      return;
+      return false;
     }
 
     const pricingValidation = validateServicePricingInput({
@@ -514,9 +712,15 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
         type: 'error',
         text: pricingValidation.firstError || 'Please verify price and discount fields.',
       });
-      return;
+      return false;
     }
+    return true;
+  };
 
+  const commitSaveChanges = async () => {
+    if (!activeService || !validateDetailsDraft()) return;
+    const cleanName = nameInput.trim();
+    const cleanDesc = descriptionInput.trim();
     const matchedCat = liveCategories.find((c) => c.id === categoryIdInput);
     const syncedMedia = syncServicePhotosAndCover(photosList);
     const cleanFeatures = sanitizeServiceFeatures(featuresList);
@@ -563,6 +767,7 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
         );
         setPhotosList(syncedMedia.photos);
         setFeaturesList(cleanFeatures);
+        setDetailsPreviewOpen(false);
         setDirty(false);
         setFeedback({
           type: 'success',
@@ -580,6 +785,17 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSaveChanges = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await commitSaveChanges();
+  };
+
+  const handleOpenDetailsPreview = () => {
+    if (!validateDetailsDraft()) return;
+    setFeedback(null);
+    setDetailsPreviewOpen(true);
   };
 
   return (
@@ -600,11 +816,22 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
         </div>
 
         {activeService && (
-          <button
-            type="button"
-            disabled={saving || isUploadingAny}
-            onClick={handleSaveChanges}
-            data-testid="sdm-save-btn-top"
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              disabled={saving || isUploadingAny}
+              onClick={handleOpenDetailsPreview}
+              data-testid="sdm-preview-btn-top"
+              className="gd-glow-btn-blue px-4 py-3 rounded-xl text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+            >
+              <Eye className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
+              <span>Preview Before Saving</span>
+            </button>
+            <button
+              type="button"
+              disabled={saving || isUploadingAny}
+              onClick={() => void commitSaveChanges()}
+              data-testid="sdm-save-btn-top"
             className="gd-glow-btn-royal px-5 py-3 rounded-xl text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 shrink-0 shadow-md"
           >
             {saving ? (
@@ -615,7 +842,8 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
                 <span>{dirty ? 'Save All Changes *' : 'Save All Changes'}</span>
               </>
             )}
-          </button>
+            </button>
+          </div>
         )}
       </div>
 
@@ -835,7 +1063,17 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
                           />
                         </div>
                         {item.error && (
-                          <p className="text-[11px] text-rose-600 font-medium">{item.error}</p>
+                          <div className="flex items-center justify-between gap-2 pt-0.5">
+                            <p className="text-[11px] text-rose-600 font-medium">{item.error}</p>
+                            <button
+                              type="button"
+                              onClick={() => void handleRetryBatchItem(item)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-100 hover:bg-rose-200 text-rose-800 text-[10px] font-bold cursor-pointer shrink-0"
+                            >
+                              <RefreshCw className="w-3 h-3 text-rose-700" aria-hidden="true" />
+                              <span>Retry</span>
+                            </button>
+                          </div>
                         )}
                       </div>
                     ))}
@@ -1340,21 +1578,33 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
                   </span>
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={saving || isUploadingAny}
-                  data-testid="sdm-save-btn-bottom"
-                  className="gd-glow-btn-royal px-6 py-3 rounded-xl text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 shadow-md"
-                >
-                  {saving ? (
-                    <BouncingDots size="xs" variant="white" label="Saving..." />
-                  ) : (
-                    <>
-                      <Save className="w-4 h-4" aria-hidden="true" />
-                      <span>Save All Changes</span>
-                    </>
-                  )}
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={saving || isUploadingAny}
+                    onClick={handleOpenDetailsPreview}
+                    data-testid="sdm-preview-btn-bottom"
+                    className="gd-glow-btn-blue px-4 py-3 rounded-xl text-sm font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    <Eye className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
+                    <span>Preview Before Saving</span>
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving || isUploadingAny}
+                    data-testid="sdm-save-btn-bottom"
+                    className="gd-glow-btn-royal px-6 py-3 rounded-xl text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 shadow-md"
+                  >
+                    {saving ? (
+                      <BouncingDots size="xs" variant="white" label="Saving..." />
+                    ) : (
+                      <>
+                        <Save className="w-4 h-4" aria-hidden="true" />
+                        <span>Save All Changes</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             </section>
           </form>
@@ -1367,6 +1617,108 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
           </div>
         )}
       </div>
+
+      <AdminSavePreviewModal
+        open={Boolean(photoPreview)}
+        title={
+          photoPreview?.mode === 'replace'
+            ? `Replace Photo #${photoPreview.targetIdx + 1}`
+            : 'Add Service Gallery Photo'
+        }
+        subtitle={
+          activeService?.name
+            ? `Preview photo for "${activeService.name}" before saving permanently.`
+            : undefined
+        }
+        file={photoPreview?.file || null}
+        previewUrl={photoPreview?.previewUrl}
+        isContain={false}
+        uploading={Boolean(photoPreview?.uploading)}
+        progressPercent={photoPreview?.percent || 0}
+        error={photoPreview?.error || null}
+        confirmLabel={
+          photoPreview?.mode === 'replace'
+            ? 'Confirm & Replace Photo'
+            : 'Confirm & Upload Photo'
+        }
+        onCancel={closePhotoPreviewModal}
+        onConfirm={handleConfirmPhotoPreview}
+      />
+
+      <AdminSavePreviewModal
+        open={Boolean(detailsPreviewOpen && activeService)}
+        title={`View Details Preview: ${nameInput || activeService?.name || ''}`}
+        subtitle="Review customer-facing details, gallery cover, features, and pricing before publishing live."
+        previewUrl={resolveAssetUrl(photosList[0])}
+        isContain={false}
+        uploading={saving}
+        confirmLabel="Confirm & Save All Changes"
+        onCancel={() => {
+          if (!saving) setDetailsPreviewOpen(false);
+        }}
+        onConfirm={commitSaveChanges}
+      >
+        {activeService && livePricingPreview && (
+          <div className="rounded-2xl bg-[#EEF3FC] border border-[#ACC0ED] p-4 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold text-[#4975B9]">
+                  {liveCategories.find((c) => c.id === categoryIdInput)?.name ||
+                    activeService.category}
+                  {' · '}
+                  {turnaroundInput || '24 hrs'}
+                  {' · '}
+                  {photosList.length} photo(s)
+                </p>
+                <h4 className="font-display font-bold text-base text-[#000000]">
+                  {nameInput}
+                </h4>
+              </div>
+              <div className="text-right shrink-0">
+                <span className="font-mono-tabular font-extrabold text-base text-[#000000]">
+                  {formatPriceINR(livePricingPreview.finalOfferPrice)}
+                </span>
+                {livePricingPreview.discountAmount > 0 && (
+                  <p className="text-[10px] font-bold text-[#2EBB6C]">
+                    {livePricingPreview.discountPercentage}% OFF
+                  </p>
+                )}
+              </div>
+            </div>
+            <p className="text-xs text-[#000000]/80 leading-relaxed">{descriptionInput}</p>
+            {featuresList.length > 0 && (
+              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-[#121B30] font-semibold">
+                {featuresList.slice(0, 8).map((feat, i) => (
+                  <li key={i} className="flex items-center gap-1.5 truncate">
+                    <Check className="w-3.5 h-3.5 text-[#2EBB6C] shrink-0" aria-hidden="true" />
+                    <span className="truncate">{feat}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </AdminSavePreviewModal>
+
+      <AdminDeleteConfirmModal
+        open={pendingDeletePhotoIdx !== null}
+        title="Delete Service Photo?"
+        itemName={
+          pendingDeletePhotoIdx !== null
+            ? `${nameInput || activeService?.name || 'Service'} — Photo #${pendingDeletePhotoIdx + 1}`
+            : ''
+        }
+        itemTypeLabel="Service Photo"
+        description="This will remove this photo from the service gallery and permanently delete unused Storage files. Other photos remain untouched."
+        imageUrl={
+          pendingDeletePhotoIdx !== null ? photosList[pendingDeletePhotoIdx] : undefined
+        }
+        deleting={deletingPhoto}
+        onCancel={() => {
+          if (!deletingPhoto) setPendingDeletePhotoIdx(null);
+        }}
+        onConfirm={handleConfirmDeletePhoto}
+      />
     </div>
   );
 };

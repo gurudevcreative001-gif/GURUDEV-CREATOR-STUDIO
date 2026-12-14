@@ -226,18 +226,22 @@ export const Header: React.FC<HeaderProps> = ({
               className="flex items-center gap-2 text-left min-w-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#ACC0ED] rounded-xl"
             >
               <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-white border border-[#ACC0ED]/70 p-0.5 flex items-center justify-center shrink-0 shadow-xs overflow-hidden gd-icon-blink-glow">
-                <SafeImage
-                  src={
-                    !settings.logoUrl?.trim() || settings.logoUrl === '/icons/icon-192.png'
+                {(() => {
+                  const cleanLogo =
+                    settings.logoUrl === '/icons/icon-192.png'
                       ? DEFAULT_HEADER_LOGO
-                      : settings.logoUrl
-                  }
-                  fallbackSrc={DEFAULT_HEADER_LOGO}
-                  alt="gurudevstudio.official"
-                  className="w-full h-full object-contain rounded-lg"
-                  fallbackLabel="GD"
-                  eager
-                />
+                      : (settings.logoUrl || '').trim();
+                  return (
+                    <SafeImage
+                      src={cleanLogo}
+                      fallbackSrc={cleanLogo}
+                      alt="gurudevstudio.official"
+                      className="w-full h-full object-contain rounded-lg"
+                      fallbackLabel="GD"
+                      eager
+                    />
+                  );
+                })()}
               </div>
               <div className="min-w-0">
                 <span className="block font-display font-extrabold text-[13px] sm:text-[15px] tracking-tight text-white whitespace-nowrap">

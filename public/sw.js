@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gurudev-designs-v4';
+const CACHE_NAME = 'gurudev-designs-v5';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

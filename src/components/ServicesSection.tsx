@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Clock,
   Eye,
+  Image as ImageIcon,
   Search,
   ShoppingBag,
   Sparkles,
@@ -231,6 +232,7 @@ export const ServicesSection: React.FC<ServicesSectionProps> = ({
               </button>
             )}
           </div>
+
         </div>
       </div>
 

@@ -2,6 +2,7 @@ import type { AppView } from '../types/design';
 
 export type OverlayKey =
   | 'logoutConfirm'
+  | 'logoEditor'
   | 'drawer'
   | 'serviceDetail'
   | 'notifications'
@@ -9,6 +10,7 @@ export type OverlayKey =
 
 export interface OverlayVisibilityState {
   logoutConfirmOpen?: boolean;
+  logoEditorOpen?: boolean;
   drawerOpen?: boolean;
   serviceDetailOpen?: boolean;
   notificationsOpen?: boolean;
@@ -84,6 +86,7 @@ export function getHashForAppView(view: AppView): string {
  */
 export function resolveTopOverlayToClose(state: OverlayVisibilityState): OverlayKey | null {
   if (state.logoutConfirmOpen) return 'logoutConfirm';
+  if (state.logoEditorOpen) return 'logoEditor';
   if (state.drawerOpen) return 'drawer';
   if (state.serviceDetailOpen) return 'serviceDetail';
   if (state.notificationsOpen) return 'notifications';
@@ -143,6 +146,11 @@ export function shouldSkipSplashAnimation(search: string): boolean {
   return clean.includes('nosplash=1') || clean.includes('autostart=1');
 }
 
+export function isInAppHistoryState(historyState: unknown): boolean {
+  if (!historyState || typeof historyState !== 'object') return false;
+  return (historyState as Record<string, unknown>).gdApp === true;
+}
+
 export function readInAppHistoryDepth(historyState: unknown): number | null {
   if (!historyState || typeof historyState !== 'object') return null;
   const candidate = historyState as Record<string, unknown>;
@@ -189,4 +197,107 @@ export function resolveNavigationHistoryTransition(
     return { mode: 'replace', consumedOverlayDepth: 1 };
   }
   return { mode: requestedMode, consumedOverlayDepth: 0 };
+}
+
+export const PENDING_OAUTH_RETURN_STORAGE_KEY = 'gd_pending_oauth_return_view';
+export const PENDING_OAUTH_RETURN_TTL_MS = 3 * 60 * 1000;
+
+export interface StorageLike {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+  removeItem: (key: string) => void;
+}
+
+export function buildRootHomeUrl(search = ''): string {
+  const cleanSearch = typeof search === 'string' && search.startsWith('?') ? search : '';
+  return `/${cleanSearch}`;
+}
+
+export function markPendingOAuthReturnView(
+  view: 'admin' | 'profile',
+  storage?: StorageLike | null,
+  now = Date.now()
+): void {
+  const targetStorage =
+    storage !== undefined
+      ? storage
+      : typeof window !== 'undefined'
+        ? window.sessionStorage
+        : null;
+  if (!targetStorage) return;
+  try {
+    targetStorage.setItem(
+      PENDING_OAUTH_RETURN_STORAGE_KEY,
+      JSON.stringify({ view, ts: now })
+    );
+  } catch {
+    // Ignore restricted sessionStorage failures
+  }
+}
+
+export function consumePendingOAuthReturnView(
+  storage?: StorageLike | null,
+  now = Date.now()
+): 'admin' | 'profile' | null {
+  const targetStorage =
+    storage !== undefined
+      ? storage
+      : typeof window !== 'undefined'
+        ? window.sessionStorage
+        : null;
+  if (!targetStorage) return null;
+  try {
+    const raw = targetStorage.getItem(PENDING_OAUTH_RETURN_STORAGE_KEY);
+    if (!raw) return null;
+    targetStorage.removeItem(PENDING_OAUTH_RETURN_STORAGE_KEY);
+    const parsed = JSON.parse(raw) as { view?: unknown; ts?: unknown };
+    if (
+      (parsed.view === 'admin' || parsed.view === 'profile') &&
+      typeof parsed.ts === 'number' &&
+      now - parsed.ts >= 0 &&
+      now - parsed.ts <= PENDING_OAUTH_RETURN_TTL_MS
+    ) {
+      return parsed.view;
+    }
+  } catch {
+    try {
+      targetStorage.removeItem(PENDING_OAUTH_RETURN_STORAGE_KEY);
+    } catch {
+      // Ignore cleanup failure
+    }
+  }
+  return null;
+}
+
+export function resolveInitialBootView(options: {
+  pathname?: string;
+  hash?: string;
+  search?: string;
+  storage?: StorageLike | null;
+  now?: number;
+}): {
+  initialView: AppView;
+  shouldNormalizeUrl: boolean;
+  targetUrl: string;
+} {
+  const pathname = String(options.pathname || '/');
+  const hash = String(options.hash || '');
+  const search = String(options.search || '');
+  const rootHomeUrl = buildRootHomeUrl(search);
+
+  const oauthReturnView = consumePendingOAuthReturnView(options.storage, options.now);
+  if (oauthReturnView) {
+    const oauthHash = getHashForAppView(oauthReturnView);
+    return {
+      initialView: oauthReturnView,
+      shouldNormalizeUrl: pathname !== '/' || hash !== oauthHash,
+      targetUrl: `${rootHomeUrl}${oauthHash}`,
+    };
+  }
+
+  return {
+    initialView: 'home',
+    shouldNormalizeUrl: pathname !== '/' || hash.length > 0,
+    targetUrl: rootHomeUrl,
+  };
 }

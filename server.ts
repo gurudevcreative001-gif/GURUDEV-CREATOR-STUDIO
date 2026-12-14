@@ -26,6 +26,7 @@ import {
   saveUploadedMedia,
   UpstreamStorageError,
 } from './server/mediaStorage.ts';
+import { isAllowedProxyMediaUrl } from './server/mediaProxy.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const BOOTSTRAPPED_ADMIN_EMAIL = 'shubhpatel909455@gmail.com';
@@ -787,6 +788,43 @@ async function startServer() {
       res.status(statusCode).json({
         error: err instanceof Error ? err.message : 'Failed to delete stored media asset.',
       });
+    }
+  });
+
+  // Same-origin image proxy for Canvas rendering/export (Firebase Storage & configured R2 CDN only)
+  app.get('/api/media/proxy', async (req: Request, res: Response) => {
+    const rawUrl = String(req.query.url || '').trim();
+    const extraOrigins = [process.env.R2_PUBLIC_URL || ''].filter(Boolean);
+    if (!isAllowedProxyMediaUrl(rawUrl, extraOrigins)) {
+      res.status(400).json({ error: 'Unsupported media URL for canvas proxy.' });
+      return;
+    }
+
+    try {
+      const upstream = await fetch(rawUrl, {
+        redirect: 'error',
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!upstream.ok) {
+        res.status(502).json({ error: `Upstream image returned HTTP ${upstream.status}.` });
+        return;
+      }
+      const contentType = upstream.headers.get('content-type') || '';
+      if (!contentType.toLowerCase().startsWith('image/')) {
+        res.status(415).json({ error: 'Upstream asset is not a valid image.' });
+        return;
+      }
+      const arrayBuffer = await upstream.arrayBuffer();
+      if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > 15 * 1024 * 1024) {
+        res.status(413).json({ error: 'Image size exceeds canvas proxy limits.' });
+        return;
+      }
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(Buffer.from(arrayBuffer));
+    } catch {
+      res.status(502).json({ error: 'Could not load remote image for editor canvas.' });
     }
   });
 

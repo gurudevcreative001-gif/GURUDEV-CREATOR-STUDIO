@@ -1,16 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildRootHomeUrl,
   canNavigateBackInsideApp,
+  consumePendingOAuthReturnView,
   getHashForAppView,
   getParentBackView,
+  isInAppHistoryState,
+  markPendingOAuthReturnView,
   parseAppViewFromLocation,
   pushViewHistoryStack,
   readInAppHistoryDepth,
+  resolveInitialBootView,
   resolveNavigationHistoryTransition,
   resolvePoppedAppView,
   resolveTopOverlayToClose,
   shouldSkipSplashAnimation,
+  type StorageLike,
 } from './androidNavigation.ts';
 
 test('parseAppViewFromLocation maps hashes and paths accurately', () => {
@@ -37,12 +43,20 @@ test('resolveTopOverlayToClose obeys strict topmost-first Android Back priority'
   assert.equal(
     resolveTopOverlayToClose({
       logoutConfirmOpen: true,
+      logoEditorOpen: true,
       drawerOpen: true,
       serviceDetailOpen: true,
       notificationsOpen: true,
       whatsappPanelOpen: true,
     }),
     'logoutConfirm'
+  );
+  assert.equal(
+    resolveTopOverlayToClose({
+      logoEditorOpen: true,
+      drawerOpen: true,
+    }),
+    'logoEditor'
   );
   assert.equal(
     resolveTopOverlayToClose({
@@ -159,5 +173,98 @@ test('resolveNavigationHistoryTransition replaces overlay entry when navigating 
     mode: 'none',
     consumedOverlayDepth: 0,
   });
+});
+
+function createMemoryStorage(): StorageLike {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+    removeItem: (key) => {
+      map.delete(key);
+    },
+  };
+}
+
+test('buildRootHomeUrl resets path and hash while preserving query params', () => {
+  assert.equal(buildRootHomeUrl(''), '/');
+  assert.equal(buildRootHomeUrl('?autostart=1'), '/?autostart=1');
+  assert.equal(buildRootHomeUrl('invalid'), '/');
+});
+
+test('resolveInitialBootView always lands on home (/) for direct internal URLs and page refreshes', () => {
+  const storage = createMemoryStorage();
+
+  assert.deepEqual(
+    resolveInitialBootView({ pathname: '/', hash: '', search: '', storage }),
+    { initialView: 'home', shouldNormalizeUrl: false, targetUrl: '/' }
+  );
+
+  for (const [pathname, hash] of [
+    ['/admin', ''],
+    ['/', '#admin'],
+    ['/', '#order'],
+    ['/', '#services'],
+    ['/', '#payment'],
+    ['/', '#my-orders'],
+    ['/', '#profile'],
+    ['/unknown-path', '#about'],
+  ]) {
+    assert.deepEqual(
+      resolveInitialBootView({ pathname, hash, search: '?autostart=1', storage }),
+      {
+        initialView: 'home',
+        shouldNormalizeUrl: true,
+        targetUrl: '/?autostart=1',
+      }
+    );
+  }
+});
+
+test('pending OAuth redirect flag is one-time and expires safely so refreshes return to home', () => {
+  const storage = createMemoryStorage();
+  const t0 = 1_700_000_000_000;
+
+  markPendingOAuthReturnView('admin', storage, t0);
+  const firstBoot = resolveInitialBootView({
+    pathname: '/',
+    hash: '',
+    search: '',
+    storage,
+    now: t0 + 15_000,
+  });
+  assert.deepEqual(firstBoot, {
+    initialView: 'admin',
+    shouldNormalizeUrl: true,
+    targetUrl: '/#admin',
+  });
+
+  // Immediate refresh after consuming OAuth redirect must return to home
+  const secondBoot = resolveInitialBootView({
+    pathname: '/',
+    hash: '#admin',
+    search: '',
+    storage,
+    now: t0 + 16_000,
+  });
+  assert.deepEqual(secondBoot, {
+    initialView: 'home',
+    shouldNormalizeUrl: true,
+    targetUrl: '/',
+  });
+
+  // Expired flag is ignored
+  markPendingOAuthReturnView('profile', storage, t0);
+  assert.equal(consumePendingOAuthReturnView(storage, t0 + 10 * 60 * 1000), null);
+});
+
+test('isInAppHistoryState validates gdApp history entries accurately', () => {
+  assert.equal(isInAppHistoryState(null), false);
+  assert.equal(isInAppHistoryState(undefined), false);
+  assert.equal(isInAppHistoryState({}), false);
+  assert.equal(isInAppHistoryState({ gdApp: false }), false);
+  assert.equal(isInAppHistoryState({ gdApp: true, gdDepth: 0, gdView: 'home' }), true);
 });
 

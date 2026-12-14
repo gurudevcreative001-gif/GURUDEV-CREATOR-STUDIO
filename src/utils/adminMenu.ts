@@ -7,6 +7,7 @@ export type AdminSectionId =
   | 'categories'
   | 'prices'
   | 'deals'
+  | 'logo-editor'
   | 'customers'
   | 'bookings'
   | 'payments'
@@ -27,6 +28,7 @@ export const ADMIN_MENU_ITEMS: ReadonlyArray<AdminMenuItemConfig> = [
   { id: 'categories', label: 'Manage Categories' },
   { id: 'prices', label: 'Manage Prices' },
   { id: 'deals', label: 'Manage Deals / Offers' },
+  { id: 'logo-editor', label: 'Logo & Image Editor' },
   { id: 'customers', label: 'Customers' },
   { id: 'bookings', label: 'Bookings' },
   { id: 'payments', label: 'Payment Status' },

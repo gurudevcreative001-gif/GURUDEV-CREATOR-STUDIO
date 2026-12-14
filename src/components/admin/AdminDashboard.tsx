@@ -32,6 +32,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Tag,
   TrendingUp,
   Users,
@@ -56,6 +57,7 @@ import {
   type AdminNotificationItem,
 } from '../../utils/adminStats';
 import { normalizeCategoryConfigList } from '../../utils/categoryUtils';
+import { markPendingOAuthReturnView } from '../../utils/androidNavigation';
 import { formatPriceINR } from '../../utils/orderUtils';
 import { playNotificationChime, showBrowserNotification } from '../../utils/soundPlayer';
 import { CategoryLogo } from '../CategoryLogo';
@@ -67,6 +69,7 @@ import { AdminServiceDetailsManager } from './AdminServiceDetailsManager';
 import { AdminServicesPanel } from './AdminServicesPanel';
 import { AdminSettingsAndGalleryPanel } from './AdminSettingsAndGalleryPanel';
 import { AdminWebsitePhotosPanel } from './AdminWebsitePhotosPanel';
+import { AdminLogoEditorPanel } from './AdminLogoEditorPanel';
 
 const ADMIN_SOUND_KEY = 'gd_admin_sound_on';
 
@@ -79,6 +82,7 @@ const ADMIN_SECTION_ICONS: Record<AdminSectionId, React.ReactNode> = {
   categories: <Layers className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
   prices: <Tag className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
   deals: <Percent className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
+  'logo-editor': <Sparkles className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
   customers: <Users className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
   bookings: <CalendarClock className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
   payments: <CreditCard className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
@@ -312,6 +316,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setAuthError(null);
     setSigningIn(true);
     try {
+      markPendingOAuthReturnView('admin');
       await signInWithRedirect(auth, googleProvider);
     } catch (err) {
       setAuthError(
@@ -338,6 +343,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         code === 'auth/cancelled-popup-request'
       ) {
         try {
+          markPendingOAuthReturnView('admin');
           await signInWithRedirect(auth, googleProvider);
           return;
         } catch (redirectErr) {
@@ -930,6 +936,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <Bell className="w-[18px] h-[18px] gd-svg-blink-glow" aria-hidden="true" />
                       <span>Notifications</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateSection('logo-editor')}
+                      className="gd-glow-btn-blue px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Sparkles className="w-[18px] h-[18px] gd-svg-blink-glow" aria-hidden="true" />
+                      <span>Logo Editor</span>
+                    </button>
                   </div>
                 </div>
 
@@ -1243,6 +1257,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <AdminServicesPanel services={services} settings={settings} mode="deals" />
             )}
 
+            {/* LOGO & IMAGE EDITOR MANAGER */}
+            {activeSection === 'logo-editor' && (
+              <AdminLogoEditorPanel settings={settings} services={services} />
+            )}
+
             {/* CUSTOMERS */}
             {activeSection === 'customers' && (
               <AdminSettingsAndGalleryPanel
@@ -1261,6 +1280,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 section="website"
                 orders={orders}
                 settings={settings}
+                services={services}
               />
             )}
           </main>

@@ -8,6 +8,7 @@ import {
   DEFAULT_PLATFORM_CATEGORIES,
   resolveServiceCategoryId,
 } from '../utils/categoryUtils.ts';
+import { DEFAULT_LOGO_EDITOR_SETTINGS } from '../utils/logoEditorUtils.ts';
 
 export const CATEGORY_IMAGES: Record<string, string> = {
   'SOCIAL MEDIA DESIGN': '/src/assets/images/cat_social_business_1795608982527.jpg',
@@ -96,6 +97,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
     categoryFallbackUrl: '',
   },
   categories: DEFAULT_CATEGORIES,
+  logoEditorSettings: DEFAULT_LOGO_EDITOR_SETTINGS,
   videoEditingSeeded: false,
   defaultPricesSeeded: false,
   menuVisibility: DEFAULT_MENU_VISIBILITY,

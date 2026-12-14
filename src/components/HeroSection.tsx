@@ -273,6 +273,56 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
 
       {/* Home Screen = WhatsApp Photo & Video Submission Instructions */}
       <WhatsAppOrderNoticeSection settings={settings} />
+
+      {/* Live Website Showcase Gallery (Populated dynamically when Admin adds Website Gallery Photos) */}
+      {(() => {
+        const activeGallery = (settings.galleryImages || [])
+          .filter((item) => item.enabled !== false && Boolean(resolveAssetUrl(item.imageUrl)))
+          .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0));
+        if (activeGallery.length === 0) return null;
+        return (
+          <section
+            aria-labelledby="studio-gallery-heading"
+            data-testid="home-website-gallery-section"
+            className="max-w-6xl mx-auto px-4 sm:px-6"
+          >
+            <div className="mb-3.5 flex items-center justify-between gap-2">
+              <h2
+                id="studio-gallery-heading"
+                className="font-display font-extrabold text-lg sm:text-xl text-[#000000]"
+              >
+                Studio Showcase Gallery
+              </h2>
+              <span className="px-2.5 py-0.5 rounded-full bg-[#4975B9] text-white text-[11px] font-extrabold shadow-xs shrink-0">
+                {activeGallery.length} Photos
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
+              {activeGallery.map((item) => (
+                <div
+                  key={item.id}
+                  data-testid={`home-gallery-card-${item.id}`}
+                  className="gd-card rounded-2xl overflow-hidden flex flex-col"
+                >
+                  <div className="relative aspect-square w-full bg-slate-900 overflow-hidden">
+                    <SafeImage
+                      src={item.imageUrl}
+                      alt={item.title || 'Studio Showcase'}
+                      fallbackLabel={item.title || 'Gurudev Design'}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                  </div>
+                  {item.title && (
+                    <div className="p-3 bg-white border-t border-[#ACC0ED]/40">
+                      <p className="text-xs font-bold text-[#000000] truncate">{item.title}</p>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        );
+      })()}
     </div>
   );
 };

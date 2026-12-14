@@ -210,7 +210,14 @@ const LEGACY_FIVE_PLATFORM_IDS = new Set<string>([
   PLATFORM_CATEGORY_IDS.OTHER_DESIGNING,
 ]);
 
-export function normalizeCategoryConfigList(raw: unknown): ServiceCategoryConfig[] {
+export interface NormalizeCategoryOptions {
+  allowLegacyVideoUpgrade?: boolean;
+}
+
+export function normalizeCategoryConfigList(
+  raw: unknown,
+  options?: NormalizeCategoryOptions
+): ServiceCategoryConfig[] {
   if (!Array.isArray(raw) || raw.length === 0 || isLegacySeedCategorySet(raw)) {
     return DEFAULT_PLATFORM_CATEGORIES.map((c) => ({ ...c }));
   }
@@ -219,8 +226,8 @@ export function normalizeCategoryConfigList(raw: unknown): ServiceCategoryConfig
     .filter((item): item is Partial<ServiceCategoryConfig> => typeof item === 'object' && item !== null)
     .slice(0, MAX_CATEGORIES)
     .map((item, idx) => {
-      const id = String(item.id || `cat-${idx + 1}`).trim().slice(0, 80);
-      const name = String(item.name || `Category ${idx + 1}`).trim().slice(0, 80);
+      const id = String(item.id || '').trim().slice(0, 80) || `cat-${idx + 1}`;
+      const name = String(item.name || '').trim().slice(0, 80) || `Category ${idx + 1}`;
       const rawLogoUrl = sanitizePersistedMediaUrl(item.logoUrl, 1000);
       const imageUrl = sanitizePersistedMediaUrl(item.imageUrl, 1000);
       const iconKey = inferCategoryIconKey({ id, name, iconKey: item.iconKey, logoUrl: rawLogoUrl });
@@ -241,21 +248,24 @@ export function normalizeCategoryConfigList(raw: unknown): ServiceCategoryConfig
     })
     .sort((a, b) => a.displayOrder - b.displayOrder);
 
-  // Upgrade older 5-category Firestore settings docs by inserting Video Editing Services after YouTube
-  const isPreVideoLegacyFive =
-    mapped.length === 5 &&
-    mapped.every((c) => LEGACY_FIVE_PLATFORM_IDS.has(c.id)) &&
-    !mapped.some((c) => c.id === PLATFORM_CATEGORY_IDS.VIDEO_EDITING);
+  // Only upgrade untouched 5-category Firestore docs when explicitly flagged (pre-video migration),
+  // never after Video Editing has been seeded or manually deleted by Admin.
+  if (options?.allowLegacyVideoUpgrade) {
+    const isPreVideoLegacyFive =
+      mapped.length === 5 &&
+      mapped.every((c) => LEGACY_FIVE_PLATFORM_IDS.has(c.id)) &&
+      !mapped.some((c) => c.id === PLATFORM_CATEGORY_IDS.VIDEO_EDITING);
 
-  if (isPreVideoLegacyFive) {
-    const videoEditingCat = DEFAULT_PLATFORM_CATEGORIES.find(
-      (c) => c.id === PLATFORM_CATEGORY_IDS.VIDEO_EDITING
-    )!;
-    const ytIndex = mapped.findIndex((c) => c.id === PLATFORM_CATEGORY_IDS.YOUTUBE);
-    const insertAt = ytIndex >= 0 ? ytIndex + 1 : 3;
-    const upgraded = [...mapped];
-    upgraded.splice(insertAt, 0, { ...videoEditingCat });
-    return upgraded.map((c, idx) => ({ ...c, displayOrder: idx + 1 }));
+    if (isPreVideoLegacyFive) {
+      const videoEditingCat = DEFAULT_PLATFORM_CATEGORIES.find(
+        (c) => c.id === PLATFORM_CATEGORY_IDS.VIDEO_EDITING
+      )!;
+      const ytIndex = mapped.findIndex((c) => c.id === PLATFORM_CATEGORY_IDS.YOUTUBE);
+      const insertAt = ytIndex >= 0 ? ytIndex + 1 : 3;
+      const upgraded = [...mapped];
+      upgraded.splice(insertAt, 0, { ...videoEditingCat });
+      return upgraded.map((c, idx) => ({ ...c, displayOrder: idx + 1 }));
+    }
   }
 
   return mapped;

@@ -354,7 +354,7 @@ service cloud.firestore {
         'discountPercent', 'discountFlat', 'discountLabel',
         'bannerTitle', 'bannerSubtitle', 'bannerImageUrl',
         'sliderImages', 'galleryImages', 'sectionPhotos',
-        'categories', 'videoEditingSeeded', 'defaultPricesSeeded', 'menuVisibility', 'updatedAt'
+        'categories', 'logoEditorSettings', 'videoEditingSeeded', 'defaultPricesSeeded', 'menuVisibility', 'updatedAt'
       ]) &&
       data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 80 &&
       data.logoUrl is string && data.logoUrl.size() <= 1000 &&
@@ -412,6 +412,24 @@ service cloud.firestore {
         data.categories is list &&
         data.categories.size() <= 10 &&
         (data.categories.size() == 0 || isValidCategoryConfig(data.categories[0]))
+      )) &&
+      (!('logoEditorSettings' in data.keys()) || (
+        data.logoEditorSettings is map &&
+        data.logoEditorSettings.keys().hasAll([
+          'enabled', 'defaultLogoUrl', 'defaultSizePercent', 'defaultPosition',
+          'defaultTransparentBg', 'allowMultipleLogos', 'exportQuality'
+        ]) &&
+        data.logoEditorSettings.keys().hasOnly([
+          'enabled', 'defaultLogoUrl', 'defaultSizePercent', 'defaultPosition',
+          'defaultTransparentBg', 'allowMultipleLogos', 'exportQuality'
+        ]) &&
+        data.logoEditorSettings.enabled is bool &&
+        data.logoEditorSettings.defaultLogoUrl is string && data.logoEditorSettings.defaultLogoUrl.size() <= 1000 &&
+        data.logoEditorSettings.defaultSizePercent is number && data.logoEditorSettings.defaultSizePercent >= 5 && data.logoEditorSettings.defaultSizePercent <= 80 &&
+        data.logoEditorSettings.defaultPosition in ['center', 'top-left', 'top-right', 'bottom-left', 'bottom-right'] &&
+        data.logoEditorSettings.defaultTransparentBg is bool &&
+        data.logoEditorSettings.allowMultipleLogos is bool &&
+        data.logoEditorSettings.exportQuality in ['high', 'ultra']
       )) &&
       (!('videoEditingSeeded' in data.keys()) || data.videoEditingSeeded is bool) &&
       (!('defaultPricesSeeded' in data.keys()) || data.defaultPricesSeeded is bool) &&

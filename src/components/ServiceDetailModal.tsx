@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Image as ImageIcon,
   Images,
   ShoppingBag,
   Sparkles,
@@ -369,7 +370,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
           </div>
 
           {/* Action Bar */}
-          <div className="flex flex-col sm:flex-row gap-3 pt-1">
+          <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
             <button
               type="button"
               onClick={onClose}
@@ -383,7 +384,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
               onClick={() => {
                 onOrderNow(service);
               }}
-              className="gd-glow-btn-royal min-h-[48px] sm:w-2/3 rounded-2xl font-bold text-base inline-flex items-center justify-center gap-2 cursor-pointer shadow-md"
+              className="gd-glow-btn-royal min-h-[48px] flex-1 rounded-2xl font-bold text-base inline-flex items-center justify-center gap-2 cursor-pointer shadow-md"
             >
               <ShoppingBag className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />
               <span>

@@ -5,6 +5,7 @@ import {
   Bell,
   Camera,
   CreditCard,
+  Eye,
   Globe,
   ImagePlus,
   MessageCircle,
@@ -36,10 +37,14 @@ import {
   resolveServiceCategoryId,
 } from '../../utils/categoryUtils';
 import {
+  clearDeletedUrlFromBackups,
+  shouldDeleteStorageMediaUrl,
+} from '../../utils/adminMediaCleanup';
+import {
   deleteAdminWebsitePhoto,
   uploadAdminWebsitePhoto,
   validateCategoryLogoFile,
-  type AdminMediaFolder,
+  validateImageFileForUpload,
 } from '../../utils/mediaUpload';
 import { MENU_ITEMS, normalizeMenuVisibility } from '../../utils/menuConfig';
 import { buildWhatsAppUrl, formatPriceINR, formatWhatsAppMessage } from '../../utils/orderUtils';
@@ -47,13 +52,16 @@ import { WHATSAPP_COMMUNITY_URL } from '../../utils/whatsappConfig';
 import { CategoryLogo } from '../CategoryLogo';
 import { BouncingDots } from '../Loaders';
 import { SafeImage } from '../SafeImage';
+import { AdminDeleteConfirmModal } from './AdminDeleteConfirmModal';
 import { AdminNotificationsPanel } from './AdminNotificationsPanel';
+import { AdminSavePreviewModal } from './AdminSavePreviewModal';
 
 interface CategoryLogoUploadState {
   uploading: boolean;
   percent: number;
   previewUrl?: string;
   error?: string;
+  failedFile?: File;
 }
 
 interface AdminSettingsAndGalleryPanelProps {
@@ -64,6 +72,75 @@ interface AdminSettingsAndGalleryPanelProps {
 }
 
 type WebsiteSubTab = 'brand' | 'payments-whatsapp' | 'announcements';
+
+type PendingUploadPreview =
+  | {
+      kind: 'new-cat-logo';
+      title: string;
+      subtitle: string;
+      file: File;
+      previewUrl: string;
+      uploading: boolean;
+      percent: number;
+      error?: string | null;
+    }
+  | {
+      kind: 'existing-cat-logo';
+      cat: ServiceCategoryConfig;
+      title: string;
+      subtitle: string;
+      file: File;
+      previewUrl: string;
+      uploading: boolean;
+      percent: number;
+      error?: string | null;
+    }
+  | {
+      kind: 'asset';
+      slot: 'brand' | 'qr';
+      title: string;
+      subtitle: string;
+      file: File;
+      previewUrl: string;
+      uploading: boolean;
+      percent: number;
+      error?: string | null;
+    }
+  | {
+      kind: 'new-category-card';
+      title: string;
+      subtitle: string;
+      name: string;
+      desc: string;
+      logoUrl: string;
+      uploading: boolean;
+      error?: string | null;
+    };
+
+type PendingDeleteAction =
+  | {
+      kind: 'new-cat-logo';
+      itemName: string;
+      imageUrl?: string;
+    }
+  | {
+      kind: 'existing-cat-logo';
+      cat: ServiceCategoryConfig;
+      imageUrl?: string;
+    }
+  | {
+      kind: 'empty-category';
+      cat: ServiceCategoryConfig;
+      imageUrl?: string;
+    }
+  | {
+      kind: 'brand-logo';
+      imageUrl?: string;
+    }
+  | {
+      kind: 'payment-qr';
+      imageUrl?: string;
+    };
 
 export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanelProps> = ({
   section,
@@ -90,6 +167,9 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
   >({});
   const [pendingDeleteCatId, setPendingDeleteCatId] = useState<string | null>(null);
   const [reassignTargetCatId, setReassignTargetCatId] = useState<string>('');
+  const [pendingPreview, setPendingPreview] = useState<PendingUploadPreview | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<PendingDeleteAction | null>(null);
+  const [deletingPending, setDeletingPending] = useState(false);
 
 
 
@@ -175,27 +255,53 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSaving(true);
     setMsg(null);
     setErrorMsg(null);
+
+    if (!formSettings.brandName.trim()) {
+      setErrorMsg('Brand Name is required.');
+      return;
+    }
+    if (formSettings.whatsappNumber.trim().length < 8) {
+      setErrorMsg('WhatsApp number must be at least 8 digits (including country code).');
+      return;
+    }
+    if (!formSettings.websiteDescription.trim()) {
+      setErrorMsg('Website Description is required.');
+      return;
+    }
+    if (!formSettings.bannerTitle.trim() || !formSettings.bannerSubtitle.trim()) {
+      setErrorMsg('Homepage Banner Title and Subtitle are required.');
+      return;
+    }
+
+    setSaving(true);
     try {
       await withLoading(async () => {
         await updateSiteSettings(formSettings);
         setMsg('Website settings saved and synced live across the storefront.');
       }, 'Saving website settings...');
-    } catch {
-      setErrorMsg('Failed to update settings.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to update settings.');
     } finally {
       setSaving(false);
     }
   };
 
-  const persistCategories = async (nextCategories: ServiceCategoryConfig[], statusText: string) => {
+  const persistCategories = async (
+    nextCategories: ServiceCategoryConfig[],
+    statusText: string,
+    extraPatch?: Partial<SiteSettings>
+  ): Promise<SiteSettings | null> => {
     const normalized = nextCategories.map((c, idx) => ({
       ...c,
       displayOrder: idx + 1,
     }));
-    const updated = { ...formSettings, categories: normalized };
+    const updated: SiteSettings = {
+      ...formSettings,
+      ...(extraPatch || {}),
+      categories: normalized,
+    };
     setFormSettings(updated);
     setSaving(true);
     setMsg(null);
@@ -205,33 +311,34 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
         await updateSiteSettings(updated);
         setMsg(statusText);
       }, 'Saving categories...');
+      return updated;
     } catch {
       setErrorMsg('Failed to save categories to Firestore.');
+      return null;
     } finally {
       setSaving(false);
     }
   };
 
-  const handleAddCategory = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const commitNewCategory = async () => {
     if (categoriesList.length >= MAX_CATEGORIES) {
       setErrorMsg(
         `Maximum limit of ${MAX_CATEGORIES} categories reached. Edit or delete an existing category first.`
       );
-      return;
+      return false;
     }
     const cleanName = newCatName.trim();
     if (!cleanName) {
       setErrorMsg('Category name is required.');
-      return;
+      return false;
     }
     if (categoriesList.some((c) => c.name.trim().toLowerCase() === cleanName.toLowerCase())) {
       setErrorMsg('A category with this name already exists.');
-      return;
+      return false;
     }
     if (newCatLogoUpload?.uploading) {
       setErrorMsg('Please wait for the category logo upload to finish.');
-      return;
+      return false;
     }
     const slug = cleanName
       .toLowerCase()
@@ -249,14 +356,71 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
       enabled: true,
       displayOrder: categoriesList.length + 1,
     };
-    setNewCatName('');
-    setNewCatDesc('');
-    setNewCatLogoUrl('');
-    setNewCatLogoUpload(null);
-    await persistCategories([...categoriesList, next], `Category "${cleanName}" added live.`);
+    const saved = await persistCategories(
+      [...categoriesList, next],
+      `Category "${cleanName}" added live.`
+    );
+    if (saved) {
+      setNewCatName('');
+      setNewCatDesc('');
+      setNewCatLogoUrl('');
+      setNewCatLogoUpload(null);
+      return true;
+    }
+    return false;
   };
 
-  const handleUploadNewCategoryLogo = async (files: FileList | null) => {
+  const handleAddCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await commitNewCategory();
+  };
+
+  const handlePreviewNewCategory = () => {
+    if (categoriesList.length >= MAX_CATEGORIES) {
+      setErrorMsg(
+        `Maximum limit of ${MAX_CATEGORIES} categories reached. Edit or delete an existing category first.`
+      );
+      return;
+    }
+    const cleanName = newCatName.trim();
+    if (!cleanName) {
+      setErrorMsg('Category name is required before previewing.');
+      return;
+    }
+    if (categoriesList.some((c) => c.name.trim().toLowerCase() === cleanName.toLowerCase())) {
+      setErrorMsg('A category with this name already exists.');
+      return;
+    }
+    setErrorMsg(null);
+    setPendingPreview({
+      kind: 'new-category-card',
+      title: `Preview "${cleanName}"`,
+      subtitle: 'Review how this category card will look on the Home Screen before saving live.',
+      name: cleanName,
+      desc: newCatDesc.trim() || 'Custom design category.',
+      logoUrl: newCatLogoUrl.trim(),
+      uploading: false,
+      error: null,
+    });
+  };
+
+  const closePreviewModal = () => {
+    if (pendingPreview?.uploading) return;
+    if (
+      pendingPreview &&
+      pendingPreview.kind !== 'new-category-card' &&
+      pendingPreview.previewUrl.startsWith('blob:')
+    ) {
+      try {
+        URL.revokeObjectURL(pendingPreview.previewUrl);
+      } catch {
+        // Ignore cleanup issues
+      }
+    }
+    setPendingPreview(null);
+  };
+
+  const handleUploadNewCategoryLogo = (files: FileList | null) => {
     const file = files?.[0];
     if (!file || newCatLogoUpload?.uploading) return;
 
@@ -274,46 +438,38 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
       // Ignore object URL failures
     }
 
-    const previousUploadedUrl = newCatLogoUrl.trim();
     setErrorMsg(null);
     setMsg(null);
-    setNewCatLogoUpload({ uploading: true, percent: 4, previewUrl });
-
-    try {
-      const res = await uploadAdminWebsitePhoto({
-        file,
-        folder: 'categories',
-        onProgress: (pct) => {
-          setNewCatLogoUpload({ uploading: true, percent: pct, previewUrl });
-        },
-      });
-      setNewCatLogoUrl(res.url);
-      setNewCatLogoUpload(null);
-      setMsg('New category logo uploaded to studio storage. Tap "Add Category" to save.');
-      if (previousUploadedUrl && previousUploadedUrl !== res.url) {
-        void deleteAdminWebsitePhoto(previousUploadedUrl);
-      }
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Logo upload failed.';
-      setNewCatLogoUpload({ uploading: false, percent: 0, previewUrl, error: message });
-      setErrorMsg(message);
-    }
+    setPendingPreview({
+      kind: 'new-cat-logo',
+      title: 'New Category Logo',
+      subtitle: 'Preview this logo before uploading to permanent studio storage.',
+      file,
+      previewUrl,
+      uploading: false,
+      percent: 0,
+      error: null,
+    });
   };
 
   const handleRemoveNewCategoryLogo = () => {
     const oldUrl = newCatLogoUrl.trim();
-    if (newCatLogoUpload?.previewUrl) {
-      URL.revokeObjectURL(newCatLogoUpload.previewUrl);
+    if (!oldUrl) {
+      if (newCatLogoUpload?.previewUrl) {
+        URL.revokeObjectURL(newCatLogoUpload.previewUrl);
+      }
+      setNewCatLogoUrl('');
+      setNewCatLogoUpload(null);
+      return;
     }
-    setNewCatLogoUrl('');
-    setNewCatLogoUpload(null);
-    if (oldUrl) {
-      void deleteAdminWebsitePhoto(oldUrl);
-    }
+    setPendingDelete({
+      kind: 'new-cat-logo',
+      itemName: newCatName.trim() ? `${newCatName.trim()} Logo` : 'New Category Logo',
+      imageUrl: oldUrl,
+    });
   };
 
-  const handleUploadExistingCategoryLogo = async (
+  const handleUploadExistingCategoryLogo = (
     cat: ServiceCategoryConfig,
     files: FileList | null
   ) => {
@@ -337,76 +493,44 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
       // Ignore object URL fallback
     }
 
-    const previousLogoUrl = String(cat.logoUrl || '').trim();
     setErrorMsg(null);
     setMsg(null);
-    setCategoryLogoUploads((prev) => ({
-      ...prev,
-      [cat.id]: { uploading: true, percent: 4, previewUrl },
-    }));
-
-    try {
-      const res = await uploadAdminWebsitePhoto({
-        file,
-        folder: 'categories',
-        onProgress: (pct) => {
-          setCategoryLogoUploads((prev) => ({
-            ...prev,
-            [cat.id]: { uploading: true, percent: pct, previewUrl },
-          }));
-        },
-      });
-
-      const updatedCategories = categoriesList.map((c) =>
-        c.id === cat.id ? { ...c, logoUrl: res.url, iconKey: 'custom' as const } : c
-      );
-      await persistCategories(
-        updatedCategories,
-        `Logo for "${cat.name}" uploaded & saved live.`
-      );
-
-      if (previousLogoUrl && previousLogoUrl !== res.url) {
-        void deleteAdminWebsitePhoto(previousLogoUrl);
-      }
-
-      setCategoryLogoUploads((prev) => {
-        const next = { ...prev };
-        if (next[cat.id]?.previewUrl) {
-          URL.revokeObjectURL(next[cat.id].previewUrl!);
-        }
-        delete next[cat.id];
-        return next;
-      });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Logo upload failed.';
-      setCategoryLogoUploads((prev) => ({
-        ...prev,
-        [cat.id]: { uploading: false, percent: 0, previewUrl, error: message },
-      }));
-      setErrorMsg(`${cat.name}: ${message}`);
-    }
+    setPendingPreview({
+      kind: 'existing-cat-logo',
+      cat,
+      title: `${cat.name} Logo`,
+      subtitle: 'Preview the replacement category logo before saving live.',
+      file,
+      previewUrl,
+      uploading: false,
+      percent: 0,
+      error: null,
+    });
   };
 
-  const handleDeleteExistingCategoryLogo = async (cat: ServiceCategoryConfig) => {
-    const previousLogoUrl = String(cat.logoUrl || '').trim();
-    const updatedCategories = categoriesList.map((c) =>
-      c.id === cat.id ? { ...c, logoUrl: '', iconKey: 'custom' as const } : c
-    );
-    await persistCategories(updatedCategories, `Removed logo for "${cat.name}".`);
-    if (previousLogoUrl) {
-      void deleteAdminWebsitePhoto(previousLogoUrl);
-    }
+  const handleDeleteExistingCategoryLogo = (cat: ServiceCategoryConfig) => {
+    if (!cat.logoUrl?.trim()) return;
+    setPendingDelete({
+      kind: 'existing-cat-logo',
+      cat,
+      imageUrl: cat.logoUrl.trim(),
+    });
   };
 
   const handleRequestDeleteCategory = (cat: ServiceCategoryConfig) => {
+    if (categoriesList.length <= 1) {
+      setErrorMsg('At least one category must remain on the website.');
+      return;
+    }
     const counts = serviceCountsByCategory[cat.id];
     const hasLinkedServices = (counts?.total || 0) > 0;
     if (!hasLinkedServices) {
       setPendingDeleteCatId(null);
-      void persistCategories(
-        categoriesList.filter((c) => c.id !== cat.id),
-        `Removed "${cat.name}".`
-      );
+      setPendingDelete({
+        kind: 'empty-category',
+        cat,
+        imageUrl: cat.logoUrl?.trim() || undefined,
+      });
       return;
     }
     const fallbackTarget = categoriesList.find((c) => c.id !== cat.id);
@@ -433,6 +557,12 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
         category: targetCategory.name,
       }));
 
+    const removedLogoUrl = String(cat.logoUrl || '').trim();
+    const affectedIds = new Set(affectedServices.map((s) => s.id));
+    const updatedServicesList = services.map(
+      (svc) => affectedServices.find((u) => u.id === svc.id && affectedIds.has(svc.id)) || svc
+    );
+
     setSaving(true);
     setMsg(null);
     setErrorMsg(null);
@@ -441,9 +571,19 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
         if (affectedServices.length > 0) {
           await batchUpdateServiceOffers(affectedServices, remainingCategories);
         }
-        const updatedSettings = { ...formSettings, categories: remainingCategories };
+        const updatedSettings: SiteSettings = {
+          ...formSettings,
+          categories: remainingCategories,
+          mediaBackups: clearDeletedUrlFromBackups(formSettings.mediaBackups, removedLogoUrl),
+        };
         setFormSettings(updatedSettings);
         await updateSiteSettings(updatedSettings);
+        if (
+          removedLogoUrl &&
+          shouldDeleteStorageMediaUrl(removedLogoUrl, updatedSettings, updatedServicesList)
+        ) {
+          void deleteAdminWebsitePhoto(removedLogoUrl);
+        }
         setPendingDeleteCatId(null);
         setMsg(
           `Moved ${affectedServices.length} service(s) to "${targetCategory.name}" and removed "${cat.name}".`
@@ -465,39 +605,245 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
     await persistCategories(copy, `Moved "${item.name}" to #${target + 1}.`);
   };
 
-  const handleUploadAsset = async (
+  const handleUploadAsset = (
     files: FileList | null,
-    folder: AdminMediaFolder,
-    applyAndBuildNext: (url: string, current: SiteSettings) => SiteSettings
+    slot: 'brand' | 'qr'
   ) => {
     if (!files || !files[0] || uploadPct > 0) return;
     const file = files[0];
-    setUploadPct(2);
+    const validationErr = validateImageFileForUpload(file);
+    if (validationErr) {
+      setErrorMsg(validationErr);
+      return;
+    }
+    let previewUrl = '';
+    try {
+      previewUrl = URL.createObjectURL(file);
+    } catch {
+      // Ignore preview URL creation failure
+    }
     setErrorMsg(null);
     setMsg(null);
+    setPendingPreview({
+      kind: 'asset',
+      slot,
+      title: slot === 'brand' ? 'Brand Logo' : 'Payment QR Code Image',
+      subtitle:
+        slot === 'brand'
+          ? 'Preview this brand logo before saving to Header, Footer, and Admin Console.'
+          : 'Preview this Payment QR image before saving live to checkout.',
+      file,
+      previewUrl,
+      uploading: false,
+      percent: 0,
+      error: null,
+    });
+  };
+
+  const handleConfirmPreviewModal = async () => {
+    if (!pendingPreview || pendingPreview.uploading) return;
+
+    if (pendingPreview.kind === 'new-category-card') {
+      setPendingPreview((prev) => (prev ? { ...prev, uploading: true, error: null } : null));
+      const ok = await commitNewCategory();
+      if (ok) {
+        setPendingPreview(null);
+      } else {
+        setPendingPreview((prev) =>
+          prev ? { ...prev, uploading: false, error: 'Could not save category.' } : null
+        );
+      }
+      return;
+    }
+
+    const preview = pendingPreview;
+    setPendingPreview((prev) => (prev ? { ...prev, uploading: true, percent: 6, error: null } : null));
+
     try {
-      await withLoading(async () => {
+      if (preview.kind === 'new-cat-logo') {
+        const previousUploadedUrl = newCatLogoUrl.trim();
         const res = await uploadAdminWebsitePhoto({
-          file,
-          folder,
-          onProgress: setUploadPct,
+          file: preview.file,
+          folder: 'categories',
+          onProgress: (pct) => {
+            setPendingPreview((prev) => (prev ? { ...prev, percent: pct } : null));
+          },
         });
-        setUploadPct(100);
-        const nextSettings = applyAndBuildNext(res.url, formSettings);
+        setNewCatLogoUrl(res.url);
+        setNewCatLogoUpload(null);
+        setMsg('New category logo uploaded to studio storage. Tap "Add Category" to save.');
+        if (
+          previousUploadedUrl &&
+          previousUploadedUrl !== res.url &&
+          shouldDeleteStorageMediaUrl(previousUploadedUrl, formSettings, services)
+        ) {
+          void deleteAdminWebsitePhoto(previousUploadedUrl);
+        }
+      } else if (preview.kind === 'existing-cat-logo') {
+        const previousLogoUrl = String(preview.cat.logoUrl || '').trim();
+        const res = await uploadAdminWebsitePhoto({
+          file: preview.file,
+          folder: 'categories',
+          onProgress: (pct) => {
+            setPendingPreview((prev) => (prev ? { ...prev, percent: pct } : null));
+          },
+        });
+        const updatedCategories = categoriesList.map((c) =>
+          c.id === preview.cat.id ? { ...c, logoUrl: res.url, iconKey: 'custom' as const } : c
+        );
+        const savedSettings = await persistCategories(
+          updatedCategories,
+          `Logo for "${preview.cat.name}" uploaded & saved live.`
+        );
+        if (!savedSettings) {
+          throw new Error('Failed to save category logo in Firestore.');
+        }
+        if (
+          previousLogoUrl &&
+          previousLogoUrl !== res.url &&
+          shouldDeleteStorageMediaUrl(previousLogoUrl, savedSettings, services)
+        ) {
+          void deleteAdminWebsitePhoto(previousLogoUrl);
+        }
+        setCategoryLogoUploads((prev) => {
+          const next = { ...prev };
+          delete next[preview.cat.id];
+          return next;
+        });
+      } else if (preview.kind === 'asset') {
+        const oldUrl =
+          preview.slot === 'brand'
+            ? String(formSettings.logoUrl || '').trim()
+            : String(formSettings.paymentQrUrl || '').trim();
+        setUploadPct(5);
+        const res = await uploadAdminWebsitePhoto({
+          file: preview.file,
+          folder: preview.slot === 'brand' ? 'brand' : 'qr',
+          onProgress: (pct) => {
+            setUploadPct(pct);
+            setPendingPreview((prev) => (prev ? { ...prev, percent: pct } : null));
+          },
+        });
+        const nextSettings: SiteSettings = {
+          ...formSettings,
+          ...(preview.slot === 'brand' ? { logoUrl: res.url } : { paymentQrUrl: res.url }),
+        };
         setFormSettings(nextSettings);
         await updateSiteSettings(nextSettings);
+        if (
+          oldUrl &&
+          oldUrl !== res.url &&
+          shouldDeleteStorageMediaUrl(oldUrl, nextSettings, services)
+        ) {
+          void deleteAdminWebsitePhoto(oldUrl);
+        }
         setMsg('Photo uploaded (100%) and saved live automatically.');
-      }, 'Uploading & saving photo...');
+      }
+
+      if (preview.previewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(preview.previewUrl);
+      }
+      setPendingPreview(null);
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : 'Upload failed. Please pick a valid JPG, PNG, or WebP photo.'
+      const message =
+        err instanceof Error ? err.message : 'Upload failed. Please check connection and retry.';
+      setPendingPreview((prev) =>
+        prev ? { ...prev, uploading: false, percent: 0, error: message } : null
       );
+      setErrorMsg(message);
     } finally {
       setUploadPct(0);
     }
   };
+
+  const handleConfirmDeletePending = async () => {
+    if (!pendingDelete || deletingPending) return;
+    setDeletingPending(true);
+    setErrorMsg(null);
+    setMsg(null);
+
+    try {
+      if (pendingDelete.kind === 'new-cat-logo') {
+        const oldUrl = newCatLogoUrl.trim();
+        if (newCatLogoUpload?.previewUrl) {
+          URL.revokeObjectURL(newCatLogoUpload.previewUrl);
+        }
+        setNewCatLogoUrl('');
+        setNewCatLogoUpload(null);
+        if (oldUrl && shouldDeleteStorageMediaUrl(oldUrl, formSettings, services)) {
+          await deleteAdminWebsitePhoto(oldUrl);
+        }
+        setMsg('Removed uploaded category logo.');
+      } else if (pendingDelete.kind === 'existing-cat-logo') {
+        const cat = pendingDelete.cat;
+        const previousLogoUrl = String(cat.logoUrl || '').trim();
+        const updatedCategories = categoriesList.map((c) =>
+          c.id === cat.id ? { ...c, logoUrl: '', iconKey: 'custom' as const } : c
+        );
+        const savedSettings = await persistCategories(
+          updatedCategories,
+          `Removed logo for "${cat.name}".`,
+          { mediaBackups: clearDeletedUrlFromBackups(formSettings.mediaBackups, previousLogoUrl) }
+        );
+        if (
+          savedSettings &&
+          previousLogoUrl &&
+          shouldDeleteStorageMediaUrl(previousLogoUrl, savedSettings, services)
+        ) {
+          await deleteAdminWebsitePhoto(previousLogoUrl);
+        }
+      } else if (pendingDelete.kind === 'empty-category') {
+        const cat = pendingDelete.cat;
+        const removedLogoUrl = String(cat.logoUrl || '').trim();
+        const remainingCategories = categoriesList.filter((c) => c.id !== cat.id);
+        const savedSettings = await persistCategories(
+          remainingCategories,
+          `Category "${cat.name}" deleted permanently.`,
+          { mediaBackups: clearDeletedUrlFromBackups(formSettings.mediaBackups, removedLogoUrl) }
+        );
+        if (
+          savedSettings &&
+          removedLogoUrl &&
+          shouldDeleteStorageMediaUrl(removedLogoUrl, savedSettings, services)
+        ) {
+          await deleteAdminWebsitePhoto(removedLogoUrl);
+        }
+      } else if (pendingDelete.kind === 'brand-logo') {
+        const oldUrl = String(formSettings.logoUrl || '').trim();
+        const nextSettings: SiteSettings = {
+          ...formSettings,
+          logoUrl: '',
+          mediaBackups: clearDeletedUrlFromBackups(formSettings.mediaBackups, oldUrl),
+        };
+        setFormSettings(nextSettings);
+        await updateSiteSettings(nextSettings);
+        if (oldUrl && shouldDeleteStorageMediaUrl(oldUrl, nextSettings, services)) {
+          await deleteAdminWebsitePhoto(oldUrl);
+        }
+        setMsg('Brand Logo deleted permanently across Header, Footer, and Admin Console.');
+      } else if (pendingDelete.kind === 'payment-qr') {
+        const oldUrl = String(formSettings.paymentQrUrl || '').trim();
+        const nextSettings: SiteSettings = {
+          ...formSettings,
+          paymentQrUrl: '',
+          mediaBackups: clearDeletedUrlFromBackups(formSettings.mediaBackups, oldUrl),
+        };
+        setFormSettings(nextSettings);
+        await updateSiteSettings(nextSettings);
+        if (oldUrl && shouldDeleteStorageMediaUrl(oldUrl, nextSettings, services)) {
+          await deleteAdminWebsitePhoto(oldUrl);
+        }
+        setMsg('Payment QR Code photo deleted permanently from checkout.');
+      }
+
+      setPendingDelete(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to delete item.');
+    } finally {
+      setDeletingPending(false);
+    }
+  };
+
 
   // ==========================================================
   // SECTION: MANAGE CATEGORIES
@@ -626,7 +972,17 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
             </div>
           )}
 
-          <div className="flex justify-end">
+          <div className="flex flex-wrap justify-end gap-2.5">
+            <button
+              type="button"
+              disabled={saving || isAtCategoryLimit || Boolean(newCatLogoUpload?.uploading) || !newCatName.trim()}
+              onClick={handlePreviewNewCategory}
+              data-testid="new-category-preview-btn"
+              className="gd-glow-btn-blue px-4 h-10 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Eye className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
+              <span>Preview Before Saving</span>
+            </button>
             <button
               type="submit"
               disabled={saving || isAtCategoryLimit || Boolean(newCatLogoUpload?.uploading)}
@@ -717,6 +1073,25 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
                           </button>
                         )}
                       </div>
+                      {logoUpload?.error && !logoUpload.uploading && (
+                        <div className="flex items-center justify-between gap-1.5 pt-0.5 text-[10px] text-rose-600">
+                          <span className="truncate">{logoUpload.error}</span>
+                          {logoUpload.failedFile && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const dt = new DataTransfer();
+                                dt.items.add(logoUpload.failedFile!);
+                                void handleUploadExistingCategoryLogo(cat, dt.files);
+                              }}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold shrink-0 cursor-pointer"
+                            >
+                              <RefreshCw className="w-2.5 h-2.5" />
+                              <span>Retry</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                       <span className="text-[10px] text-[#000000]/55">
                         PNG, JPG, JPEG, WEBP (Gallery / Files)
                       </span>
@@ -886,6 +1261,90 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
             );
           })}
         </div>
+
+        <AdminSavePreviewModal
+          open={Boolean(pendingPreview && (pendingPreview.kind === 'new-cat-logo' || pendingPreview.kind === 'existing-cat-logo' || pendingPreview.kind === 'new-category-card'))}
+          title={pendingPreview?.title || 'Preview Category'}
+          subtitle={pendingPreview?.subtitle}
+          file={
+            pendingPreview && 'file' in pendingPreview ? pendingPreview.file : null
+          }
+          previewUrl={
+            pendingPreview && 'previewUrl' in pendingPreview ? pendingPreview.previewUrl : undefined
+          }
+          isContain
+          uploading={Boolean(pendingPreview?.uploading)}
+          progressPercent={
+            pendingPreview && 'percent' in pendingPreview ? pendingPreview.percent : 0
+          }
+          error={pendingPreview?.error || null}
+          confirmLabel={
+            pendingPreview?.kind === 'new-category-card'
+              ? 'Save & Add Category Live'
+              : 'Confirm & Save Logo Live'
+          }
+          onCancel={closePreviewModal}
+          onConfirm={handleConfirmPreviewModal}
+        >
+          {pendingPreview?.kind === 'new-category-card' && (
+            <div className="rounded-2xl bg-[#EEF3FC] border border-[#ACC0ED] p-4 flex items-center gap-3.5">
+              <CategoryLogo
+                category={{
+                  id: 'preview-new-cat',
+                  name: pendingPreview.name,
+                  iconKey: 'custom',
+                  logoUrl: pendingPreview.logoUrl,
+                }}
+                size="lg"
+              />
+              <div className="min-w-0">
+                <h4 className="font-display font-bold text-base text-[#000000] truncate">
+                  {pendingPreview.name}
+                </h4>
+                <p className="text-xs text-[#000000]/75 line-clamp-2">
+                  {pendingPreview.desc}
+                </p>
+              </div>
+            </div>
+          )}
+        </AdminSavePreviewModal>
+
+        <AdminDeleteConfirmModal
+          open={Boolean(
+            pendingDelete &&
+              (pendingDelete.kind === 'new-cat-logo' ||
+                pendingDelete.kind === 'existing-cat-logo' ||
+                pendingDelete.kind === 'empty-category')
+          )}
+          title={
+            pendingDelete?.kind === 'empty-category'
+              ? 'Delete Service Category?'
+              : 'Delete Category Logo?'
+          }
+          itemName={
+            pendingDelete?.kind === 'empty-category'
+              ? pendingDelete.cat.name
+              : pendingDelete?.kind === 'existing-cat-logo'
+                ? `${pendingDelete.cat.name} Logo`
+                : pendingDelete?.kind === 'new-cat-logo'
+                  ? pendingDelete.itemName
+                  : ''
+          }
+          itemTypeLabel={
+            pendingDelete?.kind === 'empty-category' ? 'Category' : 'Category Logo'
+          }
+          description={
+            pendingDelete?.kind === 'empty-category'
+              ? 'This will permanently remove this category from the Home Screen and Admin Panel. Other categories and services remain untouched.'
+              : 'This will permanently delete this logo from Firebase Storage and database records. Other logos remain untouched.'
+          }
+          imageUrl={pendingDelete?.imageUrl}
+          deleting={deletingPending}
+          onCancel={() => {
+            if (!deletingPending) setPendingDelete(null);
+          }}
+          onConfirm={handleConfirmDeletePending}
+        />
       </div>
     );
   }
@@ -1083,7 +1542,25 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-[#000000]">Payment QR Code Image</label>
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-[#000000]">Payment QR Code Image</label>
+              {formSettings.paymentQrUrl?.trim() && (
+                <button
+                  type="button"
+                  data-testid="payment-qr-delete-btn"
+                  onClick={() =>
+                    setPendingDelete({
+                      kind: 'payment-qr',
+                      imageUrl: formSettings.paymentQrUrl.trim(),
+                    })
+                  }
+                  className="text-xs font-bold text-rose-600 hover:text-rose-800 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Delete QR</span>
+                </button>
+              )}
+            </div>
             <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
@@ -1101,10 +1578,7 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
                   type="file"
                   accept="image/*"
                   onChange={(e) => {
-                    void handleUploadAsset(e.target.files, 'qr', (url, current) => ({
-                      ...current,
-                      paymentQrUrl: url,
-                    }));
+                    handleUploadAsset(e.target.files, 'qr');
                     e.target.value = '';
                   }}
                   className="sr-only"
@@ -1368,13 +1842,20 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
                   Upload or replace brand logo. Updates Header, Footer, and Admin Console.
                 </p>
               </div>
-              {formSettings.logoUrl && (
+              {formSettings.logoUrl?.trim() && (
                 <button
                   type="button"
-                  onClick={() => setFormSettings({ ...formSettings, logoUrl: '' })}
-                  className="text-xs font-semibold text-rose-600 hover:text-rose-800 cursor-pointer"
+                  data-testid="brand-logo-delete-btn"
+                  onClick={() =>
+                    setPendingDelete({
+                      kind: 'brand-logo',
+                      imageUrl: formSettings.logoUrl.trim(),
+                    })
+                  }
+                  className="text-xs font-bold text-rose-600 hover:text-rose-800 inline-flex items-center gap-1 cursor-pointer"
                 >
-                  Remove Logo
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Delete Logo</span>
                 </button>
               )}
             </div>
@@ -1409,10 +1890,7 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
                       type="file"
                       accept="image/*"
                       onChange={(e) => {
-                        void handleUploadAsset(e.target.files, 'brand', (url, current) => ({
-                          ...current,
-                          logoUrl: url,
-                        }));
+                        handleUploadAsset(e.target.files, 'brand');
                         e.target.value = '';
                       }}
                       className="sr-only"
@@ -1502,6 +1980,52 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
           </button>
         </form>
       )}
+
+      <AdminSavePreviewModal
+        open={Boolean(pendingPreview && pendingPreview.kind === 'asset')}
+        title={pendingPreview?.title || 'Preview Photo'}
+        subtitle={pendingPreview?.subtitle}
+        file={pendingPreview && 'file' in pendingPreview ? pendingPreview.file : null}
+        previewUrl={
+          pendingPreview && 'previewUrl' in pendingPreview ? pendingPreview.previewUrl : undefined
+        }
+        isContain
+        uploading={Boolean(pendingPreview?.uploading)}
+        progressPercent={pendingPreview && 'percent' in pendingPreview ? pendingPreview.percent : 0}
+        error={pendingPreview?.error || null}
+        confirmLabel="Confirm & Save Live"
+        onCancel={closePreviewModal}
+        onConfirm={handleConfirmPreviewModal}
+      />
+
+      <AdminDeleteConfirmModal
+        open={Boolean(
+          pendingDelete &&
+            (pendingDelete.kind === 'brand-logo' || pendingDelete.kind === 'payment-qr')
+        )}
+        title={
+          pendingDelete?.kind === 'brand-logo'
+            ? 'Delete Brand Logo?'
+            : 'Delete Payment QR Image?'
+        }
+        itemName={
+          pendingDelete?.kind === 'brand-logo'
+            ? 'Studio Brand Logo'
+            : 'Checkout Payment QR Code'
+        }
+        itemTypeLabel={pendingDelete?.kind === 'brand-logo' ? 'Brand Logo' : 'Payment QR'}
+        description={
+          pendingDelete?.kind === 'brand-logo'
+            ? 'This will remove the Brand Logo from Header, Footer, and Admin Console and purge unused Storage files.'
+            : 'This will remove the Payment QR image from checkout and delete unused Storage files. UPI ID payments still work.'
+        }
+        imageUrl={pendingDelete?.imageUrl}
+        deleting={deletingPending}
+        onCancel={() => {
+          if (!deletingPending) setPendingDelete(null);
+        }}
+        onConfirm={handleConfirmDeletePending}
+      />
     </div>
   );
 };

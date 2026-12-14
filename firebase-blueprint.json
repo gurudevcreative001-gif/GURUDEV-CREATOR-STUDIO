@@ -262,6 +262,10 @@
           "type": "array",
           "description": "Live Admin-editable design service categories (up to 10)."
         },
+        "logoEditorSettings": {
+          "type": "object",
+          "description": "Admin-managed Logo & Image Editor configuration (enabled, defaultLogoUrl, defaultSizePercent, defaultPosition, preferences)."
+        },
         "videoEditingSeeded": { "type": "boolean" },
         "defaultPricesSeeded": { "type": "boolean" },
         "menuVisibility": {

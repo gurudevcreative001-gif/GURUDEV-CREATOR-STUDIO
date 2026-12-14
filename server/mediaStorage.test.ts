@@ -229,6 +229,65 @@ test('getR2DiagnosticStatus warns when R2_ACCOUNT_ID is malformed or R2_ENDPOINT
   );
 });
 
+test('R2 endpoint normalizer auto-corrects bucket-name subdomains to canonical account endpoint to prevent TLS handshake failure', async () => {
+  await withR2Env(
+    {
+      R2_ACCOUNT_ID: VALID_ACCOUNT_ID,
+      R2_ENDPOINT: 'https://gurudev-bucket.r2.cloudflarestorage.com',
+    },
+    () => {
+      const cfg = getR2Config();
+      assert.ok(cfg);
+      assert.equal(cfg.accountId, VALID_ACCOUNT_ID);
+      assert.equal(cfg.endpointHost, `${VALID_ACCOUNT_ID}.r2.cloudflarestorage.com`);
+      assert.equal(cfg.endpointUrl, `https://${VALID_ACCOUNT_ID}.r2.cloudflarestorage.com`);
+
+      const status = getR2DiagnosticStatus();
+      assert.equal(status.configured, true);
+      assert.ok(status.warnings.some((w) => w.includes('auto-corrected to canonical endpoint')));
+    }
+  );
+});
+
+test('R2 configuration auto-extracts account ID when R2_ACCOUNT_ID is omitted but canonical endpoint is provided', async () => {
+  await withR2Env(
+    {
+      R2_ACCOUNT_ID: undefined,
+      R2_ENDPOINT: `https://${VALID_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+    },
+    () => {
+      const cfg = getR2Config();
+      assert.ok(cfg);
+      assert.equal(cfg.accountId, VALID_ACCOUNT_ID);
+      assert.equal(cfg.endpointHost, `${VALID_ACCOUNT_ID}.r2.cloudflarestorage.com`);
+
+      const status = getR2DiagnosticStatus();
+      assert.equal(status.configured, true);
+      assert.equal(status.missingFields.length, 0);
+      assert.ok(status.warnings.some((w) => w.includes('auto-extracted from R2_ENDPOINT')));
+    }
+  );
+});
+
+test('R2 diagnostic detects and warns on account ID mismatch between R2_ACCOUNT_ID and R2_ENDPOINT', async () => {
+  const OTHER_ACCOUNT_ID = 'fedcba9876543210fedcba9876543210';
+  await withR2Env(
+    {
+      R2_ACCOUNT_ID: VALID_ACCOUNT_ID,
+      R2_ENDPOINT: `https://${OTHER_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+    },
+    () => {
+      const status = getR2DiagnosticStatus();
+      assert.equal(status.configured, true);
+      assert.ok(status.warnings.some((w) => w.includes('Account ID mismatch')));
+      const cfg = getR2Config();
+      assert.ok(cfg);
+      assert.equal(cfg.accountId, VALID_ACCOUNT_ID);
+      assert.equal(cfg.endpointHost, `${VALID_ACCOUNT_ID}.r2.cloudflarestorage.com`);
+    }
+  );
+});
+
 test('detectPdfMagicBytes and saveCustomerOrderAttachment support order PDFs/images and reject SVG', async () => {
   const pdfBuf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF', 'ascii');
   assert.deepEqual(detectPdfMagicBytes(pdfBuf), {

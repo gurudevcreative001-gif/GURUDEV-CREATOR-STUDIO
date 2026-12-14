@@ -103,7 +103,7 @@ service cloud.firestore {
       (!('offerEnabled' in data.keys()) || data.offerEnabled is bool) &&
       (!('offerStartDate' in data.keys()) || (data.offerStartDate is string && (data.offerStartDate == '' || data.offerStartDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))) &&
       (!('offerEndDate' in data.keys()) || (data.offerEndDate is string && (data.offerEndDate == '' || data.offerEndDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))) &&
-      data.description is string && data.description.size() >= 1 && data.description.size() <= 500 &&
+      data.description is string && data.description.size() >= 1 && data.description.size() <= 2000 &&
       data.imageUrl is string && data.imageUrl.size() <= 1000 &&
       (!('photos' in data.keys()) || (
         data.photos is list &&
@@ -250,6 +250,35 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidOrderTrackingAdminCreate(data) {
+      return data.keys().hasAll([
+        'orderId', 'phoneKey', 'customerName', 'serviceName', 'servicePrice', 'discountAmount',
+        'finalAmount', 'paymentStatus', 'status', 'deliveryStatus', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'orderId', 'phoneKey', 'customerName', 'maskedMobile', 'serviceName', 'categoryId', 'serviceCategory',
+        'servicePrice', 'discountAmount', 'finalAmount', 'designSize', 'language', 'requirements',
+        'paymentStatus', 'status', 'deliveryStatus', 'createdAt', 'updatedAt'
+      ]) &&
+      data.orderId is string && data.orderId.size() >= 6 && data.orderId.size() <= 32 && data.orderId.matches('^[A-Z0-9\\-]+$') &&
+      isValidTrackingKey(data.phoneKey) &&
+      data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+      (!('maskedMobile' in data.keys()) || (data.maskedMobile is string && data.maskedMobile.size() >= 6 && data.maskedMobile.size() <= 24)) &&
+      data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 120 &&
+      (!('categoryId' in data.keys()) || (data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 80)) &&
+      (!('serviceCategory' in data.keys()) || (data.serviceCategory is string && data.serviceCategory.size() >= 1 && data.serviceCategory.size() <= 80)) &&
+      data.servicePrice is number && data.servicePrice >= 0 && data.servicePrice <= 1000000 &&
+      data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 1000000 &&
+      data.finalAmount is number && data.finalAmount >= 0 && data.finalAmount <= 1000000 &&
+      (!('designSize' in data.keys()) || (data.designSize is string && data.designSize.size() >= 1 && data.designSize.size() <= 100)) &&
+      (!('language' in data.keys()) || (data.language is string && data.language in ['Gujarati', 'Hindi', 'English'])) &&
+      (!('requirements' in data.keys()) || (data.requirements is string && data.requirements.size() <= 3000)) &&
+      data.paymentStatus is string && isValidPaymentStatus(data.paymentStatus) &&
+      data.status is string && isValidOrderStatus(data.status) &&
+      data.deliveryStatus is string && data.deliveryStatus.size() >= 1 && data.deliveryStatus.size() <= 120 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
     function isValidOrderTrackingAdminUpdate(data) {
       return data.orderId == existing().orderId &&
         data.createdAt == existing().createdAt &&
@@ -325,7 +354,7 @@ service cloud.firestore {
         'discountPercent', 'discountFlat', 'discountLabel',
         'bannerTitle', 'bannerSubtitle', 'bannerImageUrl',
         'sliderImages', 'galleryImages', 'sectionPhotos',
-        'categories', 'videoEditingSeeded', 'defaultPricesSeeded', 'menuVisibility', 'updatedAt'
+        'categories', 'logoEditorSettings', 'videoEditingSeeded', 'defaultPricesSeeded', 'menuVisibility', 'updatedAt'
       ]) &&
       data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 80 &&
       data.logoUrl is string && data.logoUrl.size() <= 1000 &&
@@ -383,6 +412,24 @@ service cloud.firestore {
         data.categories is list &&
         data.categories.size() <= 10 &&
         (data.categories.size() == 0 || isValidCategoryConfig(data.categories[0]))
+      )) &&
+      (!('logoEditorSettings' in data.keys()) || (
+        data.logoEditorSettings is map &&
+        data.logoEditorSettings.keys().hasAll([
+          'enabled', 'defaultLogoUrl', 'defaultSizePercent', 'defaultPosition',
+          'defaultTransparentBg', 'allowMultipleLogos', 'exportQuality'
+        ]) &&
+        data.logoEditorSettings.keys().hasOnly([
+          'enabled', 'defaultLogoUrl', 'defaultSizePercent', 'defaultPosition',
+          'defaultTransparentBg', 'allowMultipleLogos', 'exportQuality'
+        ]) &&
+        data.logoEditorSettings.enabled is bool &&
+        data.logoEditorSettings.defaultLogoUrl is string && data.logoEditorSettings.defaultLogoUrl.size() <= 1000 &&
+        data.logoEditorSettings.defaultSizePercent is number && data.logoEditorSettings.defaultSizePercent >= 5 && data.logoEditorSettings.defaultSizePercent <= 80 &&
+        data.logoEditorSettings.defaultPosition in ['center', 'top-left', 'top-right', 'bottom-left', 'bottom-right'] &&
+        data.logoEditorSettings.defaultTransparentBg is bool &&
+        data.logoEditorSettings.allowMultipleLogos is bool &&
+        data.logoEditorSettings.exportQuality in ['high', 'ultra']
       )) &&
       (!('videoEditingSeeded' in data.keys()) || data.videoEditingSeeded is bool) &&
       (!('defaultPricesSeeded' in data.keys()) || data.defaultPricesSeeded is bool) &&
@@ -472,9 +519,10 @@ service cloud.firestore {
     match /order_tracking/{trackingKey} {
       allow get: if isValidTrackingKey(trackingKey);
       allow list: if false;
-      allow create: if isValidTrackingKey(trackingKey) && isValidOrderTrackingCreate(incoming()) &&
+      allow create: if isValidTrackingKey(trackingKey) &&
                     incoming().createdAt == request.time &&
-                    incoming().updatedAt == request.time;
+                    incoming().updatedAt == request.time &&
+                    (isValidOrderTrackingCreate(incoming()) || (isAdmin() && isValidOrderTrackingAdminCreate(incoming())));
       allow update: if isAdmin() && isValidTrackingKey(trackingKey) &&
                     incoming().updatedAt == request.time &&
                     isValidOrderTrackingAdminUpdate(incoming());

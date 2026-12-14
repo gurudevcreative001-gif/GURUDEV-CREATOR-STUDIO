@@ -11,10 +11,11 @@ test('ADMIN_MENU_ITEMS has no Admin Channel or Admit Channel option', () => {
   assert.equal(labels.some((label) => label.includes('channel')), false);
 });
 
-test('ADMIN_MENU_ITEMS exposes the 13 redesigned GURUDEV DESIGNS navigation sections including Notifications without Manage Gallery', () => {
+test('ADMIN_MENU_ITEMS exposes the 14 GURUDEV DESIGNS navigation sections including Logo & Image Editor and Notifications without Manage Gallery', () => {
   const ids = ADMIN_MENU_ITEMS.map((item) => item.id as string);
   assert.equal(ids.includes('gallery'), false);
   assert.equal(ids.includes('notifications'), true);
+  assert.equal(ids.includes('logo-editor'), true);
 
   assert.deepEqual(
     ADMIN_MENU_ITEMS.map((item) => item.label),
@@ -27,6 +28,7 @@ test('ADMIN_MENU_ITEMS exposes the 13 redesigned GURUDEV DESIGNS navigation sect
       'Manage Categories',
       'Manage Prices',
       'Manage Deals / Offers',
+      'Logo & Image Editor',
       'Customers',
       'Bookings',
       'Payment Status',
@@ -35,5 +37,5 @@ test('ADMIN_MENU_ITEMS exposes the 13 redesigned GURUDEV DESIGNS navigation sect
     ]
   );
 
-  assert.equal(ADMIN_MENU_ITEMS.length, 13);
+  assert.equal(ADMIN_MENU_ITEMS.length, 14);
 });
