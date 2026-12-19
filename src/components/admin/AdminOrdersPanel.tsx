@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Banknote,
   CalendarClock,
   CheckCircle2,
   CreditCard,
@@ -37,18 +38,24 @@ import {
 } from '../../utils/categoryUtils';
 import {
   buildWhatsAppUrl,
+  formatPaymentMethodLabel,
   formatPriceINR,
   getDeliveryStatusText,
   getLiveOrderStepsState,
   getOrderProgressPercent,
+  isCodPaymentMethod,
+  isPaymentPending,
+  isPaymentSettled,
   normalizeOrderStatus,
 } from '../../utils/orderUtils';
 import { resolveAssetUrl } from '../../utils/assetUrl';
+import { formatFirestoreUiError } from '../../utils/firestoreUiError';
 import { BouncingDots } from '../Loaders';
 
 export type AdminOrdersFilterMode =
   | 'ALL'
   | 'PENDING'
+  | 'CONFIRMED'
   | 'IN_PROGRESS'
   | 'PROCESSING'
   | 'COMPLETED'
@@ -56,6 +63,7 @@ export type AdminOrdersFilterMode =
 
 export type AdminPaymentFilterMode =
   | 'ALL'
+  | 'COD_ONLY'
   | 'PAYMENT VERIFICATION PENDING'
   | 'PAYMENT VERIFIED'
   | 'PAYMENT REJECTED';
@@ -74,6 +82,7 @@ interface AdminOrdersPanelProps {
 const FILTER_TABS: ReadonlyArray<{ label: string; mode: AdminOrdersFilterMode }> = [
   { label: 'All', mode: 'ALL' },
   { label: 'Pending', mode: 'PENDING' },
+  { label: 'Confirmed', mode: 'CONFIRMED' },
   { label: 'In Progress', mode: 'IN_PROGRESS' },
   { label: 'Processing', mode: 'PROCESSING' },
   { label: 'Completed', mode: 'COMPLETED' },
@@ -82,7 +91,8 @@ const FILTER_TABS: ReadonlyArray<{ label: string; mode: AdminOrdersFilterMode }>
 
 const PAYMENT_FILTER_TABS: ReadonlyArray<{ label: string; mode: AdminPaymentFilterMode }> = [
   { label: 'All Payments', mode: 'ALL' },
-  { label: 'Verification Pending', mode: 'PAYMENT VERIFICATION PENDING' },
+  { label: 'Cash on Delivery (COD)', mode: 'COD_ONLY' },
+  { label: 'Pending / Verification', mode: 'PAYMENT VERIFICATION PENDING' },
   { label: 'Paid / Verified', mode: 'PAYMENT VERIFIED' },
   { label: 'Rejected', mode: 'PAYMENT REJECTED' },
 ];
@@ -92,6 +102,7 @@ const QUICK_STATUS_PILLS: Array<{
   status: OrderStatus;
 }> = [
   { label: 'Pending', status: 'Pending' },
+  { label: 'Confirmed', status: 'Confirmed' },
   { label: 'In Progress', status: 'In Progress' },
   { label: 'Processing', status: 'Processing' },
   { label: 'Completed', status: 'Completed' },
@@ -228,6 +239,7 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
   const [quickBusyOrderId, setQuickBusyOrderId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<OrderRecord | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [checkingRazorpay, setCheckingRazorpay] = useState(false);
 
   useEffect(() => {
@@ -300,14 +312,22 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
     return orders.filter((o) => {
       const normalized = normalizeOrderStatus(o.status);
       if (activeFilterMode === 'PENDING' && normalized !== 'Pending') return false;
+      if (activeFilterMode === 'CONFIRMED' && normalized !== 'Confirmed') return false;
       if (activeFilterMode === 'IN_PROGRESS' && normalized !== 'In Progress') return false;
       if (activeFilterMode === 'PROCESSING' && normalized !== 'Processing') return false;
       if (activeFilterMode === 'COMPLETED' && normalized !== 'Completed') return false;
       if (activeFilterMode === 'CANCELLED' && normalized !== 'Cancelled') return false;
 
       if (viewVariant === 'payments' && paymentFilterMode !== 'ALL') {
-        const pStatus = o.paymentStatus || 'PAYMENT VERIFICATION PENDING';
-        if (pStatus !== paymentFilterMode) return false;
+        const pStatus =
+          o.paymentStatus ||
+          (isCodPaymentMethod(o.paymentMethod) ? 'Pending' : 'PAYMENT VERIFICATION PENDING');
+        if (paymentFilterMode === 'COD_ONLY' && !isCodPaymentMethod(o.paymentMethod)) return false;
+        if (paymentFilterMode === 'PAYMENT VERIFICATION PENDING' && !isPaymentPending(pStatus)) {
+          return false;
+        }
+        if (paymentFilterMode === 'PAYMENT VERIFIED' && !isPaymentSettled(pStatus)) return false;
+        if (paymentFilterMode === 'PAYMENT REJECTED' && pStatus !== 'PAYMENT REJECTED') return false;
       }
 
       if (serviceFilter !== 'ALL' && o.serviceId !== serviceFilter) return false;
@@ -323,7 +343,12 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
         const matchName = o.customerName.toLowerCase().includes(q);
         const matchRef = (o.paymentReference || '').toLowerCase().includes(q);
         const matchRzp = (o.razorpayPaymentId || '').toLowerCase().includes(q);
-        if (!matchId && !matchMobile && !matchName && !matchRef && !matchRzp) return false;
+        const matchMethod =
+          (o.paymentMethod || '').toLowerCase().includes(q) ||
+          formatPaymentMethodLabel(o.paymentMethod).toLowerCase().includes(q);
+        if (!matchId && !matchMobile && !matchName && !matchRef && !matchRzp && !matchMethod) {
+          return false;
+        }
       }
       return true;
     });
@@ -360,6 +385,7 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
     setEditPaymentStatus(order.paymentStatus || 'PAYMENT VERIFICATION PENDING');
     setEditNotes(order.adminNotes || '');
     setActionMessage(null);
+    setActionError(null);
   };
 
   const handleCheckRazorpayStatus = async () => {
@@ -384,15 +410,16 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
           error?: string;
         };
         if (!res.ok) {
-          setActionMessage(data.error || 'Could not query Razorpay payment status.');
+          setActionError(data.error || 'Could not query Razorpay payment status.');
         } else {
+          setActionError(null);
           setActionMessage(
             `Razorpay Live API: status="${data.status}", amount=₹${data.amountInInr}, method=${data.method}`
           );
         }
       }, 'Checking Razorpay payment...');
-    } catch {
-      setActionMessage('Unable to contact Razorpay verification endpoint.');
+    } catch (err) {
+      setActionError(formatFirestoreUiError(err, 'Unable to contact Razorpay verification endpoint.'));
     } finally {
       setCheckingRazorpay(false);
     }
@@ -404,6 +431,8 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
   ) => {
     if (!order.docId) return;
     setQuickBusyOrderId(order.orderId);
+    setActionMessage(null);
+    setActionError(null);
     try {
       await withLoading(async () => {
         const currentStatus = normalizeOrderStatus(order.status);
@@ -430,9 +459,17 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
           paymentStatus: nextPaymentStatus,
           adminNotes: order.adminNotes || '',
         });
+        setActionMessage(
+          `Payment status updated to "${nextPaymentStatus}" for ${order.orderId} and synced live.`
+        );
       }, 'Updating payment status...');
-    } catch {
-      setActionMessage('Failed to update payment status. Check your connection and owner authorization.');
+    } catch (err) {
+      setActionError(
+        formatFirestoreUiError(
+          err,
+          'Failed to update payment status. Check your connection and owner authorization.'
+        )
+      );
     } finally {
       setQuickBusyOrderId(null);
     }
@@ -462,6 +499,7 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
     );
     setSaving(true);
     setActionMessage(null);
+    setActionError(null);
     try {
       await withLoading(async () => {
         const result = await updateOrderDetailsByAdmin(
@@ -511,11 +549,16 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
           adminNotes: editNotes,
         });
         setActionMessage(
-          feedbackText || 'Order details and live status synced instantly to Customer My Orders.'
+          feedbackText || 'All Changes Saved Successfully — Order synced live to Customer My Orders.'
         );
       }, 'Saving order changes...');
-    } catch {
-      setActionMessage('Failed to update order. Check your connection and owner authorization.');
+    } catch (err) {
+      setActionError(
+        formatFirestoreUiError(
+          err,
+          'Failed to update order. Check your connection and owner authorization.'
+        )
+      );
     } finally {
       setSaving(false);
     }
@@ -524,6 +567,8 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
   const handleDeleteConfirmed = async () => {
     if (!confirmDelete?.docId) return;
     setSaving(true);
+    setActionMessage(null);
+    setActionError(null);
     try {
       await withLoading(async () => {
         await deleteOrderRecord(
@@ -535,10 +580,17 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
         if (selectedOrder?.docId === confirmDelete.docId) {
           setSelectedOrder(null);
         }
+        setActionMessage(`Order ${confirmDelete.orderId} deleted permanently.`);
         setConfirmDelete(null);
       }, 'Deleting order...');
-    } catch {
-      setActionMessage('Failed to delete order. Check your connection and owner authorization.');
+    } catch (err) {
+      setActionError(
+        formatFirestoreUiError(
+          err,
+          'Failed to delete order. Check your connection and owner authorization.'
+        )
+      );
+      setConfirmDelete(null);
     } finally {
       setSaving(false);
     }
@@ -560,6 +612,17 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
             Showing {filteredOrders.length} of {orders.length} records
           </span>
         </div>
+      )}
+
+      {actionMessage && !selectedOrder && (
+        <p role="status" className="text-xs font-semibold text-[#000000] bg-[#41D181]/20 border border-[#41D181] rounded-xl px-3.5 py-2">
+          {actionMessage}
+        </p>
+      )}
+      {actionError && !selectedOrder && (
+        <p role="alert" className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2">
+          {actionError}
+        </p>
       )}
 
       {/* Payment Filter Bar (only on Payment Status tab) */}
@@ -669,17 +732,21 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
           {filteredOrders.map((order) => {
             const { label } = formatOrderTimestamp(order.createdAt);
             const normalizedStatus = normalizeOrderStatus(order.status);
-            const pStatus = order.paymentStatus || 'PAYMENT VERIFICATION PENDING';
+            const isCod = isCodPaymentMethod(order.paymentMethod);
+            const pStatus =
+              order.paymentStatus || (isCod ? 'Pending' : 'PAYMENT VERIFICATION PENDING');
+            const pSettled = isPaymentSettled(pStatus);
             const catLabel = resolveOrderCategory(order);
             const customerWaUrl = buildWhatsAppUrl(
               order.mobile,
-              `Hello ${order.customerName}, update on your gurudev_designs order ${order.orderId} (${order.serviceName}): Order Status is ${normalizedStatus}, Payment Status is ${pStatus}.`
+              `Hello ${order.customerName}, update on your gurudev_designs order ${order.orderId} (${order.serviceName}): Order Status is ${normalizedStatus}, Payment Method is ${formatPaymentMethodLabel(order.paymentMethod)}, Payment Status is ${pStatus}.`
             );
             const isQuickBusy = quickBusyOrderId === order.orderId;
 
             return (
               <div
                 key={order.docId || order.orderId}
+                data-testid={`admin-order-row-${order.orderId}`}
                 className="bg-white border border-[#ACC0ED] rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-[0_4px_16px_rgba(18,27,48,0.08)]"
               >
                 <div className="space-y-1.5 min-w-0">
@@ -694,17 +761,29 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                           ? 'bg-[#41D181] text-[#000000] border-[#2EBB6C]'
                           : normalizedStatus === 'Cancelled'
                             ? 'bg-slate-100 text-[#000000]/70 border-slate-300'
-                            : normalizedStatus === 'Pending'
-                              ? 'bg-[#ACC0ED]/40 text-[#000000] border-[#ACC0ED]'
-                              : 'bg-[#121B30] text-white border-[#121B30]'
+                            : normalizedStatus === 'Confirmed'
+                              ? 'bg-[#4975B9] text-white border-[#4975B9]'
+                              : normalizedStatus === 'Pending'
+                                ? 'bg-[#ACC0ED]/40 text-[#000000] border-[#ACC0ED]'
+                                : 'bg-[#121B30] text-white border-[#121B30]'
                       }`}
                     >
                       {normalizedStatus}
                     </span>
                     <span className="text-[#000000]/30">·</span>
+                    {isCod && (
+                      <>
+                        <span className="px-2 py-0.5 rounded-md border border-amber-300 bg-amber-50 text-amber-900 text-[11px] font-bold inline-flex items-center gap-1">
+                          <Banknote className="w-3 h-3" aria-hidden="true" />
+                          COD
+                        </span>
+                        <span className="text-[#000000]/30">·</span>
+                      </>
+                    )}
                     <span
+                      data-testid={`admin-order-payment-badge-${order.orderId}`}
                       className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${
-                        pStatus === 'PAYMENT VERIFIED'
+                        pSettled
                           ? 'bg-[#41D181]/25 text-[#000000] border-[#41D181]'
                           : pStatus === 'PAYMENT REJECTED'
                             ? 'bg-rose-50 text-rose-700 border-rose-200'
@@ -735,7 +814,7 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                     {typeof order.finalAmount === 'number'
                       ? ` · Final: ${formatPriceINR(order.finalAmount)}`
                       : ''}
-                    {order.paymentReference ? ` · Ref: ${order.paymentReference}` : ''}
+                    {!isCod && order.paymentReference ? ` · Ref: ${order.paymentReference}` : ''}
                     {` · ${order.designSize} · ${order.language}`}
                   </p>
 
@@ -748,7 +827,7 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                   {viewVariant === 'payments' && (
                     <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
                       <span className="px-2 py-0.5 rounded-md bg-[#ACC0ED]/25 border border-[#ACC0ED] text-[#000000] font-medium">
-                        Method: {order.paymentMethod || 'Scan & Pay QR'}
+                        Method: {formatPaymentMethodLabel(order.paymentMethod)}
                       </span>
                       {order.razorpayPaymentId && (
                         <span className="px-2 py-0.5 rounded-md bg-white border border-[#ACC0ED] text-[#000000] font-mono-tabular">
@@ -765,22 +844,61 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {viewVariant === 'payments' && pStatus !== 'PAYMENT VERIFIED' && (
-                    <button
-                      type="button"
-                      disabled={isQuickBusy}
-                      onClick={() => void handleQuickPaymentUpdate(order, 'PAYMENT VERIFIED')}
-                      className="gd-glow-btn-whatsapp px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                    >
-                      {isQuickBusy ? (
-                        <BouncingDots size="xs" variant="blue" />
-                      ) : (
-                        <>
-                          <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Verify</span>
-                        </>
-                      )}
-                    </button>
+                  {isCod ? (
+                    pSettled ? (
+                      <button
+                        type="button"
+                        disabled={isQuickBusy}
+                        data-testid={`mark-cod-pending-${order.orderId}`}
+                        onClick={() => void handleQuickPaymentUpdate(order, 'Pending')}
+                        className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 hover:bg-amber-100 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
+                      >
+                        {isQuickBusy ? (
+                          <BouncingDots size="xs" variant="blue" />
+                        ) : (
+                          <>
+                            <Banknote className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Mark Pending</span>
+                          </>
+                        )}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isQuickBusy}
+                        data-testid={`mark-cod-paid-${order.orderId}`}
+                        onClick={() => void handleQuickPaymentUpdate(order, 'Paid')}
+                        className="gd-glow-btn-whatsapp px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                      >
+                        {isQuickBusy ? (
+                          <BouncingDots size="xs" variant="blue" />
+                        ) : (
+                          <>
+                            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Mark Paid</span>
+                          </>
+                        )}
+                      </button>
+                    )
+                  ) : (
+                    viewVariant === 'payments' &&
+                    pStatus !== 'PAYMENT VERIFIED' && (
+                      <button
+                        type="button"
+                        disabled={isQuickBusy}
+                        onClick={() => void handleQuickPaymentUpdate(order, 'PAYMENT VERIFIED')}
+                        className="gd-glow-btn-whatsapp px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                      >
+                        {isQuickBusy ? (
+                          <BouncingDots size="xs" variant="blue" />
+                        ) : (
+                          <>
+                            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Verify</span>
+                          </>
+                        )}
+                      </button>
+                    )
                   )}
 
                   <button
@@ -1039,14 +1157,20 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                 <div>
                   <p className="text-[#000000]/65">Payment Method</p>
-                  <p className="font-semibold text-[#000000]">
-                    {selectedOrder.paymentMethod || 'Scan & Pay QR'}
+                  <p data-testid="admin-modal-payment-method" className="font-semibold text-[#000000]">
+                    {formatPaymentMethodLabel(selectedOrder.paymentMethod)}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[#000000]/65">Payment Reference / UTR</p>
+                  <p className="text-[#000000]/65">
+                    {isCodPaymentMethod(selectedOrder.paymentMethod)
+                      ? 'Collection Mode'
+                      : 'Payment Reference / UTR'}
+                  </p>
                   <p className="font-mono-tabular text-sm font-bold text-[#000000]">
-                    {selectedOrder.paymentReference || 'Not entered'}
+                    {isCodPaymentMethod(selectedOrder.paymentMethod)
+                      ? 'Pay on Delivery (Cash / UPI)'
+                      : selectedOrder.paymentReference || 'Not entered'}
                   </p>
                 </div>
                 {selectedOrder.razorpayOrderId && (
@@ -1075,52 +1199,91 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
               )}
 
               <div className="flex flex-wrap gap-2.5 pt-2 border-t border-[#ACC0ED]">
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() =>
-                    handleSaveOrderChanges(
-                      editStatus === 'Pending' ? 'In Progress' : editStatus,
-                      'PAYMENT VERIFIED',
-                      'Payment verified and synced live to customer My Orders.'
-                    )
-                  }
-                  className="gd-glow-btn-whatsapp min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                >
-                  <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                  Verify Payment
-                </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() =>
-                    handleSaveOrderChanges(
-                      'Pending',
-                      'PAYMENT REJECTED',
-                      'Payment marked as REJECTED.'
-                    )
-                  }
-                  className="min-h-[40px] px-4 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-600 hover:text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
-                >
-                  <XCircle className="w-4 h-4" aria-hidden="true" />
-                  Reject Payment
-                </button>
-                {selectedOrder.razorpayPaymentId && (
-                  <button
-                    type="button"
-                    disabled={checkingRazorpay}
-                    onClick={handleCheckRazorpayStatus}
-                    className="gd-glow-btn-blue min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                  >
-                    {checkingRazorpay ? (
-                      <BouncingDots size="xs" variant="blue" label="Checking..." />
-                    ) : (
-                      <>
-                        <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Verify Razorpay API</span>
-                      </>
+                {isCodPaymentMethod(selectedOrder.paymentMethod) ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      data-testid="admin-modal-mark-cod-paid"
+                      onClick={() =>
+                        handleSaveOrderChanges(
+                          editStatus,
+                          'Paid',
+                          'COD payment marked as Paid and synced live to customer My Orders.'
+                        )
+                      }
+                      className="gd-glow-btn-whatsapp min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    >
+                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                      Mark COD as Paid
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      data-testid="admin-modal-mark-cod-pending"
+                      onClick={() =>
+                        handleSaveOrderChanges(
+                          editStatus,
+                          'Pending',
+                          'COD payment marked as Pending and synced live to customer My Orders.'
+                        )
+                      }
+                      className="min-h-[40px] px-4 py-2 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 hover:bg-amber-100 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
+                    >
+                      <Banknote className="w-4 h-4" aria-hidden="true" />
+                      Mark COD as Pending
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() =>
+                        handleSaveOrderChanges(
+                          editStatus === 'Pending' ? 'In Progress' : editStatus,
+                          'PAYMENT VERIFIED',
+                          'Payment verified and synced live to customer My Orders.'
+                        )
+                      }
+                      className="gd-glow-btn-whatsapp min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    >
+                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                      Verify Payment
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() =>
+                        handleSaveOrderChanges(
+                          'Pending',
+                          'PAYMENT REJECTED',
+                          'Payment marked as REJECTED.'
+                        )
+                      }
+                      className="min-h-[40px] px-4 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-600 hover:text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
+                    >
+                      <XCircle className="w-4 h-4" aria-hidden="true" />
+                      Reject Payment
+                    </button>
+                    {selectedOrder.razorpayPaymentId && (
+                      <button
+                        type="button"
+                        disabled={checkingRazorpay}
+                        onClick={handleCheckRazorpayStatus}
+                        className="gd-glow-btn-blue min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                      >
+                        {checkingRazorpay ? (
+                          <BouncingDots size="xs" variant="blue" label="Checking..." />
+                        ) : (
+                          <>
+                            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Verify Razorpay API</span>
+                          </>
+                        )}
+                      </button>
                     )}
-                  </button>
+                  </>
                 )}
               </div>
             </div>
@@ -1265,7 +1428,10 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
             </div>
 
             {actionMessage && (
-              <p className="text-xs font-semibold text-[#000000] bg-[#41D181]/20 border border-[#41D181] rounded-xl px-3 py-2">{actionMessage}</p>
+              <p role="status" className="text-xs font-semibold text-[#000000] bg-[#41D181]/20 border border-[#41D181] rounded-xl px-3 py-2">{actionMessage}</p>
+            )}
+            {actionError && (
+              <p role="alert" className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">{actionError}</p>
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-3">

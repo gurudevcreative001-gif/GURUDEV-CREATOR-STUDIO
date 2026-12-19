@@ -74,6 +74,11 @@ test('shouldShowAdminDrawerItem and getVisibleDrawerMenuItems restrict Admin Pan
   assert.equal(shouldShowAdminDrawerItem('customer@gmail.com', true), false);
   assert.equal(shouldShowAdminDrawerItem('shubhpatel909455@gmail.com', false), false);
   assert.equal(shouldShowAdminDrawerItem('ShubhPatel909455@gmail.com ', true), true);
+  assert.equal(shouldShowAdminDrawerItem('shubhpatel909455@gmail.com', true, ''), false);
+  assert.equal(
+    shouldShowAdminDrawerItem('shubhpatel909455@gmail.com', true, '9TLI6HgGvFXoTp9fh1I9NWpNJYM2'),
+    true
+  );
 
   const guestDrawer = getVisibleDrawerMenuItems(false);
   assert.equal(guestDrawer.some((i) => i.id === 'admin'), false);

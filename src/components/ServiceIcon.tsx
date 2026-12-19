@@ -11,7 +11,11 @@ import {
   Video,
   Zap,
 } from 'lucide-react';
-import type { ServiceIconKey, ServiceItem } from '../types/design';
+import { useServiceLogos } from '../context/ServiceLogosContext';
+import type { ServiceIconKey, ServiceItem, ServiceLogoRecord } from '../types/design';
+import { resolveAssetUrl } from '../utils/assetUrl';
+import { getServiceCoverPhotoUrl } from '../utils/serviceDetailsUtils';
+import { AdjustedServiceLogo } from './AdjustedServiceLogo';
 
 export const SERVICE_ICON_OPTIONS: ReadonlyArray<{
   value: ServiceIconKey;
@@ -61,10 +65,11 @@ export function inferServiceIconKey(
 interface ServiceIconProps {
   service?: Pick<
     ServiceItem,
-    'id' | 'name' | 'category' | 'categoryId' | 'iconKey' | 'imageUrl'
+    'id' | 'name' | 'category' | 'categoryId' | 'iconKey' | 'imageUrl' | 'photos'
   > | null;
   iconKey?: ServiceIconKey;
   imageUrl?: string;
+  logoOverride?: ServiceLogoRecord | null;
   size?: 'sm' | 'md' | 'lg';
 }
 
@@ -83,8 +88,63 @@ const SVG_SIZES: Record<NonNullable<ServiceIconProps['size']>, string> = {
 export const ServiceIcon: React.FC<ServiceIconProps> = ({
   service,
   iconKey: explicitKey,
+  imageUrl: explicitImageUrl,
+  logoOverride,
   size = 'md',
 }) => {
+  const { serviceLogosById } = useServiceLogos();
+  const activeDynamicLogo =
+    logoOverride !== undefined
+      ? logoOverride
+      : service?.id
+        ? serviceLogosById[service.id] || null
+        : null;
+
+  const rawPhotoUrl = (explicitImageUrl || getServiceCoverPhotoUrl(service) || '').trim();
+  const resolvedPhotoUrl = resolveAssetUrl(rawPhotoUrl);
+  const [photoFailed, setPhotoFailed] = React.useState(false);
+  const [dynamicLogoFailed, setDynamicLogoFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setPhotoFailed(false);
+  }, [resolvedPhotoUrl]);
+
+  React.useEffect(() => {
+    setDynamicLogoFailed(false);
+  }, [activeDynamicLogo?.logoUrl]);
+
+  if (activeDynamicLogo?.logoUrl && !dynamicLogoFailed) {
+    return (
+      <span
+        className={`${CONTAINER_SIZES[size]} overflow-hidden border border-[#ACC0ED]/70 bg-white inline-flex items-center justify-center shrink-0 shadow-[0_3px_10px_rgba(73,117,185,0.16)] relative`}
+      >
+        <AdjustedServiceLogo
+          logoUrl={activeDynamicLogo.logoUrl}
+          adjustment={activeDynamicLogo}
+          alt={service?.name || 'Service logo'}
+          onImageError={() => setDynamicLogoFailed(true)}
+        />
+      </span>
+    );
+  }
+
+  if (resolvedPhotoUrl && !photoFailed) {
+    return (
+      <span
+        className={`${CONTAINER_SIZES[size]} overflow-hidden border border-[#ACC0ED]/70 bg-white inline-flex items-center justify-center shrink-0 shadow-[0_3px_10px_rgba(73,117,185,0.16)]`}
+      >
+        <img
+          src={resolvedPhotoUrl}
+          alt={service?.name || 'Service photo'}
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          onError={() => setPhotoFailed(true)}
+          className="w-full h-full object-cover"
+        />
+      </span>
+    );
+  }
+
   const key = explicitKey || (service ? inferServiceIconKey(service) : 'design');
   const box = `${CONTAINER_SIZES[size]} gd-anim-service-icon`;
   const iconCls = SVG_SIZES[size];

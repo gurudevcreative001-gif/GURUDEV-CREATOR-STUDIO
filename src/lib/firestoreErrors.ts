@@ -60,3 +60,6 @@ export function handleFirestoreError(
   const errInfo = logFirestoreError(error, operationType, path);
   throw new Error(JSON.stringify(errInfo));
 }
+
+export { formatFirestoreUiError } from '../utils/firestoreUiError';
+

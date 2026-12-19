@@ -1,10 +1,12 @@
 import type {
+  DiscountRule,
   OfferStatus,
   ServiceDiscountType,
   ServiceItem,
   ServicePricingResult,
   SiteSettings,
 } from '../types/design.ts';
+import { selectApplicableDiscountRule } from './discountOfferUtils.ts';
 
 export interface PricingSummary {
   totalPrice: number;
@@ -73,19 +75,26 @@ export function normalizeServiceDiscountFields<
 } {
   const price = Math.max(0, Math.min(1_000_000, Math.round(Number(service.price) || 0)));
   const discountType = normalizeDiscountType(service.discountType);
-  const rawVal = Number(service.discountValue);
+  const rawVal =
+    service.discountValue === null ||
+    service.discountValue === undefined ||
+    (typeof service.discountValue === 'string' && String(service.discountValue).trim() === '')
+      ? 0
+      : Number(service.discountValue);
   const discountValue = Number.isFinite(rawVal)
     ? discountType === 'percentage'
       ? Math.max(0, Math.min(100, Math.round(rawVal)))
-      : Math.max(0, Math.min(1_000_000, Math.round(rawVal)))
+      : Math.max(0, Math.round(rawVal))
     : 0;
   const rawCustom =
-    service.customOfferPrice === null || service.customOfferPrice === undefined
+    service.customOfferPrice === null ||
+    service.customOfferPrice === undefined ||
+    (typeof service.customOfferPrice === 'string' && String(service.customOfferPrice).trim() === '')
       ? null
       : Number(service.customOfferPrice);
   const customOfferPrice =
     rawCustom !== null && Number.isFinite(rawCustom)
-      ? Math.max(0, Math.min(1_000_000, Math.round(rawCustom)))
+      ? Math.max(0, Math.round(rawCustom))
       : null;
 
   const offerEnabled = Boolean(service.offerEnabled);
@@ -130,14 +139,63 @@ export function resolveServiceOfferStatus(
 }
 
 /**
+ * Evaluates whether the storewide / festival promotional offer is currently active
+ * based on percentage/flat values and optional start/end dates.
+ */
+export function resolveStorewideOfferStatus(
+  settings?: Pick<
+    SiteSettings,
+    'discountPercent' | 'discountFlat' | 'discountStartDate' | 'discountEndDate'
+  > | null,
+  referenceDateStr = getTodayDateStringIST()
+): OfferStatus {
+  if (!settings) return 'inactive';
+  const pct = Math.max(0, Math.min(100, Number(settings.discountPercent) || 0));
+  const flat = Math.max(0, Math.round(Number(settings.discountFlat) || 0));
+  if (pct <= 0 && flat <= 0) {
+    return 'inactive';
+  }
+  const start = normalizeDateString(settings.discountStartDate);
+  const end = normalizeDateString(settings.discountEndDate);
+  if (start && referenceDateStr < start) {
+    return 'scheduled';
+  }
+  if (end && referenceDateStr > end) {
+    return 'expired';
+  }
+  return 'active';
+}
+
+export function isStorewideOfferActive(
+  settings?: Pick<
+    SiteSettings,
+    'discountPercent' | 'discountFlat' | 'discountStartDate' | 'discountEndDate'
+  > | null,
+  referenceDateStr = getTodayDateStringIST()
+): boolean {
+  return resolveStorewideOfferStatus(settings, referenceDateStr) === 'active';
+}
+
+/**
  * Legacy-compatible storewide calculation against a raw base price.
  */
 export function calculatePricingSummary(
   servicePrice: number,
-  settings?: Pick<SiteSettings, 'discountPercent' | 'discountFlat'>
+  settings?: Pick<
+    SiteSettings,
+    'discountPercent' | 'discountFlat' | 'discountStartDate' | 'discountEndDate'
+  >,
+  referenceDateStr = getTodayDateStringIST()
 ): PricingSummary {
   const safeBase = Math.max(0, Math.round(Number(servicePrice) || 0));
-  const pct = Math.max(0, Math.min(90, Number(settings?.discountPercent) || 0));
+  if (!isStorewideOfferActive(settings, referenceDateStr)) {
+    return {
+      totalPrice: safeBase,
+      discountAmount: 0,
+      finalPayable: safeBase,
+    };
+  }
+  const pct = Math.max(0, Math.min(100, Number(settings?.discountPercent) || 0));
   const flat = Math.max(0, Math.round(Number(settings?.discountFlat) || 0));
 
   const pctDiscount = pct > 0 ? Math.round((safeBase * pct) / 100) : 0;
@@ -163,18 +221,26 @@ export function calculatePricingSummary(
  *   and is always calculated directly against originalPrice).
  */
 export function calculateServicePricing(
-  service: Pick<
-    ServiceItem,
-    | 'price'
-    | 'discountType'
-    | 'discountValue'
-    | 'customOfferPrice'
-    | 'offerEnabled'
-    | 'offerStartDate'
-    | 'offerEndDate'
-  > | null | undefined,
-  settings?: Pick<SiteSettings, 'discountPercent' | 'discountFlat' | 'discountLabel'>,
-  referenceDateStr = getTodayDateStringIST()
+  service:
+    | (Pick<
+        ServiceItem,
+        | 'price'
+        | 'discountType'
+        | 'discountValue'
+        | 'customOfferPrice'
+        | 'offerEnabled'
+        | 'offerStartDate'
+        | 'offerEndDate'
+      > &
+        Partial<Pick<ServiceItem, 'id' | 'serviceId' | 'name' | 'category' | 'categoryId'>>)
+    | null
+    | undefined,
+  settings?: Pick<
+    SiteSettings,
+    'discountPercent' | 'discountFlat' | 'discountLabel' | 'discountStartDate' | 'discountEndDate' | 'categories'
+  >,
+  referenceDateStr = getTodayDateStringIST(),
+  discounts: ReadonlyArray<DiscountRule> = []
 ): ServicePricingResult {
   if (!service) {
     return {
@@ -195,6 +261,43 @@ export function calculateServicePricing(
   const originalPrice = normalized.price;
   const serviceOfferStatus = resolveServiceOfferStatus(normalized, referenceDateStr);
 
+  // 1. Check dedicated DiscountRule entries matching this service/category/all
+  const ruleTarget = {
+    id: String(service.id || service.serviceId || ''),
+    serviceId: service.serviceId,
+    name: String(service.name || ''),
+    category: String(service.category || ''),
+    categoryId: service.categoryId,
+    originalPrice,
+  };
+
+  const serviceScopedRules = discounts.filter((r) => r.scope === 'service');
+  const serviceRuleMatch = selectApplicableDiscountRule({
+    service: ruleTarget,
+    discounts: serviceScopedRules,
+    categories: settings?.categories,
+    referenceDateStr,
+  });
+
+  if (serviceRuleMatch) {
+    const labelSuffix = `${serviceRuleMatch.discountPercentage}% OFF`;
+    return {
+      originalPrice,
+      discountType: serviceRuleMatch.rule.discountType,
+      discountValue: serviceRuleMatch.rule.discountValue,
+      discountAmount: serviceRuleMatch.discountAmount,
+      finalOfferPrice: serviceRuleMatch.finalOfferPrice,
+      discountPercentage: serviceRuleMatch.discountPercentage,
+      offerStatus: 'active',
+      isOfferActive: true,
+      offerSource: 'discount_rule',
+      offerLabel: `${serviceRuleMatch.rule.name} (${labelSuffix})`,
+      appliedDiscountId: serviceRuleMatch.rule.id,
+      appliedDiscountName: serviceRuleMatch.rule.name,
+    };
+  }
+
+  // 2. Per-service inline offer on Service document
   if (serviceOfferStatus === 'active') {
     let rawDiscountAmount = 0;
 
@@ -232,22 +335,50 @@ export function calculateServicePricing(
           : `₹${discountAmount.toLocaleString('en-IN')} OFF (${discountPercentage}% OFF)`
         : '';
 
+    if (discountAmount > 0) {
+      return {
+        originalPrice,
+        discountType: normalized.discountType,
+        discountValue: effectiveValue,
+        discountAmount,
+        finalOfferPrice,
+        discountPercentage,
+        offerStatus: 'active',
+        isOfferActive: true,
+        offerSource: 'service',
+        offerLabel,
+      };
+    }
+  }
+
+  // 3. Category-scoped or All-Services DiscountRule entries (single rule only, never stacked)
+  const broaderRuleMatch = selectApplicableDiscountRule({
+    service: ruleTarget,
+    discounts: discounts.filter((r) => r.scope !== 'service'),
+    categories: settings?.categories,
+    referenceDateStr,
+  });
+
+  if (broaderRuleMatch) {
+    const labelSuffix = `${broaderRuleMatch.discountPercentage}% OFF`;
     return {
       originalPrice,
-      discountType: normalized.discountType,
-      discountValue: effectiveValue,
-      discountAmount,
-      finalOfferPrice,
-      discountPercentage,
-      offerStatus: discountAmount > 0 ? 'active' : 'inactive',
-      isOfferActive: discountAmount > 0,
-      offerSource: discountAmount > 0 ? 'service' : 'none',
-      offerLabel,
+      discountType: broaderRuleMatch.rule.discountType,
+      discountValue: broaderRuleMatch.rule.discountValue,
+      discountAmount: broaderRuleMatch.discountAmount,
+      finalOfferPrice: broaderRuleMatch.finalOfferPrice,
+      discountPercentage: broaderRuleMatch.discountPercentage,
+      offerStatus: 'active',
+      isOfferActive: true,
+      offerSource: 'discount_rule',
+      offerLabel: `${broaderRuleMatch.rule.name} (${labelSuffix})`,
+      appliedDiscountId: broaderRuleMatch.rule.id,
+      appliedDiscountName: broaderRuleMatch.rule.name,
     };
   }
 
-  // Fallback: apply storewide Studio Discount once against originalPrice when no per-service offer is active
-  const storeSummary = calculatePricingSummary(originalPrice, settings);
+  // 4. Fallback: apply storewide Studio Discount once against originalPrice when no per-service or DiscountRule applies
+  const storeSummary = calculatePricingSummary(originalPrice, settings, referenceDateStr);
   if (storeSummary.discountAmount > 0) {
     const discountPercentage =
       originalPrice > 0
@@ -314,9 +445,21 @@ function parseStrictFiniteNumber(raw: number | string | null | undefined): numbe
   return Number.isFinite(raw) ? raw : null;
 }
 
+function parseDiscountValueOrZero(raw: number | string | null | undefined): number | null {
+  if (raw === null || raw === undefined) return 0;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return 0;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return Number.isFinite(raw) ? raw : null;
+}
+
 /**
  * Validates Admin price, discount value, custom offer price, and schedule dates
  * before saving to Firestore.
+ * Blank/empty discount fields are cleanly treated as 0 with zero errors.
  */
 export function validateServicePricingInput(
   input: ServicePricingValidationInput
@@ -334,32 +477,24 @@ export function validateServicePricingInput(
   const discountType = normalizeDiscountType(input.discountType);
   const offerEnabled = Boolean(input.offerEnabled);
 
-  if (offerEnabled && discountType === 'none') {
-    errors.push(`${labelPrefix}Select a discount type (Fixed, Percentage, or Custom Offer Price) when offer is enabled.`);
-  }
-
   if (offerEnabled && discountType === 'fixed') {
-    const val = parseStrictFiniteNumber(input.discountValue);
-    if (val === null || val <= 0) {
-      errors.push(`${labelPrefix}Fixed discount amount must be greater than ₹0.`);
-    } else if (parsedPrice !== null && val >= parsedPrice) {
-      errors.push(`${labelPrefix}Fixed discount (₹${Math.round(val)}) must be less than the original price (₹${Math.round(parsedPrice)}).`);
+    const val = parseDiscountValueOrZero(input.discountValue);
+    if (val === null || val < 0) {
+      errors.push(`${labelPrefix}Fixed discount amount cannot be negative.`);
     }
   }
 
   if (offerEnabled && discountType === 'percentage') {
-    const val = parseStrictFiniteNumber(input.discountValue);
-    if (val === null || val < 1 || val > 100) {
-      errors.push(`${labelPrefix}Percentage discount must be between 1% and 100%.`);
+    const val = parseDiscountValueOrZero(input.discountValue);
+    if (val === null || val < 0 || val > 100) {
+      errors.push(`${labelPrefix}Percentage discount must be between 0% and 100%.`);
     }
   }
 
   if (offerEnabled && discountType === 'custom_price') {
     const customVal = parseStrictFiniteNumber(input.customOfferPrice);
-    if (customVal === null || customVal < 1) {
-      errors.push(`${labelPrefix}Custom offer price must be at least ₹1.`);
-    } else if (parsedPrice !== null && customVal >= parsedPrice) {
-      errors.push(`${labelPrefix}Custom offer price (₹${Math.round(customVal)}) must be lower than the original price (₹${Math.round(parsedPrice)}).`);
+    if (customVal !== null && customVal < 0) {
+      errors.push(`${labelPrefix}Custom offer price cannot be negative.`);
     }
   }
 

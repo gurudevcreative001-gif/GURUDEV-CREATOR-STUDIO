@@ -1,3 +1,5 @@
+import { resolveAssetUrl } from './assetUrl';
+
 /**
  * Lightweight Web Audio API notification chime & custom MP3 sound player for Admin Panel.
  * Safely handles autoplay restrictions and admin preferences.
@@ -66,7 +68,7 @@ export function playNotificationChime(kind: 'order' | 'payment' | 'status' = 'or
 
   // Try playing the uploaded custom iPhone MP3 notification sound first
   try {
-    const soundUrl = getCustomNotificationSoundUrl();
+    const soundUrl = resolveAssetUrl(getCustomNotificationSoundUrl());
     const audio = new Audio(soundUrl);
     audio.volume = 1.0;
     audio.preload = 'auto';
@@ -119,7 +121,7 @@ function playSynthChime(kind: 'order' | 'payment' | 'status'): void {
 export function testCustomNotificationAudio(): Promise<boolean> {
   return new Promise((resolve) => {
     try {
-      const soundUrl = getCustomNotificationSoundUrl();
+      const soundUrl = resolveAssetUrl(getCustomNotificationSoundUrl());
       const audio = new Audio(soundUrl);
       audio.volume = 1.0;
       audio.preload = 'auto';

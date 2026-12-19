@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { ChevronDown, ChevronUp, ExternalLink, Headphones, Users } from 'lucide-react';
+import { ChevronDown, ChevronUp, ExternalLink, Headphones } from 'lucide-react';
 import type { SiteSettings } from '../types/design';
 import {
   WHATSAPP_SUPPORT_NUMBERS,
   buildWhatsAppSupportChatUrl,
+  resolveWhatsAppCommunityEnabled,
+  resolveWhatsAppCommunityMarqueeText,
   resolveWhatsAppCommunityUrl,
 } from '../utils/whatsappConfig';
 import { WhatsAppIcon } from './WhatsAppIcon';
@@ -16,8 +18,17 @@ export const WhatsAppCommunitySection: React.FC<WhatsAppCommunitySectionProps> =
   settings,
 }) => {
   const [supportExpanded, setSupportExpanded] = useState(false);
+
+  const isEnabled = resolveWhatsAppCommunityEnabled(settings.whatsappCommunityEnabled);
+  if (!isEnabled) {
+    return null;
+  }
+
   const brandName = settings.brandName || 'Gurudev Studio';
   const communityUrl = resolveWhatsAppCommunityUrl(settings.whatsappCommunityUrl);
+  const marqueeText = resolveWhatsAppCommunityMarqueeText(
+    settings.whatsappCommunityMarqueeText
+  );
 
   return (
     <section
@@ -25,64 +36,88 @@ export const WhatsAppCommunitySection: React.FC<WhatsAppCommunitySectionProps> =
       data-testid="whatsapp-community-section"
       className="max-w-6xl mx-auto px-4 sm:px-6"
     >
-      <div className="rounded-2xl bg-white border border-[#41D181]/60 shadow-[0_6px_22px_rgba(18,27,48,0.09)] overflow-hidden">
-        {/* Vibrant Green WhatsApp Community Banner + Direct Join CTA */}
-        <div className="bg-gradient-to-r from-[#128A49] via-[#1CA85D] to-[#2BC26F] p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-3.5 sm:gap-5 text-white">
-          <div className="flex items-start sm:items-center gap-3 min-w-0">
+      <div className="rounded-2xl overflow-hidden border border-[#25D366]/80 shadow-[0_10px_28px_rgba(7,12,24,0.28)] bg-[#080D1A]">
+        {/* 1. Top Official WhatsApp Green Header Bar */}
+        <div className="gd-locked-whatsapp-community-bg px-3.5 py-2.5 sm:px-5 sm:py-3 flex items-center justify-between gap-2 text-white border-b border-white/20">
+          <div className="flex-1 min-w-0 flex items-center justify-center sm:justify-start">
+            <h2
+              id="whatsapp-community-heading"
+              data-testid="whatsapp-community-header-title"
+              className="font-display font-extrabold text-xs sm:text-base tracking-wide text-white text-center sm:text-left truncate drop-shadow-2xs"
+            >
+              🔥 Join WhatsApp Community Group
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setSupportExpanded((prev) => !prev)}
+            aria-expanded={supportExpanded}
+            aria-controls="whatsapp-community-dropdown"
+            data-testid="whatsapp-community-join-btn"
+            className="shrink-0 px-2.5 py-1 rounded-full bg-black/20 hover:bg-black/35 border border-white/30 text-white font-display font-bold text-[10px] sm:text-xs inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors"
+          >
+            <Headphones className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden xs:inline sm:inline">Support</span>
+            {supportExpanded ? (
+              <ChevronUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+
+        {/* 2. Dark Navy / Black Animated Ticker Row: [Green Circle WA Logo] [Scrolling Marquee] [Fixed JOIN Button] */}
+        <div
+          data-testid="whatsapp-community-banner-body"
+          className="bg-gradient-to-r from-[#050811] via-[#0E172A] to-[#060913] px-3 py-3 sm:px-5 sm:py-4 flex items-center justify-between gap-2.5 sm:gap-4"
+        >
+          {/* 3. Left: Large Official WhatsApp Logo in Green Circle */}
+          <div
+            data-testid="whatsapp-community-logo-circle"
+            className="gd-locked-whatsapp-community-circle w-11 h-11 sm:w-14 sm:h-14 rounded-full text-white flex items-center justify-center shrink-0 border-2 gd-icon-blink-glow-green"
+            aria-hidden="true"
+          >
+            <WhatsAppIcon animated className="w-6 h-6 sm:w-7 sm:h-7 text-white" />
+          </div>
+
+          {/* 4. Middle: Continuous Right-to-Left Scrolling Marquee Text */}
+          <div
+            data-testid="whatsapp-community-marquee-viewport"
+            className="flex-1 min-w-0 gd-wa-marquee-viewport py-1"
+            aria-label={marqueeText}
+          >
             <div
-              className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white text-[#128A49] flex items-center justify-center shrink-0 shadow-[0_4px_14px_rgba(18,27,48,0.2)] gd-icon-blink-glow-green"
-              aria-hidden="true"
+              data-testid="whatsapp-community-marquee-track"
+              className="gd-wa-marquee-track"
             >
-              <WhatsAppIcon animated className="w-6 h-6 sm:w-7 sm:h-7" />
-            </div>
-
-            <div className="space-y-0.5 min-w-0">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/20 text-[10px] font-extrabold uppercase tracking-wider text-white">
-                <Users className="w-3 h-3 shrink-0" aria-hidden="true" />
-                <span>Official WhatsApp Community</span>
-              </span>
-              <h2
-                id="whatsapp-community-heading"
-                className="font-display font-extrabold text-base sm:text-xl text-white leading-snug text-balance drop-shadow-2xs"
+              <span
+                data-testid="whatsapp-community-marquee-text"
+                className="inline-block whitespace-nowrap pr-10 sm:pr-14 font-display font-bold text-xs sm:text-base tracking-wide text-white"
               >
-                Join WhatsApp Community
-              </h2>
-              <p className="text-xs sm:text-sm font-medium text-white/90">
-                Get festival templates, new studio offers &amp; instant design updates first.
-              </p>
+                {marqueeText}
+              </span>
+              <span
+                aria-hidden="true"
+                className="inline-block whitespace-nowrap pr-10 sm:pr-14 font-display font-bold text-xs sm:text-base tracking-wide text-white"
+              >
+                {marqueeText}
+              </span>
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
-            <a
-              href={communityUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="whatsapp-community-group-link"
-              className="min-h-[42px] px-5 py-2 rounded-xl bg-white hover:bg-[#121B30] text-[#000000] hover:text-white border-2 border-white shadow-[0_4px_16px_rgba(18,27,48,0.2)] font-display font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap transition-all duration-150 active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-white"
-            >
-              <WhatsAppIcon className="w-4 h-4 text-[#128A49]" />
-              <span>Join Community</span>
-              <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            </a>
-
-            <button
-              type="button"
-              onClick={() => setSupportExpanded((prev) => !prev)}
-              aria-expanded={supportExpanded}
-              aria-controls="whatsapp-community-dropdown"
-              data-testid="whatsapp-community-join-btn"
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-[#121B30]/25 hover:bg-[#121B30]/40 border border-white/40 text-white font-display font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
-            >
-              <Headphones className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Support Desk</span>
-              {supportExpanded ? (
-                <ChevronUp className="w-4 h-4 shrink-0" aria-hidden="true" />
-              ) : (
-                <ChevronDown className="w-4 h-4 shrink-0" aria-hidden="true" />
-              )}
-            </button>
-          </div>
+          {/* 5. Right: Fixed Official WhatsApp Green JOIN Button */}
+          <a
+            href={communityUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="whatsapp-community-group-link"
+            aria-label="Join WhatsApp Community Group"
+            className="gd-locked-whatsapp-community-btn shrink-0 min-h-[40px] sm:min-h-[44px] px-4 sm:px-6 py-2 rounded-full active:scale-95 font-display font-extrabold text-xs sm:text-sm tracking-wider uppercase inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-[#25D366]"
+          >
+            <span>JOIN</span>
+            <ExternalLink className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true" />
+          </a>
         </div>
 
         {/* Smooth Expandable Support Contact Numbers Accordion */}
@@ -95,7 +130,7 @@ export const WhatsAppCommunitySection: React.FC<WhatsAppCommunitySectionProps> =
           }`}
         >
           <div className={`overflow-hidden ${supportExpanded ? 'visible' : 'invisible'}`}>
-            <div className="p-5 sm:p-6 bg-white space-y-3">
+            <div className="p-4 sm:p-5 bg-white border-t border-[#41D181]/40 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-xs sm:text-sm font-extrabold tracking-wide text-[#000000]">
                   WhatsApp Support Contact Numbers

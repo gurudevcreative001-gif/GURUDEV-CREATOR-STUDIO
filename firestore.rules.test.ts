@@ -58,9 +58,14 @@ test('order_tracking, order_id_indexes, and phone_indexes forbid listing, exclud
   assert.ok(!blueprint.entities.OrderTracking.properties.referencePhotos);
 });
 
-test('isAdmin verifies email_verified == true and locks admin exclusively to owner email', () => {
+test('isAdmin verifies email_verified == true, UID validity, and /admins/{uid} role verification', () => {
   assert.ok(rulesContent.includes('request.auth.token.email_verified == true'));
-  assert.ok(rulesContent.includes("request.auth.token.email.lower() == 'shubhpatel909455@gmail.com'"));
+  assert.ok(!rulesContent.includes("!('email_verified' in request.auth.token)"), 'Must strictly mandate email_verified == true');
+  assert.ok(rulesContent.includes('isValidId(request.auth.uid)'));
+  assert.ok(rulesContent.includes("request.auth.token.email == 'shubhpatel909455@gmail.com'"));
+  assert.ok(rulesContent.includes('isRegisteredAdminDoc()'));
+  assert.ok(rulesContent.includes('exists(/databases/$(database)/documents/admins/$(request.auth.uid))'));
+  assert.ok(rulesContent.includes("get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin'"));
   assert.ok(!rulesContent.includes('rakeshpatel144589@gmail.com'));
   assert.ok(!rulesContent.includes('request.auth.token.role'));
   assert.ok(!rulesContent.includes('request.auth.token.admin'));
@@ -94,6 +99,9 @@ test('settings/site validates website photo collections, 10-category cap, and no
   assert.ok(rulesContent.includes("data.logoEditorSettings.defaultPosition in ['center', 'top-left', 'top-right', 'bottom-left', 'bottom-right']"));
   assert.ok(blueprint.entities.SiteSettings.properties.logoEditorSettings);
   assert.ok(rulesContent.includes("(!('defaultPricesSeeded' in data.keys()) || data.defaultPricesSeeded is bool)"));
+  assert.ok(rulesContent.includes("'whatsappCommunityEnabled', 'whatsappCommunityUrl', 'whatsappCommunityMarqueeText'"));
+  assert.ok(blueprint.entities.SiteSettings.properties.whatsappCommunityEnabled);
+  assert.ok(blueprint.entities.SiteSettings.properties.whatsappCommunityMarqueeText);
   assert.ok(rulesContent.includes('match /notifications/{notificationId}'));
   assert.ok(rulesContent.includes('allow get, list: if true;'));
   assert.ok(rulesContent.includes('isAdmin() && isValidId(notificationId) && isValidNotification(incoming())'));
@@ -104,3 +112,39 @@ test('admin_permissions and Admin Channel rules are completely removed', () => {
   assert.ok(!rulesContent.includes('isValidAdminPermissions'));
   assert.ok(!blueprint.entities.AdminPermissions);
 });
+
+test('Cash on Delivery (COD) rules permit COD orders with Confirmed status, Pending/Paid payment statuses, and codEnabled toggle', () => {
+  assert.ok(rulesContent.includes('hasValidCodCreate(data)'));
+  assert.ok(rulesContent.includes("data.paymentMethod == 'COD'"));
+  assert.ok(rulesContent.includes("'Confirmed'"));
+  assert.ok(rulesContent.includes("'Pending'"));
+  assert.ok(rulesContent.includes("'Paid'"));
+  assert.ok(rulesContent.includes("'codEnabled'"));
+  assert.ok(rulesContent.includes("(data.paymentMethod == 'COD' && data.paymentStatus == 'Pending' && data.status == 'Confirmed')"));
+  assert.ok(blueprint.entities.Order.properties.paymentMethod.enum.includes('COD'));
+  assert.ok(blueprint.entities.OrderTracking.properties.paymentMethod.enum.includes('COD'));
+  assert.ok(blueprint.entities.SiteSettings.properties.codEnabled);
+});
+
+test('service_logos rules enforce public read, Admin-only write/delete, dynamic targetId, and numeric crop/transform bounds', () => {
+  assert.ok(rulesContent.includes('match /service_logos/{targetId}'));
+  assert.ok(rulesContent.includes('isValidServiceLogo(incoming())'));
+  assert.ok(rulesContent.includes("data.targetType in ['service', 'category']"));
+  assert.ok(rulesContent.includes('data.crop.keys().hasOnly([\'x\', \'y\', \'width\', \'height\'])'));
+  assert.ok(rulesContent.includes('data.widthPercent >= 10 && data.widthPercent <= 160'));
+  assert.ok(rulesContent.includes('data.zoom >= 0.4 && data.zoom <= 3.0'));
+  assert.ok(rulesContent.includes('data.rotation >= -180 && data.rotation <= 180'));
+  assert.ok(blueprint.entities.ServiceLogo);
+  assert.ok(blueprint.firestore['/service_logos/{targetId}']);
+});
+
+test('menu_items rules enforce public read, Admin-only write/delete, URL protocol safety, and immutable createdAt', () => {
+  assert.ok(rulesContent.includes('match /menu_items/{menuItemId}'));
+  assert.ok(rulesContent.includes('isValidDynamicMenuItem(incoming())'));
+  assert.ok(rulesContent.includes("data.linkType in ['instagram', 'youtube', 'facebook', 'telegram', 'whatsapp', 'custom']"));
+  assert.ok(rulesContent.includes("data.url.matches('^https?://.+')"));
+  assert.ok(rulesContent.includes('incoming().createdAt == existing().createdAt'));
+  assert.ok(blueprint.entities.DynamicMenuItem);
+  assert.ok(blueprint.firestore['/menu_items/{menuItemId}']);
+});
+

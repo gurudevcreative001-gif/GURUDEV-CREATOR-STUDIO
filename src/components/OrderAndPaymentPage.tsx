@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Banknote,
   Check,
   Copy,
   CreditCard,
@@ -22,12 +23,14 @@ import { DESIGN_SIZE_PRESETS } from '../data/seedCatalog';
 import { submitCustomerOrder } from '../services/firebaseService';
 import { uploadCustomerOrderMedia } from '../utils/mediaUpload';
 import { BouncingDots } from './Loaders';
+import { ServiceIcon } from './ServiceIcon';
 import {
   DESIGN_LANGUAGES,
   PAYMENT_METHOD_OPTIONS,
   type ConfirmedOrderSummary,
   type DesignLanguage,
   type PaymentMethodOption,
+  type PromotionalOffer,
   type ServiceItem,
   type SiteSettings,
 } from '../types/design';
@@ -48,6 +51,12 @@ import {
   type OrderValidationErrors,
 } from '../utils/orderUtils';
 import { calculateServicePricing } from '../utils/pricing';
+import {
+  applyPromoOfferToPayable,
+  findActiveOfferByPromoCode,
+  formatPromoDiscountBadge,
+  sanitizePromoCode,
+} from '../utils/promoOfferUtils';
 import { resolveAssetUrl } from '../utils/assetUrl';
 
 interface SelectedFileItem {
@@ -65,6 +74,8 @@ interface OrderAndPaymentPageProps {
   selectedService: ServiceItem | null;
   services: ServiceItem[];
   settings: SiteSettings;
+  activePromoOffers?: PromotionalOffer[];
+  initialPromoCode?: string;
   onBackToServices: () => void;
   onProceedToPayment: () => void;
   onBackToOrderForm: () => void;
@@ -114,6 +125,8 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
   selectedService: initialService,
   services,
   settings,
+  activePromoOffers = [],
+  initialPromoCode = '',
   onBackToServices,
   onProceedToPayment,
   onBackToOrderForm,
@@ -158,6 +171,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
   // File Uploads (Step 2 Payment Screenshot only; design photos/videos are sent via WhatsApp after order)
   const [razorpayServerReady, setRazorpayServerReady] = useState<boolean | null>(null);
   const razorpayEnabled = settings.razorpayEnabled !== false && razorpayServerReady !== false;
+  const codEnabled = settings.codEnabled !== false;
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodOption>(
     settings.razorpayEnabled !== false ? 'Razorpay' : 'Scan & Pay QR'
   );
@@ -166,6 +180,9 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
   const [paymentShotProgress, setPaymentShotProgress] = useState(0);
   const [paymentCompletedChecked, setPaymentCompletedChecked] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState(false);
+  const [promoCodeInput, setPromoCodeInput] = useState(() => sanitizePromoCode(initialPromoCode));
+  const [appliedPromoCode, setAppliedPromoCode] = useState(() => sanitizePromoCode(initialPromoCode));
+  const [promoFeedback, setPromoFeedback] = useState<string | null>(null);
 
 
   // Validation & Submit
@@ -247,8 +264,10 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
   useEffect(() => {
     if (!razorpayEnabled && paymentMethod === 'Razorpay') {
       setPaymentMethod('Scan & Pay QR');
+    } else if (!codEnabled && paymentMethod === 'COD') {
+      setPaymentMethod(razorpayEnabled ? 'Razorpay' : 'Scan & Pay QR');
     }
-  }, [razorpayEnabled, paymentMethod]);
+  }, [razorpayEnabled, codEnabled, paymentMethod]);
 
   const activeService = useMemo(() => {
     const exactMatch = servicesInSelectedCategory.find((s) => s.id === serviceId);
@@ -268,9 +287,58 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
     liveCategories,
     selectedCategoryId,
   ]);
+  useEffect(() => {
+    const clean = sanitizePromoCode(initialPromoCode);
+    if (clean) {
+      setPromoCodeInput(clean);
+      setAppliedPromoCode(clean);
+      setPromoFeedback(null);
+    }
+  }, [initialPromoCode]);
+
   const pricing = calculateServicePricing(activeService, settings);
   const hasPrice = pricing.originalPrice > 0 || pricing.finalOfferPrice > 0;
   const isQuoteRequest = !hasPrice;
+  const appliedPromoOffer = useMemo(
+    () =>
+      appliedPromoCode
+        ? findActiveOfferByPromoCode(activePromoOffers, appliedPromoCode)
+        : null,
+    [activePromoOffers, appliedPromoCode]
+  );
+  const promoMath = useMemo(
+    () =>
+      hasPrice
+        ? applyPromoOfferToPayable(pricing.finalOfferPrice, appliedPromoOffer)
+        : { promoDiscount: 0, finalAmount: 0 },
+    [hasPrice, pricing.finalOfferPrice, appliedPromoOffer]
+  );
+  const finalPayableAmount = hasPrice ? promoMath.finalAmount : 0;
+  const totalDiscountAmount = hasPrice ? pricing.discountAmount + promoMath.promoDiscount : 0;
+
+  const handleApplyPromoCode = (rawInput = promoCodeInput) => {
+    const clean = sanitizePromoCode(rawInput);
+    if (!clean) {
+      setAppliedPromoCode('');
+      setPromoFeedback('Enter a promo code first.');
+      return;
+    }
+    const found = findActiveOfferByPromoCode(activePromoOffers, clean);
+    if (!found) {
+      setAppliedPromoCode('');
+      setPromoFeedback('Invalid or expired promo code.');
+      return;
+    }
+    setPromoCodeInput(found.promoCode || clean);
+    setAppliedPromoCode(found.promoCode || clean);
+    setPromoFeedback(`Applied "${found.promoCode}" (${formatPromoDiscountBadge(found)})`);
+  };
+
+  const handleRemovePromoCode = () => {
+    setPromoCodeInput('');
+    setAppliedPromoCode('');
+    setPromoFeedback(null);
+  };
 
   const effectiveDesignSize =
     designSizePreset === 'Custom Size (Specify in Requirements)'
@@ -354,6 +422,15 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
     e.preventDefault();
     setSubmitError(null);
 
+    const liveCategories = normalizeCategoryConfigList(settings.categories);
+    const activeCat = liveCategories.find((c) => c.id === activeService?.categoryId);
+    const isCatEnabled = activeCat ? activeCat.enabled !== false : true;
+    const isSvcEnabled = activeService?.enabled !== false && activeService?.isActive !== false;
+    if (!isCatEnabled || !isSvcEnabled) {
+      setSubmitError('This service or category is currently disabled and not accepting orders.');
+      return;
+    }
+
     const validation = validateDesignDetailsInput({
       customerName,
       mobile,
@@ -387,6 +464,28 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
     const latestService =
       enabledServices.find((s) => s.id === (activeService?.id || serviceId)) || activeService;
     const finalPricing = calculateServicePricing(latestService, settings);
+    const activePromo = appliedPromoCode
+      ? findActiveOfferByPromoCode(activePromoOffers, appliedPromoCode)
+      : null;
+    const latestHasPrice = finalPricing.originalPrice > 0 || finalPricing.finalOfferPrice > 0;
+    const finalPromoMath = latestHasPrice
+      ? applyPromoOfferToPayable(finalPricing.finalOfferPrice, activePromo)
+      : { promoDiscount: 0, finalAmount: 0 };
+    const finalTotalDiscount = latestHasPrice
+      ? finalPricing.discountAmount + finalPromoMath.promoDiscount
+      : 0;
+    const finalComputedPayable = latestHasPrice ? finalPromoMath.finalAmount : 0;
+    const effectiveInstructions = [
+      specialInstructions.trim(),
+      activePromo?.promoCode
+        ? `Promo Code: ${activePromo.promoCode}${
+            finalPromoMath.promoDiscount > 0 ? ` (-₹${finalPromoMath.promoDiscount})` : ''
+          }`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' | ')
+      .slice(0, 1490);
     const serviceName = latestService?.name || '';
     const resolvedCategoryId = latestService
       ? resolveServiceCategoryId(latestService, liveCategories)
@@ -411,13 +510,13 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
       categoryId: resolvedCategoryId,
       serviceCategory: resolvedCategoryName,
       servicePrice: finalPricing.originalPrice,
-      discountAmount: finalPricing.discountAmount,
-      finalAmount: finalPricing.finalOfferPrice,
+      discountAmount: finalTotalDiscount,
+      finalAmount: finalComputedPayable,
       designSize: effectiveDesignSize,
       language,
       designText,
       requirements,
-      specialInstructions,
+      specialInstructions: effectiveInstructions,
       referencePhotos: resolvedEditedLogoUrl ? [resolvedEditedLogoUrl] : [],
       logoUrl: resolvedEditedLogoUrl,
       paymentMethod: opts.method,
@@ -435,8 +534,8 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
       mobile: normalizedMobile,
       serviceName,
       servicePrice: finalPricing.originalPrice,
-      discountAmount: finalPricing.discountAmount,
-      finalAmount: finalPricing.finalOfferPrice,
+      discountAmount: finalTotalDiscount,
+      finalAmount: finalComputedPayable,
       paymentMethod: opts.method,
       paymentReference: opts.paymentRef,
       paymentStatus: saved.paymentStatus,
@@ -444,7 +543,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
       language,
       requirements,
       designText,
-      specialInstructions,
+      specialInstructions: effectiveInstructions,
     });
 
     const whatsappUrl = buildWhatsAppUrl(
@@ -465,8 +564,8 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
       categoryId: resolvedCategoryId,
       serviceCategory: resolvedCategoryName,
       servicePrice: finalPricing.originalPrice,
-      discountAmount: finalPricing.discountAmount,
-      finalAmount: finalPricing.finalOfferPrice,
+      discountAmount: finalTotalDiscount,
+      finalAmount: finalComputedPayable,
       paymentMethod: opts.method,
       paymentReference: opts.paymentRef,
       paymentStatus: saved.paymentStatus,
@@ -508,7 +607,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
       return;
     }
 
-    if (pricing.finalOfferPrice < 1) {
+    if (finalPayableAmount < 1) {
       setSubmitError('Payable amount must be at least ₹1 for Razorpay checkout.');
       return;
     }
@@ -524,7 +623,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          amountInInr: pricing.finalOfferPrice,
+          amountInInr: finalPayableAmount,
           receipt: stableOrderId,
           serviceId: activeService?.id || serviceId,
           serviceName: activeService?.name || 'Design Service',
@@ -587,7 +686,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                 razorpayOrderId: response.razorpay_order_id,
                 razorpayPaymentId: response.razorpay_payment_id,
                 razorpaySignature: response.razorpay_signature,
-                expectedAmountInr: pricing.finalOfferPrice,
+                expectedAmountInr: finalPayableAmount,
                 serviceId: activeService?.id || serviceId,
               }),
             });
@@ -759,9 +858,55 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
     }
   };
 
-  const availablePaymentMethods = PAYMENT_METHOD_OPTIONS.filter(
-    (opt) => opt !== 'Razorpay' || razorpayEnabled
-  );
+  const handleCodSubmit = async () => {
+    if (isSubmitting || !codEnabled) return;
+    setSubmitError(null);
+    const serviceName = activeService?.name || '';
+    const validation = validateOrderInput({
+      customerName,
+      mobile,
+      serviceId: activeService?.id || '',
+      serviceName,
+      designSize: effectiveDesignSize,
+      language,
+      designText,
+      requirements,
+      specialInstructions,
+      paymentMethod: 'COD',
+    });
+
+    if (Object.keys(validation).length > 0) {
+      setErrors(validation);
+      onBackToOrderForm();
+      return;
+    }
+
+    setErrors({});
+    setIsSubmitting(true);
+    try {
+      await withLoading(
+        () =>
+          finalizeAndSaveOrder({
+            method: 'COD',
+            paymentRef: '',
+            paymentShotUrl: '',
+          }),
+        'Confirming Cash on Delivery order...'
+      );
+    } catch {
+      setSubmitError(
+        'Could not save your COD order right now. Please verify your internet connection and try again.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const availablePaymentMethods = PAYMENT_METHOD_OPTIONS.filter((opt) => {
+    if (opt === 'Razorpay') return razorpayEnabled;
+    if (opt === 'COD') return codEnabled;
+    return true;
+  });
 
   return (
     <section
@@ -793,39 +938,46 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
             {step === 'order-form'
               ? 'Fill in your requirements below. Photos & videos can be shared on WhatsApp after placing your order.'
               : isQuoteRequest
-                ? 'Review your request summary and submit. No advance payment is required right now.'
-                : 'Review your pricing summary and pay securely with Razorpay or UPI QR.'}
+                ? codEnabled
+                  ? 'Review your request summary and submit as a quote request or Cash on Delivery (COD).'
+                  : 'Review your request summary and submit. No advance payment is required right now.'
+                : codEnabled
+                  ? 'Review your pricing summary and pay via Online Payment (Razorpay / UPI / QR) or Cash on Delivery (COD).'
+                  : 'Review your pricing summary and pay securely with Razorpay or UPI QR.'}
           </p>
         </div>
 
         {activeService && (
-          <div className="bg-[#ACC0ED]/30 border border-[#ACC0ED] rounded-2xl px-4 py-3 text-left sm:text-right shrink-0">
-            <p className="text-[11px] uppercase tracking-wider text-[#4975B9] font-bold">
-              {activeCategoryObj?.name || activeService.category || 'Selected Service'}
-            </p>
-            <p className="font-display font-bold text-sm sm:text-base text-[#000000]">
-              {activeService.name}
-            </p>
-            <div className="flex items-baseline sm:justify-end gap-2">
-              {hasPrice ? (
-                <>
-                  <span className="font-mono-tabular text-lg font-extrabold text-[#000000]">
-                    {formatPriceINR(pricing.finalOfferPrice)}
-                  </span>
-                  {pricing.discountAmount > 0 && (
-                    <>
-                      <span className="text-xs text-[#000000]/45 line-through font-mono-tabular">
-                        {formatPriceINR(pricing.originalPrice)}
-                      </span>
-                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#41D181] text-[#000000]">
-                        {pricing.discountPercentage}% OFF
-                      </span>
-                    </>
-                  )}
-                </>
-              ) : (
-                <span className="text-sm font-bold text-[#4975B9]">Quote on Request</span>
-              )}
+          <div className="bg-[#ACC0ED]/30 border border-[#ACC0ED] rounded-2xl px-4 py-3 text-left sm:text-right shrink-0 flex items-center gap-3">
+            <ServiceIcon service={activeService} size="sm" />
+            <div className="min-w-0">
+              <p className="text-[11px] uppercase tracking-wider text-[#4975B9] font-bold">
+                {activeCategoryObj?.name || activeService.category || 'Selected Service'}
+              </p>
+              <p className="font-display font-bold text-sm sm:text-base text-[#000000]">
+                {activeService.name}
+              </p>
+              <div className="flex items-baseline sm:justify-end gap-2">
+                {hasPrice ? (
+                  <>
+                    <span className="font-mono-tabular text-lg font-extrabold text-[#000000]">
+                      {formatPriceINR(pricing.finalOfferPrice)}
+                    </span>
+                    {pricing.discountAmount > 0 && (
+                      <>
+                        <span className="text-xs text-[#000000]/45 line-through font-mono-tabular">
+                          {formatPriceINR(pricing.originalPrice)}
+                        </span>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#41D181] text-[#000000]">
+                          {pricing.discountPercentage}% OFF
+                        </span>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-sm font-bold text-[#4975B9]">Quote on Request</span>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -979,14 +1131,14 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                 id="order-service-price"
                 type="text"
                 readOnly
-                value={hasPrice ? formatPriceINR(pricing.finalOfferPrice) : 'Quote on Request'}
+                value={hasPrice ? formatPriceINR(finalPayableAmount) : 'Quote on Request'}
                 className="w-full min-w-0 h-12 px-4 rounded-2xl bg-[#ACC0ED]/35 border border-[#4975B9]/50 text-base font-mono-tabular font-extrabold text-[#000000]"
               />
             </div>
           </div>
 
-          {/* Synchronized Live Price Card */}
-          <div className="rounded-2xl bg-[#ACC0ED]/25 border border-[#ACC0ED] p-4 space-y-2 text-xs sm:text-sm">
+          {/* Synchronized Live Price Card + Optional Promo Code */}
+          <div className="rounded-2xl bg-[#ACC0ED]/25 border border-[#ACC0ED] p-4 space-y-2.5 text-xs sm:text-sm">
             <div className="flex items-center justify-between gap-2 text-[#000000]/70">
               <span>Selected Category</span>
               <span className="font-semibold text-[#000000] text-right">
@@ -1005,7 +1157,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                   <span>Service Price</span>
                   <span
                     className={`font-mono-tabular font-semibold ${
-                      pricing.discountAmount > 0 ? 'line-through text-[#000000]/45' : 'text-[#000000]'
+                      totalDiscountAmount > 0 ? 'line-through text-[#000000]/45' : 'text-[#000000]'
                     }`}
                   >
                     {formatPriceINR(pricing.originalPrice)}
@@ -1014,20 +1166,81 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                 {pricing.discountAmount > 0 && (
                   <div className="flex items-center justify-between gap-2 text-[#000000] font-semibold">
                     <span>
-                      Discounted Price ({pricing.discountPercentage}% OFF)
+                      Service Discount ({pricing.discountPercentage}% OFF)
                     </span>
                     <span className="font-mono-tabular font-bold px-2 py-0.5 rounded-lg bg-[#41D181]/25 border border-[#41D181]">
-                      {formatPriceINR(pricing.finalOfferPrice)} (Save {formatPriceINR(pricing.discountAmount)})
+                      -{formatPriceINR(pricing.discountAmount)}
                     </span>
                   </div>
                 )}
+                {appliedPromoOffer && promoMath.promoDiscount > 0 && (
+                  <div className="flex items-center justify-between gap-2 text-[#121B30] font-semibold">
+                    <span>Promo Code ({appliedPromoOffer.promoCode})</span>
+                    <span className="font-mono-tabular font-bold px-2 py-0.5 rounded-lg bg-[#2563EB]/15 border border-[#2563EB]/40 text-[#1D4ED8]">
+                      -{formatPriceINR(promoMath.promoDiscount)}
+                    </span>
+                  </div>
+                )}
+
+                {activePromoOffers.length > 0 && (
+                  <div className="pt-2 border-t border-[#ACC0ED]/70 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={promoCodeInput}
+                        onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
+                        placeholder="Have a Promo Code? Enter here"
+                        aria-label="Promo code"
+                        className="flex-1 h-9 px-3 rounded-xl bg-white border border-[#ACC0ED] text-xs font-mono-tabular font-bold uppercase text-[#121B30] focus:outline-none focus:border-[#4975B9]"
+                      />
+                      {appliedPromoOffer ? (
+                        <button
+                          type="button"
+                          onClick={handleRemovePromoCode}
+                          className="h-9 px-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleApplyPromoCode()}
+                          className="h-9 px-3.5 rounded-xl bg-[#121B30] hover:bg-[#2563EB] text-white text-xs font-bold cursor-pointer transition-colors"
+                        >
+                          Apply
+                        </button>
+                      )}
+                    </div>
+                    {promoFeedback && (
+                      <p className="text-[11px] font-bold text-[#1D4ED8]">{promoFeedback}</p>
+                    )}
+                    {!appliedPromoOffer && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {activePromoOffers
+                          .filter((o) => Boolean(o.promoCode))
+                          .slice(0, 4)
+                          .map((offer) => (
+                            <button
+                              key={offer.id}
+                              type="button"
+                              onClick={() => handleApplyPromoCode(offer.promoCode)}
+                              className="px-2 py-0.5 rounded-lg bg-white border border-[#4975B9]/35 text-[10px] font-mono-tabular font-extrabold text-[#121B30] hover:bg-[#4975B9] hover:text-white cursor-pointer transition-colors"
+                            >
+                              {offer.promoCode} ({formatPromoDiscountBadge(offer)})
+                            </button>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div className="pt-2 border-t border-[#ACC0ED] flex items-center justify-between">
                   <span className="font-bold text-[#000000]">Final Payable Price</span>
                   <span
                     data-testid="step1-final-payable"
                     className="font-mono-tabular text-lg font-extrabold text-[#4975B9]"
                   >
-                    {formatPriceINR(pricing.finalOfferPrice)}
+                    {formatPriceINR(finalPayableAmount)}
                   </span>
                 </div>
               </>
@@ -1090,11 +1303,11 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                 <>
                   Final Payable:{' '}
                   <strong className="font-mono-tabular text-[#000000] text-base font-extrabold">
-                    {formatPriceINR(pricing.finalOfferPrice)}
+                    {formatPriceINR(finalPayableAmount)}
                   </strong>
-                  {pricing.discountAmount > 0 && (
+                  {totalDiscountAmount > 0 && (
                     <span className="ml-2 px-2 py-0.5 rounded-full bg-[#41D181]/30 text-[#000000] font-semibold">
-                      Save {formatPriceINR(pricing.discountAmount)}
+                      Save {formatPriceINR(totalDiscountAmount)}
                     </span>
                   )}
                 </>
@@ -1179,10 +1392,11 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                     <span>
                       Discount
                       {pricing.offerLabel ? ` (${pricing.offerLabel})` : ''}
+                      {appliedPromoOffer ? ` + ${appliedPromoOffer.promoCode}` : ''}
                     </span>
                     <span className="font-mono-tabular text-[#4975B9]">
-                      {pricing.discountAmount > 0
-                        ? `-${formatPriceINR(pricing.discountAmount)}`
+                      {totalDiscountAmount > 0
+                        ? `-${formatPriceINR(totalDiscountAmount)}`
                         : '₹0'}
                     </span>
                   </div>
@@ -1193,7 +1407,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                       data-testid="step2-final-payable"
                       className="font-mono-tabular text-2xl font-extrabold text-[#4975B9]"
                     >
-                      {formatPriceINR(pricing.finalOfferPrice)}
+                      {formatPriceINR(finalPayableAmount)}
                     </span>
                   </div>
                 </>
@@ -1214,32 +1428,63 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
           {/* Right Payment Methods / Quote Confirmation Column */}
           <div className="lg:col-span-7 bg-white border border-[#ACC0ED] rounded-3xl p-5 sm:p-6 space-y-5 shadow-[0_4px_20px_rgba(18,27,48,0.08)]">
             {isQuoteRequest ? (
-              <div className="space-y-4">
-                <div className="flex items-center gap-2.5 border-b border-[#ACC0ED] pb-3">
-                  <ShieldCheck className="w-6 h-6 text-[#4975B9] gd-svg-blink-glow" aria-hidden="true" />
-                  <h2 className="font-display font-bold text-lg sm:text-xl text-[#000000]">
-                    Request Service Quote (No Advance Payment)
-                  </h2>
+              <div className="space-y-5">
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2.5 border-b border-[#ACC0ED] pb-3">
+                    <ShieldCheck className="w-6 h-6 text-[#4975B9] gd-svg-blink-glow" aria-hidden="true" />
+                    <h2 className="font-display font-bold text-lg sm:text-xl text-[#000000]">
+                      Request Service Quote (No Advance Payment)
+                    </h2>
+                  </div>
+                  <p className="text-xs sm:text-sm text-[#000000]/75 leading-relaxed">
+                    Our studio will review your service requirements and send you the custom pricing directly on WhatsApp. Submit your request now and share your sample clips on WhatsApp!
+                  </p>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={handleQuoteRequestSubmit}
+                    data-testid="submit-quote-request-btn"
+                    className="gd-glow-btn-royal w-full min-h-[52px] px-6 py-3 rounded-2xl font-extrabold text-sm sm:text-base inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <BouncingDots size="sm" variant="white" />
+                        <span>Submitting Request...</span>
+                      </>
+                    ) : (
+                      <span>Submit Service Request</span>
+                    )}
+                  </button>
                 </div>
-                <p className="text-xs sm:text-sm text-[#000000]/75 leading-relaxed">
-                  Our studio will review your video editing requirements and send you the custom pricing directly on WhatsApp. Submit your request now and share your sample clips on WhatsApp!
-                </p>
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={handleQuoteRequestSubmit}
-                  data-testid="submit-quote-request-btn"
-                  className="gd-glow-btn-royal w-full min-h-[52px] px-6 py-3 rounded-2xl font-extrabold text-sm sm:text-base inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-                >
-                  {isSubmitting ? (
-                    <>
-                      <BouncingDots size="sm" variant="white" />
-                      <span>Submitting Request...</span>
-                    </>
-                  ) : (
-                    <span>Submit Service Request</span>
-                  )}
-                </button>
+
+                {codEnabled && (
+                  <div className="rounded-2xl bg-[#ACC0ED]/25 border border-[#ACC0ED] p-5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Banknote className="w-5 h-5 text-[#4975B9]" aria-hidden="true" />
+                        <h3 className="font-display font-bold text-base text-[#000000]">
+                          Or Place with Cash on Delivery (COD)
+                        </h3>
+                      </div>
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#41D181]/25 border border-[#41D181] text-[11px] font-bold text-[#000000]">
+                        Confirmed Immediately
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#000000]/75 leading-relaxed">
+                      Confirm your booking immediately with <strong className="text-[#000000]">Payment Method: COD</strong> and <strong className="text-[#000000]">Payment Status: Pending</strong> — pay the finalized amount upon delivery.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={handleCodSubmit}
+                      data-testid="cod-place-order-btn"
+                      className="w-full min-h-[48px] px-5 py-2.5 rounded-2xl bg-[#121B30] hover:bg-[#4975B9] text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-60"
+                    >
+                      <Banknote className="w-5 h-5 shrink-0" aria-hidden="true" />
+                      <span>Place Order (Cash on Delivery)</span>
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <>
@@ -1250,13 +1495,15 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {availablePaymentMethods.map((option) => {
                 const active = paymentMethod === option;
+                const optionLabel = option === 'COD' ? 'Cash on Delivery (COD)' : option;
                 return (
                   <button
                     key={option}
                     type="button"
+                    data-testid={`payment-option-${option.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
                     onClick={() => {
                       setPaymentMethod(option);
                       setSubmitError(null);
@@ -1271,10 +1518,12 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                       <ShieldCheck className="w-5 h-5 shrink-0 gd-svg-blink-glow" aria-hidden="true" />
                     ) : option === 'Scan & Pay QR' ? (
                       <QrCode className="w-5 h-5 shrink-0 gd-svg-blink-glow" aria-hidden="true" />
+                    ) : option === 'COD' ? (
+                      <Banknote className="w-5 h-5 shrink-0 gd-svg-blink-glow" aria-hidden="true" />
                     ) : (
                       <Smartphone className="w-5 h-5 shrink-0 gd-svg-blink-glow" aria-hidden="true" />
                     )}
-                    <span>{option}</span>
+                    <span>{optionLabel}</span>
                   </button>
                 );
               })}
@@ -1293,7 +1542,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                     </span>
                   </div>
                   <p className="text-xs sm:text-sm text-[#000000]/75 leading-relaxed">
-                    Pay <strong className="text-[#000000]">{formatPriceINR(pricing.finalOfferPrice)}</strong> securely via Razorpay. Your payment is verified server-side and your order starts immediately.
+                    Pay <strong className="text-[#000000]">{formatPriceINR(finalPayableAmount)}</strong> securely via Razorpay. Your payment is verified server-side and your order starts immediately.
                   </p>
                 </div>
 
@@ -1302,8 +1551,9 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                     <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
                     <span>
                       Razorpay gateway keys are not active on this server yet. Please switch to{' '}
-                      <strong className="text-[#000000]">Scan &amp; Pay QR</strong> or{' '}
-                      <strong className="text-[#000000]">UPI Payment</strong> to complete your order right now.
+                      <strong className="text-[#000000]">Scan &amp; Pay QR</strong>,{' '}
+                      <strong className="text-[#000000]">UPI Payment</strong>, or{' '}
+                      <strong className="text-[#000000]">Cash on Delivery (COD)</strong> to complete your order right now.
                     </span>
                   </div>
                 )}
@@ -1323,7 +1573,69 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                   ) : (
                     <>
                       <CreditCard className="w-6 h-6 gd-svg-blink-glow" aria-hidden="true" />
-                      <span>PAY NOW — {formatPriceINR(pricing.finalOfferPrice)}</span>
+                      <span>PAY NOW — {formatPriceINR(finalPayableAmount)}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {/* OPTION 4: CASH ON DELIVERY (COD) */}
+            {paymentMethod === 'COD' && codEnabled && (
+              <div
+                data-testid="cod-payment-panel"
+                className="rounded-2xl bg-[#ACC0ED]/25 border border-[#ACC0ED] p-5 space-y-4"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-display font-bold text-base sm:text-lg text-[#000000] flex items-center gap-2">
+                      <Banknote className="w-5 h-5 text-[#4975B9]" aria-hidden="true" />
+                      <span>Cash on Delivery (COD)</span>
+                    </h3>
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#41D181]/25 border border-[#41D181] text-[11px] font-bold text-[#000000]">
+                      No Advance Payment Required
+                    </span>
+                  </div>
+                  <p className="text-xs sm:text-sm text-[#000000]/75 leading-relaxed">
+                    Place your order now without paying online. Pay{' '}
+                    <strong className="font-mono-tabular text-[#000000]">
+                      {formatPriceINR(finalPayableAmount)}
+                    </strong>{' '}
+                    upon delivery once your service is ready.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-white border border-[#ACC0ED] rounded-xl p-3.5 text-xs">
+                  <div>
+                    <p className="text-[#000000]/60 font-semibold">Payment Method</p>
+                    <p className="font-bold text-[#000000]">COD</p>
+                  </div>
+                  <div>
+                    <p className="text-[#000000]/60 font-semibold">Payment Status</p>
+                    <p className="font-bold text-[#4975B9]">Pending</p>
+                  </div>
+                  <div>
+                    <p className="text-[#000000]/60 font-semibold">Order Status</p>
+                    <p className="font-bold text-[#000000]">Confirmed</p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={handleCodSubmit}
+                  data-testid="cod-place-order-btn"
+                  className="gd-glow-btn-royal w-full min-h-[52px] px-6 py-3 rounded-2xl font-extrabold text-sm sm:text-base inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <BouncingDots size="sm" variant="white" />
+                      <span>Confirming COD Order...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Banknote className="w-6 h-6 gd-svg-blink-glow" aria-hidden="true" />
+                      <span>Place Order (Cash on Delivery) — {formatPriceINR(finalPayableAmount)}</span>
                     </>
                   )}
                 </button>
@@ -1331,7 +1643,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
             )}
 
             {/* OPTION 2 & 3: SCAN & PAY QR / UPI PAYMENT */}
-            {paymentMethod !== 'Razorpay' && (
+            {(paymentMethod === 'Scan & Pay QR' || paymentMethod === 'UPI Payment') && (
               <form onSubmit={handleManualPaymentSubmit} className="space-y-4" noValidate>
                 <div className="rounded-2xl bg-[#ACC0ED]/25 border border-[#ACC0ED] p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2 bg-white border border-[#ACC0ED] rounded-xl px-3.5 py-2.5 shadow-sm">
@@ -1342,7 +1654,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                       data-testid="manual-payment-amount"
                       className="font-mono-tabular text-lg font-extrabold text-[#4975B9]"
                     >
-                      {formatPriceINR(pricing.finalOfferPrice)}
+                      {formatPriceINR(finalPayableAmount)}
                     </span>
                   </div>
 
@@ -1395,7 +1707,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                       <p className="text-xs text-[#000000]/75">
                         {resolvedQr ? 'Scan QR & pay ' : 'Pay '}
                         <strong className="text-[#000000] font-mono-tabular">
-                          {formatPriceINR(pricing.finalOfferPrice)}
+                          {formatPriceINR(finalPayableAmount)}
                         </strong>{' '}
                         using GPay, PhonePe, Paytm, or any UPI app.
                       </p>
@@ -1406,7 +1718,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                   {paymentMethod === 'UPI Payment' && (
                     <p className="text-xs text-[#000000]/75 leading-relaxed">
                       Send{' '}
-                      <strong className="text-[#000000]">{formatPriceINR(pricing.finalOfferPrice)}</strong>{' '}
+                      <strong className="text-[#000000]">{formatPriceINR(finalPayableAmount)}</strong>{' '}
                       to{' '}
                       <strong className="font-mono-tabular text-[#000000]">
                         {settings.upiId || 'gurudevdesigns@upi'}

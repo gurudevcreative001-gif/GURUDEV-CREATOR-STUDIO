@@ -11,7 +11,12 @@ import {
   normalizeCategoryConfigList,
   resolveServiceCategoryId,
 } from './categoryUtils';
-import { getLiveOrderStepsState, normalizeOrderStatus } from './orderUtils';
+import {
+  getLiveOrderStepsState,
+  isPaymentPending,
+  isPaymentSettled,
+  normalizeOrderStatus,
+} from './orderUtils';
 
 export interface CategoryAnalyticsItem {
   categoryId: string;
@@ -29,6 +34,7 @@ export interface AdminDashboardStats {
   totalCustomers: number;
   totalRevenue: number;
   pendingOrders: number;
+  confirmedOrders: number;
   inProgressOrders: number;
   processingOrders: number;
   completedOrders: number;
@@ -58,6 +64,7 @@ export interface AdminNotificationItem {
 
 export type CustomerNotificationType =
   | 'Order Pending'
+  | 'Order Confirmed'
   | 'In Progress'
   | 'Processing'
   | 'Order Completed'
@@ -97,6 +104,7 @@ export function computeAdminOrderStats(
   categories: ServiceCategoryConfig[] = DEFAULT_PLATFORM_CATEGORIES
 ): AdminDashboardStats {
   let pendingOrders = 0;
+  let confirmedOrders = 0;
   let inProgressOrders = 0;
   let processingOrders = 0;
   let completedOrders = 0;
@@ -194,13 +202,15 @@ export function computeAdminOrderStats(
     if (catBucket) {
       catBucket.totalOrders += 1;
       catBucket.totalRevenue += roundedAmount;
-      if (pStatus === 'PAYMENT VERIFIED') {
+      if (isPaymentSettled(pStatus)) {
         catBucket.paidOrders += 1;
       }
     }
 
     if (status === 'Pending') {
       pendingOrders += 1;
+    } else if (status === 'Confirmed') {
+      confirmedOrders += 1;
     } else if (status === 'In Progress') {
       inProgressOrders += 1;
     } else if (status === 'Processing') {
@@ -209,9 +219,9 @@ export function computeAdminOrderStats(
       completedOrders += 1;
     }
 
-    if (pStatus === 'PAYMENT VERIFICATION PENDING') {
+    if (isPaymentPending(pStatus)) {
       paymentPending += 1;
-    } else if (pStatus === 'PAYMENT VERIFIED') {
+    } else if (isPaymentSettled(pStatus)) {
       paymentVerified += 1;
     }
   }
@@ -222,6 +232,7 @@ export function computeAdminOrderStats(
     totalCustomers: uniqueCustomers.size,
     totalRevenue,
     pendingOrders,
+    confirmedOrders,
     inProgressOrders,
     processingOrders,
     completedOrders,
@@ -352,13 +363,13 @@ export function detectAdminOrderEvents(
         read: false,
       });
 
-      if (nextPaymentStatus === 'PAYMENT VERIFIED') {
+      if (isPaymentSettled(nextPaymentStatus)) {
         events.push({
           id: `adm_${next.orderId}_pay_${nowMs}`,
           type: 'NEW PAYMENT RECEIVED',
           orderId: next.orderId,
           title: 'New Payment Received',
-          message: `Verified Razorpay payment received for ${next.orderId} (${next.serviceName})`,
+          message: `Payment received for ${next.orderId} (${next.serviceName})`,
           createdAtMs: nowMs,
           read: false,
         });
@@ -381,13 +392,13 @@ export function detectAdminOrderEvents(
     const prevPaymentStatus = prev.paymentStatus || 'PAYMENT VERIFICATION PENDING';
     const prevStatus = normalizeOrderStatus(prev.status);
 
-    if (prevPaymentStatus !== 'PAYMENT VERIFIED' && nextPaymentStatus === 'PAYMENT VERIFIED') {
+    if (!isPaymentSettled(prevPaymentStatus) && isPaymentSettled(nextPaymentStatus)) {
       events.push({
         id: `adm_${next.orderId}_pver_${nowMs}`,
         type: 'NEW PAYMENT RECEIVED',
         orderId: next.orderId,
         title: 'New Payment Received',
-        message: `Payment verified for ${next.orderId} (${next.customerName})`,
+        message: `Payment marked paid/verified for ${next.orderId} (${next.customerName})`,
         createdAtMs: nowMs,
         read: false,
       });
@@ -430,7 +441,8 @@ export function mapTrackingToCustomerNotificationType(
   if (status === 'Completed') return 'Order Completed';
   if (status === 'Processing') return 'Processing';
   if (status === 'In Progress') return 'In Progress';
-  if (paymentStatus === 'PAYMENT VERIFIED') return 'Payment Verified';
+  if (isPaymentSettled(paymentStatus)) return 'Payment Verified';
+  if (status === 'Confirmed') return 'Order Confirmed';
   if (status === 'Pending') return 'Order Pending';
   return null;
 }

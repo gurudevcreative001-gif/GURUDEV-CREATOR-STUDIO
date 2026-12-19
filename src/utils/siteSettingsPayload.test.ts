@@ -12,7 +12,9 @@ const ALLOWED_TOP_LEVEL_KEYS = new Set([
   'ownerProfilePhotoUrl',
   'mediaBackups',
   'whatsappNumber',
+  'whatsappCommunityEnabled',
   'whatsappCommunityUrl',
+  'whatsappCommunityMarqueeText',
   'instagramUrl',
   'contactEmail',
   'contactPhone',
@@ -23,15 +25,24 @@ const ALLOWED_TOP_LEVEL_KEYS = new Set([
   'razorpayEnabled',
   'razorpayKeyId',
   'razorpayMerchantName',
+  'codEnabled',
   'addFundsEnabled',
   'addFundsMinAmount',
   'addFundsMaxAmount',
   'discountPercent',
   'discountFlat',
   'discountLabel',
+  'discountStartDate',
+  'discountEndDate',
   'bannerTitle',
   'bannerSubtitle',
   'bannerImageUrl',
+  'homeBannerEnabled',
+  'homeBannerFit',
+  'homeBannerPosition',
+  'homeBannerHeading',
+  'homeBannerSubheading',
+  'homeBannerLinkUrl',
   'sliderImages',
   'galleryImages',
   'sectionPhotos',
@@ -189,7 +200,7 @@ test('buildSiteSettingsFirestorePayload heals blank/whitespace/oversized/ghost i
   assert.equal(payload.websiteDescription, DEFAULT_SITE_SETTINGS.websiteDescription);
   assert.equal(payload.bannerTitle, DEFAULT_SITE_SETTINGS.bannerTitle);
   assert.equal(payload.bannerSubtitle, DEFAULT_SITE_SETTINGS.bannerSubtitle);
-  assert.equal(payload.discountPercent, 90);
+  assert.equal(payload.discountPercent, 100);
   assert.equal(payload.discountFlat, 0);
   assert.equal(payload.ownerProfilePhotoUrl, '');
   assert.equal('ghostAdminBackdoor' in payload, false);
@@ -209,4 +220,14 @@ test('buildSiteSettingsFirestorePayload heals blank/whitespace/oversized/ghost i
   assert.equal(payload.categories[0].displayOrder, 100);
 
   assert.equal('unknownGhostMenu' in payload.menuVisibility, false);
+  assert.equal(payload.codEnabled, true);
+
+  const codOffPayload = buildSiteSettingsFirestorePayload({
+    codEnabled: false,
+    whatsappCommunityEnabled: false,
+    whatsappCommunityMarqueeText: '  Custom Festive Ticker  ',
+  });
+  assert.equal(codOffPayload.codEnabled, false);
+  assert.equal(codOffPayload.whatsappCommunityEnabled, false);
+  assert.equal(codOffPayload.whatsappCommunityMarqueeText, 'Custom Festive Ticker');
 });

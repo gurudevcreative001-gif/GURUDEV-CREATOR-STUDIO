@@ -194,13 +194,30 @@ export function validateDesignDetailsInput(input: DesignDetailsInput): OrderVali
   return errors;
 }
 
+export function isCodPaymentMethod(method: unknown): boolean {
+  return method === 'COD';
+}
+
+export function isPaymentSettled(status: unknown): boolean {
+  return status === 'PAYMENT VERIFIED' || status === 'Paid';
+}
+
+export function isPaymentPending(status: unknown): boolean {
+  return status === 'PAYMENT VERIFICATION PENDING' || status === 'Pending' || !status;
+}
+
+export function formatPaymentMethodLabel(method?: PaymentMethodOption | string): string {
+  if (method === 'COD') return 'Cash on Delivery (COD)';
+  return method || 'Scan & Pay QR';
+}
+
 /**
  * Validates customer order & payment inputs against blueprint constraints.
  */
 export function validateOrderInput(input: OrderFormInput): OrderValidationErrors {
   const errors = validateDesignDetailsInput(input);
 
-  if (input.paymentMethod !== 'Razorpay') {
+  if (input.paymentMethod !== 'Razorpay' && input.paymentMethod !== 'COD') {
     const trimmedRef = (input.paymentReference || '').trim();
     if (trimmedRef.length < 4 || trimmedRef.length > 80) {
       errors.paymentReference =
@@ -226,7 +243,7 @@ export function formatMaskedIndianMobile(mobile: string): string {
 }
 
 /**
- * Normalizes canonical and legacy Firestore order statuses onto the 5 active OrderStatus values.
+ * Normalizes canonical and legacy Firestore order statuses onto active OrderStatus values.
  */
 export function normalizeOrderStatus(rawStatus: unknown): OrderStatus {
   const value = typeof rawStatus === 'string' ? rawStatus.trim() : '';
@@ -237,6 +254,7 @@ export function normalizeOrderStatus(rawStatus: unknown): OrderStatus {
   }
   if (upper === 'PROCESSING' || upper === 'DESIGNING') return 'Processing';
   if (upper === 'IN PROGRESS' || upper === 'PAYMENT RECEIVED') return 'In Progress';
+  if (upper === 'CONFIRMED') return 'Confirmed';
   return 'Pending';
 }
 
@@ -245,6 +263,8 @@ export function getOrderProgressPercent(status: OrderStatus | string): number {
   switch (normalized) {
     case 'Pending':
       return 25;
+    case 'Confirmed':
+      return 35;
     case 'In Progress':
       return 50;
     case 'Processing':
@@ -340,7 +360,7 @@ export function getLiveOrderStepsState(
 
   return {
     currentStepIndex: idx,
-    friendlyLabel: LIVE_ORDER_STEPS[idx] || 'Pending',
+    friendlyLabel: status === 'Confirmed' ? 'Confirmed' : LIVE_ORDER_STEPS[idx] || 'Pending',
     isCancelled: false,
     steps: LIVE_ORDER_STEPS.map((label, stepIdx) => ({
       label,
@@ -360,10 +380,16 @@ export function formatWhatsAppMessage(payload: WhatsAppOrderPayload): string {
   const discount = Math.max(0, Math.round(payload.discountAmount ?? 0));
   const finalAmount = Math.max(0, Math.round(payload.finalAmount ?? basePrice));
   const paymentRef = (payload.paymentReference || '').trim() || 'Not provided';
-  const paymentStatus = payload.paymentStatus || 'PAYMENT VERIFICATION PENDING';
   const paymentMethod = payload.paymentMethod || 'Scan & Pay QR';
+  const paymentStatus =
+    payload.paymentStatus ||
+    (paymentMethod === 'COD' ? 'Pending' : 'PAYMENT VERIFICATION PENDING');
   const refLabel =
     paymentMethod === 'Razorpay' ? 'Razorpay Payment ID' : 'Payment Reference (UTR)';
+  const paymentDetailLine =
+    paymentMethod === 'COD'
+      ? 'Payment Mode: Cash on Delivery (Pay on Delivery)'
+      : `${refLabel}: ${paymentRef}`;
 
   const priceLine =
     finalAmount <= 0
@@ -381,7 +407,7 @@ export function formatWhatsAppMessage(payload: WhatsAppOrderPayload): string {
     `Selected Service: ${payload.serviceName}`,
     priceLine,
     `Payment Method: ${paymentMethod}`,
-    `${refLabel}: ${paymentRef}`,
+    paymentDetailLine,
     `Payment Status: ${paymentStatus}`,
     `Design Size: ${payload.designSize.trim()}`,
     `Language: ${payload.language}`,
@@ -409,6 +435,8 @@ export function getDeliveryStatusText(rawStatus: OrderStatus | string): string {
   switch (status) {
     case 'Pending':
       return 'Pending — Awaiting Studio Review';
+    case 'Confirmed':
+      return 'Confirmed — Cash on Delivery Order Confirmed';
     case 'In Progress':
       return 'In Progress — Designer Assigned & Working';
     case 'Processing':

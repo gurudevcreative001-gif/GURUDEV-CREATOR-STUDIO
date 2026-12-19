@@ -16,8 +16,13 @@ import {
   normalizeMediaBackupsMap,
   sanitizePersistedMediaUrl,
 } from '../utils/permanentMediaUtils.ts';
+import { normalizeDateString } from '../utils/pricing.ts';
 import { OFFICIAL_OWNER_EMAIL, OFFICIAL_OWNER_NAME } from '../utils/profileUtils.ts';
-import { resolveWhatsAppCommunityUrl } from '../utils/whatsappConfig.ts';
+import {
+  resolveWhatsAppCommunityEnabled,
+  resolveWhatsAppCommunityMarqueeText,
+  resolveWhatsAppCommunityUrl,
+} from '../utils/whatsappConfig.ts';
 
 export function normalizeSliderImages(raw: unknown): WebsiteSliderItem[] {
   if (!Array.isArray(raw)) return [];
@@ -133,12 +138,12 @@ export function buildSiteSettingsFirestorePayload(
 
   const rawDiscountPct = Number(settings.discountPercent);
   const discountPercent = Number.isFinite(rawDiscountPct)
-    ? Math.max(0, Math.min(90, rawDiscountPct))
+    ? Math.max(0, Math.min(100, Math.round(rawDiscountPct)))
     : 0;
 
   const rawDiscountFlat = Number(settings.discountFlat);
   const discountFlat = Number.isFinite(rawDiscountFlat)
-    ? Math.max(0, Math.min(100000, Math.round(rawDiscountFlat)))
+    ? Math.max(0, Math.round(rawDiscountFlat))
     : 0;
 
   return {
@@ -149,7 +154,11 @@ export function buildSiteSettingsFirestorePayload(
     ownerProfilePhotoUrl: sanitizePersistedMediaUrl(settings.ownerProfilePhotoUrl, 1000),
     mediaBackups: normalizeMediaBackupsMap(settings.mediaBackups),
     whatsappNumber,
+    whatsappCommunityEnabled: resolveWhatsAppCommunityEnabled(settings.whatsappCommunityEnabled),
     whatsappCommunityUrl: resolveWhatsAppCommunityUrl(settings.whatsappCommunityUrl),
+    whatsappCommunityMarqueeText: resolveWhatsAppCommunityMarqueeText(
+      settings.whatsappCommunityMarqueeText
+    ),
     instagramUrl: String(settings.instagramUrl || '').trim().slice(0, 300),
     contactEmail: String(settings.contactEmail || '').trim().slice(0, 120),
     contactPhone: String(settings.contactPhone || '').trim().slice(0, 100),
@@ -166,12 +175,24 @@ export function buildSiteSettingsFirestorePayload(
       String(settings.razorpayMerchantName || brandName || 'gurudev_designs')
         .trim()
         .slice(0, 100) || 'gurudev_designs',
+    codEnabled:
+      typeof settings.codEnabled === 'boolean'
+        ? settings.codEnabled
+        : Boolean(DEFAULT_SITE_SETTINGS.codEnabled ?? true),
     discountPercent,
     discountFlat,
     discountLabel: String(settings.discountLabel || '').trim().slice(0, 80),
+    discountStartDate: normalizeDateString(settings.discountStartDate),
+    discountEndDate: normalizeDateString(settings.discountEndDate),
     bannerTitle,
     bannerSubtitle,
     bannerImageUrl: sanitizePersistedMediaUrl(settings.bannerImageUrl, 1000),
+    homeBannerEnabled: settings.homeBannerEnabled !== false,
+    homeBannerFit: ['cover', 'contain'].includes(settings.homeBannerFit || '') ? settings.homeBannerFit : 'cover',
+    homeBannerPosition: ['center', 'top', 'bottom'].includes(settings.homeBannerPosition || '') ? settings.homeBannerPosition : 'center',
+    homeBannerHeading: String(settings.homeBannerHeading || '').trim().slice(0, 200),
+    homeBannerSubheading: String(settings.homeBannerSubheading || '').trim().slice(0, 400),
+    homeBannerLinkUrl: String(settings.homeBannerLinkUrl || '').trim().slice(0, 500),
     sliderImages: normalizeSliderImages(settings.sliderImages),
     galleryImages: normalizeGalleryImages(settings.galleryImages),
     sectionPhotos: normalizeSectionPhotos(settings.sectionPhotos),

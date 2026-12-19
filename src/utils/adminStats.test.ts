@@ -209,3 +209,33 @@ test('computeOrderAnalyticsSeries aggregates live orders and revenue by day and 
   assert.equal(yesterdayPoint.ordersCount, 2);
   assert.equal(yesterdayPoint.revenue, 300);
 });
+
+test('computeAdminOrderStats counts Confirmed COD orders and Paid vs Pending COD payments accurately', () => {
+  const stats = computeAdminOrderStats(
+    [
+      {
+        status: 'Confirmed',
+        paymentStatus: 'Pending',
+        mobile: '+91 98765 11111',
+        customerName: 'COD Pending Customer',
+        finalAmount: 350,
+      },
+      {
+        status: 'Confirmed',
+        paymentStatus: 'Paid',
+        mobile: '+91 98765 22222',
+        customerName: 'COD Paid Customer',
+        finalAmount: 450,
+      },
+    ],
+    [{ id: 'svc-1' }]
+  );
+
+  assert.equal(stats.totalOrders, 2);
+  assert.equal(stats.confirmedOrders, 2);
+  assert.equal(stats.paymentPending, 1);
+  assert.equal(stats.paymentVerified, 1);
+  assert.equal(stats.paidOrders, 1);
+  assert.equal(stats.totalRevenue, 800);
+});
+

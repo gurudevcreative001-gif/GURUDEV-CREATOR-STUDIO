@@ -1,4 +1,5 @@
 import type { AppView, MenuItemKey, MenuVisibility, ServiceCategory } from '../types/design';
+import { isValidAdminUid } from './adminAuth';
 import { isOfficialOwnerEmail } from './profileUtils';
 
 export interface MenuDefinition {
@@ -102,8 +103,12 @@ export const DRAWER_MENU_ITEMS: DrawerMenuItem[] = [
 
 export function shouldShowAdminDrawerItem(
   email: string | null | undefined,
-  emailVerified: boolean | undefined
+  emailVerified: boolean | undefined,
+  uid?: string | null
 ): boolean {
+  if (uid !== undefined && !isValidAdminUid(uid)) {
+    return false;
+  }
   return Boolean(emailVerified) && isOfficialOwnerEmail(email);
 }
 

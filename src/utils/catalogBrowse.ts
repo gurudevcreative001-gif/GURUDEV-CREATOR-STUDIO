@@ -1,5 +1,6 @@
 import type {
   CatalogBrowseMode,
+  DiscountRule,
   ServiceCategoryConfig,
   ServiceItem,
   SiteSettings,
@@ -8,7 +9,7 @@ import {
   filterActiveServicesForCategory,
   resolveServiceCategoryId,
 } from './categoryUtils';
-import { calculateServicePricing } from './pricing';
+import { calculateServicePricing, getTodayDateStringIST } from './pricing';
 
 function getUpdatedAtMs(value: unknown): number {
   if (!value) return 0;
@@ -38,7 +39,11 @@ export function filterServicesForCatalogMode(
   categoryId: string,
   categories: ServiceCategoryConfig[],
   searchQuery: string,
-  settings: Pick<SiteSettings, 'discountPercent' | 'discountFlat' | 'discountLabel'>
+  settings: Pick<
+    SiteSettings,
+    'discountPercent' | 'discountFlat' | 'discountLabel' | 'discountStartDate' | 'discountEndDate' | 'categories'
+  >,
+  discounts: DiscountRule[] = []
 ): ServiceItem[] {
   if (mode === 'category') {
     return filterActiveServicesForCategory(services, categoryId, categories, searchQuery);
@@ -64,14 +69,15 @@ export function filterServicesForCatalogMode(
   });
 
   if (mode === 'special-offers') {
+    const todayIST = getTodayDateStringIST();
     return activeServices
       .filter((s) => {
-        const pricing = calculateServicePricing(s, settings);
+        const pricing = calculateServicePricing(s, settings, todayIST, discounts);
         return pricing.isOfferActive || pricing.discountAmount > 0;
       })
       .sort((a, b) => {
-        const pA = calculateServicePricing(a, settings).discountPercentage;
-        const pB = calculateServicePricing(b, settings).discountPercentage;
+        const pA = calculateServicePricing(a, settings, todayIST, discounts).discountPercentage;
+        const pB = calculateServicePricing(b, settings, todayIST, discounts).discountPercentage;
         if (pB !== pA) return pB - pA;
         return (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
       });

@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { onAuthStateChanged, signOut, type User as FirebaseUser } from 'firebase/auth';
 import {
-  Bell,
   Check,
   ChevronRight,
+  ExternalLink,
   FileText,
   Globe,
   HelpCircle,
@@ -19,9 +19,16 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { auth } from '../lib/firebase';
-import type { AppView, ServiceCategory, SiteSettings, UiLanguage } from '../types/design';
+import type {
+  AppView,
+  DynamicMenuItem,
+  ServiceCategory,
+  SiteSettings,
+  UiLanguage,
+} from '../types/design';
 import { UI_LANGUAGES } from '../types/design';
 import { resolveAssetUrl, resolveAssetUrlWithFallback } from '../utils/assetUrl';
+import { getCustomerVisibleDynamicMenuItems } from '../utils/dynamicMenuUtils';
 import {
   BOTTOM_NAV_ITEMS,
   getVisibleDrawerMenuItems,
@@ -33,6 +40,7 @@ import {
   loadCustomerLocalProfile,
   resolveOfficialOwnerProfile,
 } from '../utils/profileUtils';
+import { DynamicMenuIcon } from './DynamicMenuIcon';
 import { SafeImage } from './SafeImage';
 
 const DEFAULT_HEADER_LOGO = '/assets/aistudio/gurudev_20261125_095441_0000_824c6cf7.png';
@@ -40,7 +48,9 @@ const DEFAULT_HEADER_LOGO = '/assets/aistudio/gurudev_20261125_095441_0000_824c6
 interface HeaderProps {
   activeView: AppView;
   settings: SiteSettings;
+  dynamicMenuItems?: DynamicMenuItem[];
   unreadNotificationCount?: number;
+  activeOffersCount?: number;
   drawerOpen?: boolean;
   onDrawerOpenChange?: (open: boolean) => void;
   logoutConfirmOpen?: boolean;
@@ -48,18 +58,18 @@ interface HeaderProps {
   onNavigate: (view: AppView) => void;
   onSelectMenuDestination: (view: AppView, category?: ServiceCategory | 'ALL') => void;
   onOpenNotifications?: () => void;
+  onOpenOffers?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   activeView,
   settings,
-  unreadNotificationCount = 0,
+  dynamicMenuItems = [],
   drawerOpen: controlledDrawerOpen,
   onDrawerOpenChange,
   logoutConfirmOpen: controlledLogoutConfirmOpen,
   onLogoutConfirmOpenChange,
   onNavigate,
-  onOpenNotifications,
 }) => {
   const { language, setLanguage, t } = useLanguage();
   const [internalDrawerOpen, setInternalDrawerOpen] = useState(false);
@@ -137,9 +147,11 @@ export const Header: React.FC<HeaderProps> = ({
 
   const isOwnerSignedIn = shouldShowAdminDrawerItem(
     firebaseUser?.email,
-    firebaseUser?.emailVerified
+    firebaseUser?.emailVerified,
+    firebaseUser?.uid ?? null
   );
   const visibleDrawerItems = getVisibleDrawerMenuItems(isOwnerSignedIn);
+  const visibleDynamicMenuItems = getCustomerVisibleDynamicMenuItems(dynamicMenuItems);
   const ownerProfile = resolveOfficialOwnerProfile(settings.ownerProfilePhotoUrl);
 
   const drawerProfileName = isOwnerSignedIn
@@ -213,17 +225,15 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <>
-      {/* Dark Navy Top App Header */}
-      <header className="sticky top-0 z-40 pt-[env(safe-area-inset-top)] bg-[#121B30]/95 backdrop-blur-md border-b border-[#4975B9]/40 shadow-[0_4px_20px_rgba(18,27,48,0.35)] text-white">
+      {/* Dark Navy Blue Top App Header */}
+      <header className="gd-locked-top-header sticky top-0 z-40 pt-[env(safe-area-inset-top)] backdrop-blur-md text-white">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-15 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
-
-
             <button
               type="button"
               data-testid="header-brand-btn"
               onClick={() => onNavigate('home')}
-              className="flex items-center gap-2 text-left min-w-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#ACC0ED] rounded-xl"
+              className="flex items-center gap-2 text-left min-w-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-white rounded-xl"
             >
               <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-white border border-[#ACC0ED]/70 p-0.5 flex items-center justify-center shrink-0 shadow-xs overflow-hidden gd-icon-blink-glow">
                 {(() => {
@@ -231,11 +241,16 @@ export const Header: React.FC<HeaderProps> = ({
                     settings.logoUrl === '/icons/icon-192.png'
                       ? DEFAULT_HEADER_LOGO
                       : (settings.logoUrl || '').trim();
+                  const rawBrand = settings.brandName?.trim();
+                  const headerBrandLabel =
+                    !rawBrand || rawBrand.toLowerCase() === 'gurudev_designs'
+                      ? 'GURUDEV STUDIO'
+                      : rawBrand;
                   return (
                     <SafeImage
                       src={cleanLogo}
-                      fallbackSrc={cleanLogo}
-                      alt="gurudevstudio.official"
+                      fallbackSrc={DEFAULT_HEADER_LOGO}
+                      alt={headerBrandLabel}
                       className="w-full h-full object-contain rounded-lg"
                       fallbackLabel="GD"
                       eager
@@ -244,8 +259,11 @@ export const Header: React.FC<HeaderProps> = ({
                 })()}
               </div>
               <div className="min-w-0">
-                <span className="block font-display font-extrabold text-[13px] sm:text-[15px] tracking-tight text-white whitespace-nowrap">
-                  gurudevstudio.official
+                <span className="block font-display font-extrabold text-[14px] sm:text-[16px] leading-tight tracking-tight text-white truncate">
+                  {!settings.brandName?.trim() ||
+                  settings.brandName.trim().toLowerCase() === 'gurudev_designs'
+                    ? 'GURUDEV STUDIO'
+                    : settings.brandName.trim()}
                 </span>
                 <span className="hidden sm:block text-[10px] font-semibold text-[#ACC0ED] truncate">
                   {settings.bannerSubtitle || 'Creative Design & Video Studio'}
@@ -254,10 +272,10 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </div>
 
-          {/* Desktop Inline Navigation Links */}
+          {/* Desktop Navigation Links (Mobile uses Fixed Bottom Nav Bar) */}
           <nav
             aria-label="Desktop Navigation"
-            className="hidden md:flex items-center gap-1 px-1.5 py-1 rounded-2xl bg-[#4975B9]/20 border border-[#4975B9]/40"
+            className="hidden md:flex items-center gap-1 px-1.5 py-1 rounded-2xl bg-white/10 border border-white/25"
           >
             {BOTTOM_NAV_ITEMS.map((navItem) => {
               const active = isBottomTabActive(navItem.view);
@@ -270,7 +288,7 @@ export const Header: React.FC<HeaderProps> = ({
                   aria-current={active ? 'page' : undefined}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                     active
-                      ? 'bg-[#4975B9] text-white shadow-[0_2px_10px_rgba(73,117,185,0.45)]'
+                      ? 'bg-white/25 text-white shadow-[0_2px_10px_rgba(255,255,255,0.2)]'
                       : 'text-[#ACC0ED] hover:text-white hover:bg-white/10'
                   }`}
                 >
@@ -284,50 +302,28 @@ export const Header: React.FC<HeaderProps> = ({
               type="button"
               data-testid="desktop-nav-create-order"
               onClick={() => onNavigate('home')}
-              aria-current={activeView === 'home' ? 'page' : undefined}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-extrabold bg-[#4975B9] hover:bg-[#3A63A4] text-white shadow-[0_3px_12px_rgba(73,117,185,0.5)] border border-[#ACC0ED]/40 transition-all cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-extrabold bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#1D4ED8] hover:brightness-110 text-white shadow-[0_3px_14px_rgba(37,99,235,0.5)] border border-[#93C5FD]/60 transition-all cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-4 h-4" aria-hidden="true" />
               <span>{t.navCreateOrder}</span>
             </button>
-          </nav>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Notification Bell Icon with Unread Badge */}
             <button
               type="button"
-              data-testid="header-notification-bell"
-              onClick={onOpenNotifications}
-              aria-label={
-                unreadNotificationCount > 0
-                  ? `Notifications (${unreadNotificationCount} unread)`
-                  : 'Studio Notifications'
-              }
-              className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-xl text-white bg-[#4975B9]/35 hover:bg-[#4975B9] border border-[#4975B9]/60 hover:border-[#ACC0ED] inline-flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#ACC0ED]"
+              data-testid="desktop-nav-menu"
+              onClick={() => setDrawerOpen(true)}
+              aria-expanded={drawerOpen}
+              aria-controls="site-slide-menu"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                drawerOpen
+                  ? 'bg-white/25 text-white shadow-[0_2px_10px_rgba(255,255,255,0.2)]'
+                  : 'text-[#ACC0ED] hover:text-white hover:bg-white/10'
+              }`}
             >
-              <Bell className="w-[18px] h-[18px] sm:w-5 sm:h-5 text-white gd-svg-blink-glow" aria-hidden="true" />
-              {unreadNotificationCount > 0 && (
-                <span
-                  data-testid="header-notification-badge"
-                  className="absolute -top-1 -right-1 min-w-[17px] h-[17px] px-1 bg-[#41D181] text-[#000000] font-extrabold text-[10px] rounded-full flex items-center justify-center border-2 border-[#121B30] shadow-xs"
-                >
-                  {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
-                </span>
-              )}
+              <Menu className="w-4 h-4" aria-hidden="true" />
+              <span>{t.navMenu}</span>
             </button>
-
-            <a
-              href={directWaUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="header-whatsapp-support-btn"
-              aria-label={t.supportCta}
-              className="h-9 sm:h-10 px-2.5 sm:px-3 rounded-xl bg-[#41D181] hover:bg-[#34C273] active:scale-95 text-[11px] sm:text-xs font-extrabold text-[#000000] inline-flex items-center gap-1 sm:gap-1.5 whitespace-nowrap shadow-[0_4px_14px_rgba(65,209,129,0.35)] transition-all duration-150"
-            >
-              <MessageCircle className="w-4 h-4 gd-svg-blink-glow" aria-hidden="true" />
-              <span className="hidden xs:inline sm:inline">{t.supportCta}</span>
-            </a>
-          </div>
+          </nav>
         </div>
       </header>
 
@@ -340,7 +336,7 @@ export const Header: React.FC<HeaderProps> = ({
         }`}
       />
 
-      {/* Left Sliding Light Drawer Menu */}
+      {/* Left Sliding Premium iOS-Style Drawer Menu */}
       <aside
         id="site-slide-menu"
         data-testid="left-slide-drawer"
@@ -348,17 +344,17 @@ export const Header: React.FC<HeaderProps> = ({
         aria-modal="true"
         aria-label="Website Menu"
         aria-hidden={!drawerOpen}
-        className={`fixed top-0 left-0 bottom-0 z-50 w-80 max-w-[86vw] bg-white border-r border-[#4975B9]/35 shadow-[12px_0_40px_rgba(18,27,48,0.28)] flex flex-col transition-[transform,visibility] duration-200 ease-out ${
+        className={`fixed top-0 left-0 bottom-0 z-50 w-[336px] max-w-[88vw] bg-[#F4F7FD] border-r border-[#4975B9]/30 shadow-[16px_0_48px_rgba(18,27,48,0.3)] flex flex-col transition-[transform,visibility] duration-200 ease-out ${
           drawerOpen
             ? 'translate-x-0 visible pointer-events-auto'
             : '-translate-x-full invisible pointer-events-none'
         }`}
       >
         {/* Drawer Header: Menu Heading + Close (X) Button */}
-        <div className="px-4 py-4 border-b border-[#4975B9]/40 flex items-center justify-between gap-3 bg-[#121B30] text-white">
+        <div className="px-4 py-4 border-b border-[#4975B9]/35 flex items-center justify-between gap-3 bg-[#121B30] text-white">
           <div className="flex items-center gap-2.5">
             <span className="w-2 h-6 rounded-full bg-[#41D181]" aria-hidden="true" />
-            <h2 className="font-display font-extrabold text-lg text-white">
+            <h2 className="font-display font-extrabold text-lg text-white tracking-tight">
               {t.drawerTitle}
             </h2>
           </div>
@@ -368,14 +364,18 @@ export const Header: React.FC<HeaderProps> = ({
             data-testid="drawer-close-btn"
             onClick={() => setDrawerOpen(false)}
             aria-label="Close menu"
-            className="w-10 h-10 rounded-full bg-[#4975B9] hover:bg-[#3A63A4] active:scale-95 text-white inline-flex items-center justify-center shadow-[0_4px_14px_rgba(73,117,185,0.3)] cursor-pointer transition-all"
+            className="w-9 h-9 rounded-full bg-[#4975B9] hover:bg-[#3A63A4] active:scale-95 text-white inline-flex items-center justify-center shadow-[0_4px_14px_rgba(73,117,185,0.35)] cursor-pointer transition-all"
           >
-            <X className="w-6 h-6" aria-hidden="true" />
+            <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Drawer Top Profile Card */}
-        <div className="px-4 pt-4 pb-2">
+        {/* Scrollable iOS-Style Grouped Content */}
+        <nav
+          aria-label="Slide-in Navigation Menu"
+          className="flex-1 overflow-y-auto px-4 py-4 space-y-4"
+        >
+          {/* Profile Card */}
           <button
             type="button"
             data-testid="drawer-profile-card"
@@ -383,10 +383,10 @@ export const Header: React.FC<HeaderProps> = ({
               closeDrawerUncontrolledOnly();
               onNavigate('profile');
             }}
-            className="w-full p-3.5 rounded-2xl bg-[#ACC0ED]/30 border border-[#4975B9]/35 hover:border-[#4975B9] flex items-center justify-between gap-3 text-left transition-all cursor-pointer group shadow-xs"
+            className="w-full p-3.5 rounded-2xl bg-white border border-[#4975B9]/20 hover:border-[#4975B9]/55 flex items-center justify-between gap-3 text-left transition-all active:scale-[0.98] cursor-pointer group shadow-[0_4px_14px_rgba(18,27,48,0.05)]"
           >
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-12 h-12 rounded-2xl bg-white border-2 border-[#4975B9]/60 overflow-hidden flex items-center justify-center shrink-0 shadow-xs">
+              <div className="w-12 h-12 rounded-2xl bg-[#F4F7FD] border-2 border-[#4975B9]/50 overflow-hidden flex items-center justify-center shrink-0 shadow-xs">
                 {drawerProfilePhoto && !drawerPhotoFailed ? (
                   <img
                     src={drawerProfilePhoto}
@@ -401,7 +401,7 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <p className="font-display font-extrabold text-sm text-[#000000] truncate">
+                  <p className="font-display font-extrabold text-sm text-[#121B30] truncate">
                     {drawerProfileName}
                   </p>
                   {isOwnerSignedIn && (
@@ -418,145 +418,255 @@ export const Header: React.FC<HeaderProps> = ({
               aria-hidden="true"
             />
           </button>
-        </div>
 
-        {/* Drawer Menu Options */}
-        <nav
-          aria-label="Slide-in Navigation Menu"
-          className="flex-1 overflow-y-auto px-4 py-2 space-y-1.5"
-        >
-          {visibleDrawerItems.map((item) => {
-            if (item.id === 'language') {
-              return (
-                <div
-                  key={item.id}
-                  className="rounded-2xl border border-[#4975B9]/30 bg-white overflow-hidden shadow-xs"
-                >
-                  <button
-                    type="button"
-                    data-testid="drawer-item-language"
-                    onClick={() => setLanguageMenuOpen((prev) => !prev)}
-                    className="w-full min-h-[46px] px-3.5 py-2.5 flex items-center justify-between text-left text-sm font-semibold text-[#000000] hover:bg-[#ACC0ED]/25 transition-colors cursor-pointer"
-                  >
-                    <span className="flex items-center gap-3">
-                      <span className="w-10 h-10 rounded-xl bg-[#ACC0ED]/40 border border-[#4975B9]/30 text-[#4975B9] inline-flex items-center justify-center shrink-0 gd-icon-blink-glow">
-                        <Globe className="w-5 h-5" aria-hidden="true" />
-                      </span>
-                      <span>{t.drawerChangeLanguage}</span>
-                    </span>
-                    <span className="px-2 py-0.5 rounded-lg bg-[#ACC0ED]/45 border border-[#4975B9]/30 text-[#000000] text-[11px] font-bold">
-                      {language}
-                    </span>
-                  </button>
-
-                  {languageMenuOpen && (
-                    <div
-                      data-testid="drawer-language-options"
-                      className="px-3 pb-3 pt-1 flex items-center gap-1.5 bg-[#ACC0ED]/20 border-t border-[#4975B9]/25"
+          {/* Group 1: Primary Navigation (Home, Admin Panel) */}
+          <div className="space-y-1.5">
+            <p className="px-2 text-[10px] font-extrabold uppercase tracking-wider text-[#4975B9]">
+              Studio Navigation
+            </p>
+            <div className="rounded-2xl bg-white border border-[#4975B9]/20 divide-y divide-[#4975B9]/12 overflow-hidden shadow-[0_4px_14px_rgba(18,27,48,0.04)]">
+              {visibleDrawerItems
+                .filter((item) => item.id === 'home' || item.id === 'admin')
+                .map((item) => {
+                  const icon =
+                    item.id === 'home' ? (
+                      <Home className="w-[18px] h-[18px]" aria-hidden="true" />
+                    ) : (
+                      <ShieldCheck className="w-[18px] h-[18px]" aria-hidden="true" />
+                    );
+                  const isSelected = Boolean(item.view && activeView === item.view);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`drawer-item-${item.id}`}
+                      onClick={() => {
+                        closeDrawerUncontrolledOnly();
+                        if (item.view) {
+                          onNavigate(item.view);
+                        } else {
+                          setDrawerOpen(false);
+                        }
+                      }}
+                      aria-current={isSelected ? 'page' : undefined}
+                      className={`w-full min-h-[50px] px-3.5 py-2.5 flex items-center justify-between text-left text-sm transition-all active:scale-[0.99] cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#4975B9] text-white font-bold'
+                          : 'text-[#121B30] font-semibold hover:bg-[#ACC0ED]/20'
+                      }`}
                     >
-                      {UI_LANGUAGES.map((langOption) => {
-                        const active = language === langOption;
-                        return (
-                          <button
-                            key={langOption}
-                            type="button"
-                            data-testid={`lang-option-${langOption.toLowerCase()}`}
-                            onClick={() => handleLanguageSelect(langOption)}
-                            className={`flex-1 py-1.5 px-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1 transition-all active:scale-95 cursor-pointer ${
-                              active
-                                ? 'bg-[#4975B9] text-white shadow-xs'
-                                : 'bg-white border border-[#4975B9]/35 text-[#000000] hover:border-[#4975B9]'
-                            }`}
+                      <span className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`w-9 h-9 rounded-xl inline-flex items-center justify-center shrink-0 ${
+                            isSelected
+                              ? 'bg-white/20 text-white'
+                              : item.id === 'admin'
+                                ? 'bg-[#121B30] text-white'
+                                : 'bg-[#ACC0ED]/40 border border-[#4975B9]/25 text-[#4975B9]'
+                          }`}
+                        >
+                          {icon}
+                        </span>
+                        <span className="truncate">{t[item.labelKey]}</span>
+                      </span>
+                      <ChevronRight
+                        className={`w-4 h-4 shrink-0 ${isSelected ? 'text-white' : 'text-[#4975B9]/70'}`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+
+          {/* Group 2: Dynamic Menu Links (Admin-Managed from Firebase) */}
+          {visibleDynamicMenuItems.length > 0 && (
+            <div className="space-y-1.5" data-testid="drawer-dynamic-links-group">
+              <p className="px-2 text-[10px] font-extrabold uppercase tracking-wider text-[#4975B9]">
+                Quick Links &amp; Social
+              </p>
+              <div className="rounded-2xl bg-white border border-[#4975B9]/20 divide-y divide-[#4975B9]/12 overflow-hidden shadow-[0_4px_14px_rgba(18,27,48,0.04)]">
+                {visibleDynamicMenuItems.map((dynItem) => {
+                  const isExternal = dynItem.openInNewTab !== false || /^https?:\/\//i.test(dynItem.url);
+                  return (
+                    <a
+                      key={dynItem.id}
+                      href={dynItem.url}
+                      target={dynItem.openInNewTab !== false ? '_blank' : undefined}
+                      rel={dynItem.openInNewTab !== false ? 'noopener noreferrer' : undefined}
+                      data-testid={`drawer-dynamic-item-${dynItem.id}`}
+                      onClick={() => {
+                        closeDrawerUncontrolledOnly();
+                        setDrawerOpen(false);
+                      }}
+                      className="w-full min-h-[50px] px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left text-sm text-[#121B30] font-semibold hover:bg-[#ACC0ED]/20 active:scale-[0.99] transition-all"
+                    >
+                      <span className="flex items-center gap-3 min-w-0">
+                        <DynamicMenuIcon
+                          title={dynItem.title}
+                          linkType={dynItem.linkType}
+                          iconType={dynItem.iconType}
+                          iconKey={dynItem.iconKey}
+                          customIconUrl={dynItem.customIconUrl}
+                          size="sm"
+                        />
+                        <span className="min-w-0">
+                          <span className="block text-[13.5px] font-bold text-[#121B30] truncate">
+                            {dynItem.title}
+                          </span>
+                          {dynItem.subtitle && (
+                            <span className="block text-[11px] text-[#4975B9] font-medium truncate">
+                              {dynItem.subtitle}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      {isExternal ? (
+                        <ExternalLink className="w-4 h-4 text-[#4975B9]/75 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <ChevronRight className="w-4 h-4 text-[#4975B9]/75 shrink-0" aria-hidden="true" />
+                      )}
+                    </a>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Group 3: Preferences & Support (Change Language, Help & Support, Terms & Conditions) */}
+          <div className="space-y-1.5">
+            <p className="px-2 text-[10px] font-extrabold uppercase tracking-wider text-[#4975B9]">
+              Preferences &amp; Help
+            </p>
+            <div className="rounded-2xl bg-white border border-[#4975B9]/20 divide-y divide-[#4975B9]/12 overflow-hidden shadow-[0_4px_14px_rgba(18,27,48,0.04)]">
+              {visibleDrawerItems
+                .filter((item) => item.id === 'language' || item.id === 'support' || item.id === 'terms')
+                .map((item) => {
+                  if (item.id === 'language') {
+                    return (
+                      <div key={item.id}>
+                        <button
+                          type="button"
+                          data-testid="drawer-item-language"
+                          onClick={() => setLanguageMenuOpen((prev) => !prev)}
+                          className="w-full min-h-[50px] px-3.5 py-2.5 flex items-center justify-between text-left text-sm font-semibold text-[#121B30] hover:bg-[#ACC0ED]/20 transition-colors cursor-pointer"
+                        >
+                          <span className="flex items-center gap-3">
+                            <span className="w-9 h-9 rounded-xl bg-[#ACC0ED]/40 border border-[#4975B9]/25 text-[#4975B9] inline-flex items-center justify-center shrink-0">
+                              <Globe className="w-[18px] h-[18px]" aria-hidden="true" />
+                            </span>
+                            <span>{t.drawerChangeLanguage}</span>
+                          </span>
+                          <span className="px-2.5 py-0.5 rounded-lg bg-[#F4F7FD] border border-[#4975B9]/25 text-[#121B30] text-[11px] font-bold">
+                            {language}
+                          </span>
+                        </button>
+
+                        {languageMenuOpen && (
+                          <div
+                            data-testid="drawer-language-options"
+                            className="px-3 pb-3 pt-2 flex items-center gap-1.5 bg-[#F4F7FD] border-t border-[#4975B9]/15"
                           >
-                            {active && <Check className="w-3 h-3" aria-hidden="true" />}
-                            <span>{langOption}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            }
-
-            if (item.id === 'logout') {
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-testid="drawer-item-logout"
-                  onClick={() => setLogoutConfirmOpen(true)}
-                  className="w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl flex items-center gap-3 text-left text-sm font-bold text-rose-700 bg-white hover:bg-rose-50 border border-rose-200 transition-colors cursor-pointer mt-2"
-                >
-                  <span className="w-10 h-10 rounded-xl bg-rose-100 text-rose-700 inline-flex items-center justify-center shrink-0">
-                    <LogOut className="w-5 h-5" aria-hidden="true" />
-                  </span>
-                  <span>{t.drawerLogOut}</span>
-                </button>
-              );
-            }
-
-            const icon =
-              item.id === 'home' ? (
-                <Home className="w-5 h-5" aria-hidden="true" />
-              ) : item.id === 'admin' ? (
-                <ShieldCheck className="w-5 h-5" aria-hidden="true" />
-              ) : item.id === 'support' ? (
-                <HelpCircle className="w-5 h-5" aria-hidden="true" />
-              ) : (
-                <FileText className="w-5 h-5" aria-hidden="true" />
-              );
-
-            const isSelected = Boolean(item.view && activeView === item.view);
-
-            return (
-              <button
-                key={item.id}
-                type="button"
-                data-testid={`drawer-item-${item.id}`}
-                onClick={() => {
-                  closeDrawerUncontrolledOnly();
-                  if (item.view) {
-                    onNavigate(item.view);
-                  } else {
-                    setDrawerOpen(false);
+                            {UI_LANGUAGES.map((langOption) => {
+                              const active = language === langOption;
+                              return (
+                                <button
+                                  key={langOption}
+                                  type="button"
+                                  data-testid={`lang-option-${langOption.toLowerCase()}`}
+                                  onClick={() => handleLanguageSelect(langOption)}
+                                  className={`flex-1 py-1.5 px-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1 transition-all active:scale-95 cursor-pointer ${
+                                    active
+                                      ? 'bg-[#4975B9] text-white shadow-xs'
+                                      : 'bg-white border border-[#4975B9]/30 text-[#121B30] hover:border-[#4975B9]'
+                                  }`}
+                                >
+                                  {active && <Check className="w-3 h-3" aria-hidden="true" />}
+                                  <span>{langOption}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
                   }
-                }}
-                aria-current={isSelected ? 'page' : undefined}
-                className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-2xl flex items-center justify-between text-left text-sm transition-all active:scale-[0.98] cursor-pointer shadow-xs ${
-                  isSelected
-                    ? 'bg-[#4975B9] text-white font-bold shadow-[0_4px_14px_rgba(73,117,185,0.3)]'
-                    : 'bg-white border border-[#4975B9]/30 text-[#000000] font-semibold hover:bg-[#ACC0ED]/25 hover:border-[#4975B9]'
-                }`}
+
+                  const icon =
+                    item.id === 'support' ? (
+                      <HelpCircle className="w-[18px] h-[18px]" aria-hidden="true" />
+                    ) : (
+                      <FileText className="w-[18px] h-[18px]" aria-hidden="true" />
+                    );
+                  const isSelected = Boolean(item.view && activeView === item.view);
+
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`drawer-item-${item.id}`}
+                      onClick={() => {
+                        closeDrawerUncontrolledOnly();
+                        if (item.view) {
+                          onNavigate(item.view);
+                        } else {
+                          setDrawerOpen(false);
+                        }
+                      }}
+                      aria-current={isSelected ? 'page' : undefined}
+                      className={`w-full min-h-[50px] px-3.5 py-2.5 flex items-center justify-between text-left text-sm transition-all active:scale-[0.99] cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#4975B9] text-white font-bold'
+                          : 'text-[#121B30] font-semibold hover:bg-[#ACC0ED]/20'
+                      }`}
+                    >
+                      <span className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`w-9 h-9 rounded-xl inline-flex items-center justify-center shrink-0 ${
+                            isSelected
+                              ? 'bg-white/20 text-white'
+                              : 'bg-[#ACC0ED]/40 border border-[#4975B9]/25 text-[#4975B9]'
+                          }`}
+                        >
+                          {icon}
+                        </span>
+                        <span className="truncate">{t[item.labelKey]}</span>
+                      </span>
+                      <ChevronRight
+                        className={`w-4 h-4 shrink-0 ${isSelected ? 'text-white' : 'text-[#4975B9]/70'}`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+
+          {/* Group 4: Log Out */}
+          {visibleDrawerItems.some((item) => item.id === 'logout') && (
+            <div className="rounded-2xl bg-white border border-rose-200 overflow-hidden shadow-[0_4px_14px_rgba(18,27,48,0.04)]">
+              <button
+                type="button"
+                data-testid="drawer-item-logout"
+                onClick={() => setLogoutConfirmOpen(true)}
+                className="w-full min-h-[50px] px-3.5 py-2.5 flex items-center gap-3 text-left text-sm font-bold text-rose-700 hover:bg-rose-50 active:scale-[0.99] transition-all cursor-pointer"
               >
-                <span className="flex items-center gap-3 min-w-0">
-                  <span
-                    className={`w-10 h-10 rounded-xl inline-flex items-center justify-center shrink-0 gd-icon-blink-glow ${
-                      isSelected
-                        ? 'bg-white/20 text-white'
-                        : 'bg-[#ACC0ED]/40 border border-[#4975B9]/30 text-[#4975B9]'
-                    }`}
-                  >
-                    {icon}
-                  </span>
-                  <span className="truncate">{t[item.labelKey]}</span>
+                <span className="w-9 h-9 rounded-xl bg-rose-100 text-rose-700 inline-flex items-center justify-center shrink-0">
+                  <LogOut className="w-[18px] h-[18px]" aria-hidden="true" />
                 </span>
-                <ChevronRight
-                  className={`w-5 h-5 shrink-0 ${isSelected ? 'text-white' : 'text-[#4975B9]'}`}
-                  aria-hidden="true"
-                />
+                <span>{t.drawerLogOut}</span>
               </button>
-            );
-          })}
+            </div>
+          )}
         </nav>
 
         {/* Drawer Bottom Actions */}
-        <div className="px-4 py-3.5 border-t border-[#4975B9]/30 bg-[#ACC0ED]/25 space-y-2">
+        <div className="px-4 py-3.5 border-t border-[#4975B9]/25 bg-white">
           <a
             href={directWaUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#41D181] hover:bg-[#34C273] active:scale-[0.98] text-[#000000] font-extrabold text-xs flex items-center justify-center gap-2 transition-all shadow-[0_4px_14px_rgba(65,209,129,0.3)]"
+            className="w-full min-h-[44px] px-3.5 rounded-2xl bg-[#41D181] hover:bg-[#34C273] active:scale-[0.98] text-[#000000] font-extrabold text-xs flex items-center justify-center gap-2 transition-all shadow-[0_4px_14px_rgba(65,209,129,0.3)]"
           >
             <MessageCircle className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />
             <span>WhatsApp: +{settings.whatsappNumber || '916353894486'}</span>
@@ -606,30 +716,26 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       )}
 
-      {/* Fixed Mobile Bottom Navigation Bar: My Orders | + Create Order | Menu */}
+      {/* Fixed Mobile Bottom Navigation Bar: My Orders | + Create Order | Menu (White Buttons, Icons & Text) */}
       <nav
         aria-label="Bottom Navigation"
         data-testid="bottom-navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#121B30]/95 backdrop-blur-xl border-t border-[#4975B9]/50 shadow-[0_-6px_26px_rgba(18,27,48,0.42)] pb-[env(safe-area-inset-bottom)]"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#121B30]/95 backdrop-blur-xl border-t border-white/25 shadow-[0_-6px_26px_rgba(18,27,48,0.42)] pb-[env(safe-area-inset-bottom)]"
       >
-        <div className="max-w-lg mx-auto h-[68px] px-3 grid grid-cols-3 items-center gap-2">
+        <div className="max-w-lg mx-auto h-[64px] px-3 grid grid-cols-3 items-center gap-2">
           {/* 1. My Orders */}
           <button
             type="button"
             data-testid="nav-my-orders"
             onClick={() => onNavigate('my-orders')}
             aria-current={activeView === 'my-orders' || activeView === 'confirm' ? 'page' : undefined}
-            className={`flex flex-col items-center justify-center min-h-[50px] h-[54px] rounded-2xl transition-all duration-200 active:scale-95 cursor-pointer select-none ${
-              activeView === 'my-orders' || activeView === 'confirm'
-                ? 'bg-[#4975B9]/30 text-white border border-[#ACC0ED]/40'
-                : 'text-[#ACC0ED] hover:text-white hover:bg-white/10'
-            }`}
+            className="gd-locked-bottom-nav-btn flex flex-col items-center justify-center min-h-[48px] h-[52px] rounded-2xl text-white hover:bg-white/10 transition-all duration-200 active:scale-95 cursor-pointer select-none"
           >
-            <History className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />
+            <History className="w-5 h-5 text-white" aria-hidden="true" />
             <span
-              className={`text-[11px] leading-none mt-1 whitespace-nowrap truncate max-w-full px-1 ${
+              className={`text-[11px] leading-none mt-1 whitespace-nowrap truncate max-w-full px-1 text-white ${
                 activeView === 'my-orders' || activeView === 'confirm'
-                  ? 'font-extrabold text-white'
+                  ? 'font-extrabold'
                   : 'font-semibold'
               }`}
             >
@@ -637,17 +743,17 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
           </button>
 
-          {/* 2. + Create Order (Center Highlighted Blue CTA Button) */}
+          {/* 2. + Create Order (Prominent Blue Gradient CTA -> Opens Website Home Screen) */}
           <button
             type="button"
             data-testid="nav-create-order"
             onClick={() => onNavigate('home')}
             aria-current={activeView === 'home' ? 'page' : undefined}
-            className="flex flex-col items-center justify-center -mt-3 h-[56px] rounded-2xl bg-[#4975B9] hover:bg-[#3A63A4] text-white border border-[#ACC0ED]/50 shadow-[0_8px_22px_rgba(73,117,185,0.58)] transition-all duration-200 active:scale-95 cursor-pointer select-none px-2"
+            className="gd-locked-bottom-nav-cta flex flex-col items-center justify-center -mt-3 h-[56px] rounded-2xl text-white transition-all duration-200 active:scale-95 cursor-pointer select-none px-2"
           >
-            <span className="inline-flex items-center gap-1 font-display font-extrabold text-xs whitespace-nowrap">
-              <Plus className="w-4 h-4 stroke-[2.75]" aria-hidden="true" />
-              <span>{t.navCreateOrder}</span>
+            <span className="inline-flex items-center gap-1 font-display font-extrabold text-xs whitespace-nowrap text-white">
+              <Plus className="w-4 h-4 stroke-[2.75] text-white" aria-hidden="true" />
+              <span className="text-white">{t.navCreateOrder}</span>
             </span>
           </button>
 
@@ -658,14 +764,14 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => setDrawerOpen(true)}
             aria-expanded={drawerOpen}
             aria-controls="site-slide-menu"
-            className={`flex flex-col items-center justify-center min-h-[50px] h-[54px] rounded-2xl transition-all duration-200 active:scale-95 cursor-pointer select-none ${
-              drawerOpen
-                ? 'bg-[#4975B9]/30 text-white border border-[#ACC0ED]/40'
-                : 'text-[#ACC0ED] hover:text-white hover:bg-white/10'
-            }`}
+            className="gd-locked-bottom-nav-btn flex flex-col items-center justify-center min-h-[50px] h-[54px] rounded-2xl text-white hover:bg-white/10 transition-all duration-200 active:scale-95 cursor-pointer select-none"
           >
-            <Menu className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />
-            <span className="text-[11px] leading-none mt-1 font-semibold whitespace-nowrap truncate max-w-full px-1">
+            <Menu className="w-5 h-5 text-white" aria-hidden="true" />
+            <span
+              className={`text-[11px] leading-none mt-1 whitespace-nowrap truncate max-w-full px-1 text-white ${
+                drawerOpen ? 'font-extrabold' : 'font-semibold'
+              }`}
+            >
               {t.navMenu}
             </span>
           </button>

@@ -22,6 +22,8 @@ export const ALLOWED_MEDIA_FOLDERS = [
   'categories',
   'owner',
   'services',
+  'service-logos',
+  'menu-icons',
   'order-uploads',
 ] as const;
 

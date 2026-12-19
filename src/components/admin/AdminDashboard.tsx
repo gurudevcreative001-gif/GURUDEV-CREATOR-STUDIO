@@ -1,33 +1,29 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  getRedirectResult,
-  onAuthStateChanged,
-  signInWithPopup,
-  signInWithRedirect,
-  signOut,
-  type User,
-} from 'firebase/auth';
-import {
   ArrowLeft,
   ArrowUpRight,
   BadgeCheck,
+  BarChart3,
   Bell,
   BellRing,
-  CalendarClock,
   Camera,
   CheckCircle2,
   Clock,
   CreditCard,
+  FileText,
   FolderKanban,
+  Gift,
+  ImagePlus,
   Images,
   IndianRupee,
   Layers,
   LayoutDashboard,
+  ListPlus,
   Lock,
   LogOut,
+  Menu,
   Package,
   Percent,
-  Plus,
   Radio,
   Settings,
   ShieldAlert,
@@ -40,15 +36,30 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { useLoading } from '../../context/LoadingContext';
 import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from '../../lib/firebase';
 import {
-  checkIsAdmin,
   seedDefaultsIfNeeded,
   subscribeAllOrders,
   syncTrackingIndexesForAdmin,
+  verifyAndSyncAdminSession,
+  type AdminSessionVerificationResult,
 } from '../../services/firebaseService';
-import type { OrderRecord, ServiceItem, SiteSettings } from '../../types/design';
+import type {
+  DynamicMenuItem,
+  OrderRecord,
+  PromotionalOffer,
+  ServiceItem,
+  SiteSettings,
+} from '../../types/design';
 import { ADMIN_MENU_ITEMS, type AdminSectionId } from '../../utils/adminMenu';
 import {
   computeAdminOrderStats,
@@ -56,43 +67,56 @@ import {
   detectAdminOrderEvents,
   type AdminNotificationItem,
 } from '../../utils/adminStats';
-import { normalizeCategoryConfigList } from '../../utils/categoryUtils';
 import { markPendingOAuthReturnView } from '../../utils/androidNavigation';
-import { formatPriceINR } from '../../utils/orderUtils';
+import { normalizeCategoryConfigList } from '../../utils/categoryUtils';
+import { formatPriceINR, isPaymentSettled } from '../../utils/orderUtils';
 import { playNotificationChime, showBrowserNotification } from '../../utils/soundPlayer';
-import { CategoryLogo } from '../CategoryLogo';
 import { BouncingDots, FullScreenLoader } from '../Loaders';
 import { SafeImage } from '../SafeImage';
+import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
+import { AdminHomeBannerManager } from './AdminHomeBannerManager';
+import { AdminLogoEditorPanel } from './AdminLogoEditorPanel';
+import { AdminMenuManagementPanel } from './AdminMenuManagementPanel';
 import { AdminNotificationsPanel } from './AdminNotificationsPanel';
+import { AdminOfferManagementPanel } from './AdminOfferManagementPanel';
 import { AdminOrdersPanel, type AdminOrdersFilterMode } from './AdminOrdersPanel';
+import { AdminReportsPanel } from './AdminReportsPanel';
 import { AdminServiceDetailsManager } from './AdminServiceDetailsManager';
+import { AdminServiceLogoManager } from './AdminServiceLogoManager';
 import { AdminServicesPanel } from './AdminServicesPanel';
 import { AdminSettingsAndGalleryPanel } from './AdminSettingsAndGalleryPanel';
 import { AdminWebsitePhotosPanel } from './AdminWebsitePhotosPanel';
-import { AdminLogoEditorPanel } from './AdminLogoEditorPanel';
 
 const ADMIN_SOUND_KEY = 'gd_admin_sound_on';
 
 const ADMIN_SECTION_ICONS: Record<AdminSectionId, React.ReactNode> = {
-  overview: <LayoutDashboard className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
-  orders: <Package className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
-  services: <FolderKanban className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
-  'service-details': <Images className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
-  'website-photos': <Camera className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
-  categories: <Layers className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
-  prices: <Tag className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
-  deals: <Percent className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
-  'logo-editor': <Sparkles className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
-  customers: <Users className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
-  bookings: <CalendarClock className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
-  payments: <CreditCard className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
-  notifications: <Bell className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
-  'website-settings': <Settings className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />,
+  overview: <LayoutDashboard className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  analytics: <BarChart3 className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  orders: <Package className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  services: <FolderKanban className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  'service-details': <Images className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  'service-logo-manager': <ImagePlus className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  'website-photos': <Camera className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  categories: <Layers className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  prices: <Tag className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  deals: <Percent className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  'offer-management': <Gift className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  'logo-editor': <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  customers: <Users className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  bookings: <FolderKanban className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  payments: <CreditCard className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  reports: <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  notifications: <Bell className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  'menu-management': <ListPlus className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  'home-banner': <ImagePlus className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  'website-settings': <Settings className="w-4 h-4 shrink-0" aria-hidden="true" />,
 };
 
 interface AdminDashboardProps {
   services: ServiceItem[];
   settings: SiteSettings;
+  dynamicMenuItems?: DynamicMenuItem[];
+  promoOffers?: PromotionalOffer[];
   onExitAdmin: () => void;
   backHandlerRef?: React.MutableRefObject<(() => boolean) | null>;
 }
@@ -100,6 +124,8 @@ interface AdminDashboardProps {
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   services,
   settings,
+  dynamicMenuItems = [],
+  promoOffers = [],
   onExitAdmin,
   backHandlerRef,
 }) => {
@@ -107,6 +133,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isAdminUser, setIsAdminUser] = useState(false);
+  const [adminSessionInfo, setAdminSessionInfo] =
+    useState<AdminSessionVerificationResult | null>(null);
+  const [verifyingPermissions, setVerifyingPermissions] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -115,6 +144,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [ordersError, setOrdersError] = useState<string | null>(null);
   const [didBackfillPhones, setDidBackfillPhones] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   // Live notification & sound states
   const [notifications, setNotifications] = useState<AdminNotificationItem[]>([]);
@@ -157,6 +187,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   useEffect(() => {
     if (!backHandlerRef) return;
     backHandlerRef.current = () => {
+      if (mobileDrawerOpen) {
+        setMobileDrawerOpen(false);
+        return true;
+      }
       if (notifDrawerOpen) {
         setNotifDrawerOpen(false);
         return true;
@@ -170,7 +204,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return () => {
       backHandlerRef.current = null;
     };
-  }, [backHandlerRef, notifDrawerOpen, activeSection]);
+  }, [backHandlerRef, mobileDrawerOpen, notifDrawerOpen, activeSection]);
+
+  const runAdminSessionVerification = async (targetUser: User | null) => {
+    if (!targetUser) {
+      setAdminSessionInfo(null);
+      setIsAdminUser(false);
+      return;
+    }
+    setVerifyingPermissions(true);
+    try {
+      const result = await verifyAndSyncAdminSession(targetUser);
+      setAdminSessionInfo(result);
+      setIsAdminUser(result.authorized);
+      if (result.authorized) {
+        void seedDefaultsIfNeeded(false).catch((err) => {
+          console.warn('Studio defaults check deferred:', err);
+        });
+      }
+    } catch {
+      setAdminSessionInfo(null);
+      setIsAdminUser(false);
+    } finally {
+      setVerifyingPermissions(false);
+    }
+  };
 
   useEffect(() => {
     const token = startLoading('Verifying owner admin session...');
@@ -180,30 +238,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     });
     const unsub = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
-      if (!currentUser) {
-        setIsAdminUser(false);
-        setAuthReady(true);
-        stopLoading(token);
-        return;
-      }
-      try {
-        const allowed = await checkIsAdmin(
-          currentUser.uid,
-          currentUser.email,
-          currentUser.emailVerified
-        );
-        setIsAdminUser(allowed);
-        if (allowed) {
-          void seedDefaultsIfNeeded(false).catch((err) => {
-            console.warn('Studio defaults check deferred:', err);
-          });
-        }
-      } catch {
-        setIsAdminUser(false);
-      } finally {
-        setAuthReady(true);
-        stopLoading(token);
-      }
+      await runAdminSessionVerification(currentUser);
+      setAuthReady(true);
+      stopLoading(token);
     });
     return () => {
       unsub();
@@ -280,6 +317,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const navigateSection = (sec: AdminSectionId, orderFilter: AdminOrdersFilterMode = 'ALL') => {
     setOrdersInitialFilter(orderFilter);
     setActiveSection(sec);
+    setMobileDrawerOpen(false);
   };
 
   const handleToggleSound = () => {
@@ -308,8 +346,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     );
     setNotifDrawerOpen(false);
     setToastAlert(null);
-    navigateSection('orders', 'ALL');
     setFocusOrderId(notif.orderId);
+    navigateSection('orders', 'ALL');
   };
 
   const handleGoogleRedirectSignIn = async () => {
@@ -369,7 +407,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   if (!authReady) {
     return (
       <div className="gd-admin-scope min-h-screen">
-        <FullScreenLoader theme="dark" message="Verifying owner admin session..." />
+        <FullScreenLoader theme="light" message="Verifying owner admin session..." />
       </div>
     );
   }
@@ -378,25 +416,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return (
       <div className="gd-admin-scope min-h-screen py-14 flex items-center justify-center">
         <div className="max-w-md w-full mx-auto px-4">
-          <div className="bg-white border border-[#ACC0ED] rounded-3xl p-7 sm:p-8 text-center space-y-5 shadow-[0_18px_40px_rgba(18,27,48,0.14)]">
-            <div className="mx-auto w-20 h-20 rounded-2xl bg-[#ACC0ED]/35 border border-[#ACC0ED] flex items-center justify-center text-[#4975B9] shadow-sm gd-icon-blink-glow">
-              <Lock className="w-10 h-10 gd-svg-blink-glow" aria-hidden="true" />
+          <div className="gd-card rounded-3xl p-7 sm:p-8 text-center space-y-5">
+            <div className="mx-auto w-20 h-20 rounded-2xl gd-admin-gradient-badge flex items-center justify-center shadow-md">
+              <Lock className="w-10 h-10 text-white" aria-hidden="true" />
             </div>
             <div className="space-y-1.5">
               <p className="text-[11px] font-bold uppercase tracking-widest text-[#4975B9]">
-                GURUDEV DESIGNS Studio Console
+                GURUDEV STUDIO · Admin Control Panel
               </p>
-              <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-[#000000]">
+              <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-[#121B30]">
                 Owner Admin Login
               </h1>
               <p className="text-sm text-[#000000]/75 leading-relaxed">
                 Sign in with authorized owner Google account{' '}
-                <strong className="text-[#000000]">{BOOTSTRAPPED_ADMIN_EMAIL}</strong> to manage orders, website photos, products, pricing, and settings.
+                <strong className="text-[#121B30]">{BOOTSTRAPPED_ADMIN_EMAIL}</strong> to manage orders, services, prices, discounts, photos, and settings.
               </p>
             </div>
 
             {authError && (
-              <p role="alert" className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5">
+              <p
+                role="alert"
+                className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5"
+              >
                 {authError}
               </p>
             )}
@@ -406,7 +447,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               disabled={signingIn}
               data-testid="admin-google-signin-btn"
               onClick={handleGoogleSignIn}
-              className="gd-glow-btn-royal w-full min-h-[48px] rounded-xl font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              className="gd-glow-btn-royal w-full min-h-[48px] rounded-xl font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-65"
             >
               {signingIn ? (
                 <BouncingDots size="sm" variant="white" label="Signing in..." />
@@ -420,7 +461,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               disabled={signingIn}
               data-testid="admin-google-redirect-btn"
               onClick={handleGoogleRedirectSignIn}
-              className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-[#ACC0ED] bg-[#ACC0ED]/20 hover:bg-[#ACC0ED]/35 text-[#121B30] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 transition-colors"
+              className="gd-glow-btn-blue w-full min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
             >
               Use Redirect Sign-In (Android / Mobile WebView)
             </button>
@@ -428,10 +469,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <button
               type="button"
               onClick={onExitAdmin}
-              className="text-xs font-semibold text-[#000000]/70 hover:text-[#4975B9] inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[44px] px-3 text-xs font-bold text-[#4975B9] hover:text-[#121B30] inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-              Return to Website
+              <span>Return to Website</span>
             </button>
           </div>
         </div>
@@ -443,30 +484,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return (
       <div className="gd-admin-scope min-h-screen py-14 flex items-center justify-center">
         <div className="max-w-md w-full mx-auto px-4">
-          <div className="bg-white border border-[#ACC0ED] rounded-3xl p-7 text-center space-y-4 shadow-[0_18px_40px_rgba(18,27,48,0.14)]">
-            <div className="mx-auto w-16 h-16 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600 gd-icon-blink-glow">
-              <ShieldAlert className="w-9 h-9 gd-svg-blink-glow" aria-hidden="true" />
+          <div className="gd-card border-rose-300 rounded-3xl p-7 text-center space-y-4">
+            <div className="mx-auto w-16 h-16 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600">
+              <ShieldAlert className="w-9 h-9" aria-hidden="true" />
             </div>
-            <h1 className="font-display font-bold text-xl text-[#000000]">
-              Access Denied – You are not an authorized admin
+            <h1 className="font-display font-bold text-xl text-[#121B30]">
+              Access Denied – Not an Authorized Admin
             </h1>
             <p className="text-sm text-[#000000]/75">
-              Signed in as <strong className="text-[#000000]">{user.email}</strong>. Full admin access is restricted exclusively to verified owner account{' '}
-              <strong className="text-[#4975B9]">{BOOTSTRAPPED_ADMIN_EMAIL}</strong>.
+              Signed in as <strong className="text-[#121B30]">{user.email}</strong> (UID:{' '}
+              <span className="font-mono-tabular text-xs">{user.uid}</span>). Full admin access requires owner permissions (
+              <strong className="text-[#4975B9]">{BOOTSTRAPPED_ADMIN_EMAIL}</strong>).
             </p>
-            <div className="flex flex-wrap gap-3 justify-center pt-2">
+            {adminSessionInfo?.message && (
+              <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5">
+                {adminSessionInfo.message}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2.5 justify-center pt-2">
+              <button
+                type="button"
+                disabled={verifyingPermissions}
+                onClick={() => void runAdminSessionVerification(auth.currentUser)}
+                className="gd-glow-btn-royal px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                <span>{verifyingPermissions ? 'Verifying...' : 'Re-verify Permissions'}</span>
+              </button>
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="px-4 py-2 rounded-xl bg-[#ACC0ED]/35 border border-[#ACC0ED] text-[#000000] hover:bg-[#4975B9] hover:text-white text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="gd-glow-btn-blue px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <LogOut className="w-4 h-4" aria-hidden="true" />
-                <span>Logout / Switch Account</span>
+                <span>Logout</span>
               </button>
               <button
                 type="button"
                 onClick={onExitAdmin}
-                className="gd-glow-btn-royal px-4 py-2 rounded-xl text-sm font-bold cursor-pointer"
+                className="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#ACC0ED]/35 border border-[#4975B9]/40 text-[#121B30] hover:bg-[#ACC0ED]/60 text-sm font-bold cursor-pointer"
               >
                 Back to Site
               </button>
@@ -477,390 +533,236 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     );
   }
 
-  // Exact 6 Dashboard Statistics Cards
+  const activeMenuLabel =
+    ADMIN_MENU_ITEMS.find((i) => i.id === activeSection)?.label || 'Dashboard';
+
   const dashboardStatCards: Array<{
     label: string;
     value: string | number;
     subtext: string;
     onClick: () => void;
     icon: React.ReactNode;
-    iconBg: string;
-    accentClass: string;
   }> = [
+    {
+      label: 'Total Revenue',
+      value: formatPriceINR(stats.totalRevenue),
+      subtext: 'Active non-cancelled total',
+      onClick: () => navigateSection('payments', 'ALL'),
+      icon: <IndianRupee className="w-5 h-5 text-white" aria-hidden="true" />,
+    },
     {
       label: 'Total Orders',
       value: stats.totalOrders,
       subtext: 'All customer orders',
       onClick: () => navigateSection('orders', 'ALL'),
-      icon: <Package className="w-6 h-6 text-[#4975B9]" aria-hidden="true" />,
-      iconBg: 'bg-[#ACC0ED]/35 border-[#ACC0ED]',
-      accentClass: 'text-[#000000]',
-    },
-    {
-      label: 'Paid Orders',
-      value: stats.paidOrders,
-      subtext: 'Verified payments',
-      onClick: () => navigateSection('payments', 'ALL'),
-      icon: <BadgeCheck className="w-6 h-6 text-[#4975B9]" aria-hidden="true" />,
-      iconBg: 'bg-[#ACC0ED]/35 border-[#ACC0ED]',
-      accentClass: 'text-[#000000]',
-    },
-    {
-      label: 'Total Customers',
-      value: stats.totalCustomers,
-      subtext: 'Unique client profiles',
-      onClick: () => navigateSection('customers'),
-      icon: <Users className="w-6 h-6 text-[#4975B9]" aria-hidden="true" />,
-      iconBg: 'bg-[#ACC0ED]/35 border-[#ACC0ED]',
-      accentClass: 'text-[#000000]',
-    },
-    {
-      label: 'Total Revenue (₹)',
-      value: formatPriceINR(stats.totalRevenue),
-      subtext: 'Active non-cancelled total',
-      onClick: () => navigateSection('payments', 'ALL'),
-      icon: <IndianRupee className="w-6 h-6 text-white" aria-hidden="true" />,
-      iconBg: 'bg-[#4975B9] border-[#4975B9]',
-      accentClass: 'text-[#4975B9]',
+      icon: <Package className="w-5 h-5 text-white" aria-hidden="true" />,
     },
     {
       label: 'Pending Orders',
       value: stats.pendingOrders,
       subtext: 'Awaiting studio action',
       onClick: () => navigateSection('orders', 'PENDING'),
-      icon: <Clock className="w-6 h-6 text-[#4975B9]" aria-hidden="true" />,
-      iconBg: 'bg-[#ACC0ED]/35 border-[#ACC0ED]',
-      accentClass: 'text-[#4975B9]',
+      icon: <Clock className="w-5 h-5 text-white" aria-hidden="true" />,
     },
     {
       label: 'Completed Orders',
       value: stats.completedOrders,
       subtext: 'Successfully delivered',
       onClick: () => navigateSection('orders', 'COMPLETED'),
-      icon: <CheckCircle2 className="w-6 h-6 text-[#000000]" aria-hidden="true" />,
-      iconBg: 'bg-[#41D181]/25 border-[#41D181]',
-      accentClass: 'text-[#000000]',
-    },
-  ];
-
-  const statusBreakdownItems = [
-    {
-      label: 'Pending',
-      count: stats.pendingOrders,
-      barClass: 'bg-[#ACC0ED]',
-      badgeClass: 'bg-[#ACC0ED]/40 text-[#000000] border-[#4975B9]/40',
+      icon: <CheckCircle2 className="w-5 h-5 text-white" aria-hidden="true" />,
     },
     {
-      label: 'In Progress',
-      count: stats.inProgressOrders,
-      barClass: 'bg-[#4975B9]',
-      badgeClass: 'bg-white text-[#4975B9] border-[#4975B9]/50',
+      label: 'Customers',
+      value: stats.totalCustomers,
+      subtext: 'Unique client profiles',
+      onClick: () => navigateSection('customers'),
+      icon: <Users className="w-5 h-5 text-white" aria-hidden="true" />,
     },
     {
-      label: 'Processing',
-      count: stats.processingOrders,
-      barClass: 'bg-[#121B30]',
-      badgeClass: 'bg-[#121B30] text-white border-[#121B30]',
+      label: 'Cancelled Orders',
+      value: stats.cancelledOrders,
+      subtext: 'Cancelled transactions',
+      onClick: () => navigateSection('orders', 'CANCELLED'),
+      icon: <ShieldAlert className="w-5 h-5 text-white" aria-hidden="true" />,
     },
     {
-      label: 'Completed',
-      count: stats.completedOrders,
-      barClass: 'bg-[#41D181]',
-      badgeClass: 'bg-[#41D181]/25 text-[#000000] border-[#41D181]',
+      label: 'Total Services',
+      value: stats.totalServices,
+      subtext: 'Configured in catalog',
+      onClick: () => navigateSection('services'),
+      icon: <FolderKanban className="w-5 h-5 text-white" aria-hidden="true" />,
     },
     {
-      label: 'Cancelled',
-      count: stats.cancelledOrders,
-      barClass: 'bg-slate-300',
-      badgeClass: 'bg-slate-100 text-[#000000]/70 border-slate-300',
+      label: 'Active Services',
+      value: stats.categoryBreakdown.reduce((sum, c) => sum + c.activeServices, 0),
+      subtext: 'Live on website',
+      onClick: () => navigateSection('services'),
+      icon: <BadgeCheck className="w-5 h-5 text-white" aria-hidden="true" />,
     },
   ];
 
   return (
-    <div className="gd-admin-scope min-h-screen overflow-x-clip">
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5">
-        {/* Live Notification Toast */}
-        {toastAlert && (
-          <div
-            role="alert"
-            className="fixed top-4 right-4 z-50 max-w-sm w-[calc(100%-2rem)] bg-white rounded-2xl p-4 border-2 border-[#4975B9] shadow-[0_16px_36px_rgba(18,27,48,0.22)] flex items-start gap-3"
-          >
-            <BellRing className="w-6 h-6 text-[#4975B9] shrink-0 mt-0.5 gd-svg-blink-glow" aria-hidden="true" />
-            <div className="flex-1 min-w-0 space-y-1">
-              <p className="text-xs font-extrabold uppercase tracking-wider text-[#4975B9]">
-                {toastAlert.title}
-              </p>
-              <p className="text-xs text-[#000000] leading-snug">{toastAlert.message}</p>
-              <button
-                type="button"
-                onClick={() => handleOpenNotification(toastAlert)}
-                className="text-[11px] font-bold text-[#4975B9] hover:underline cursor-pointer"
-              >
-                Open Order →
-              </button>
-            </div>
+    <div className="gd-admin-scope min-h-screen flex flex-col lg:flex-row overflow-x-clip">
+      {/* Live Notification Toast */}
+      {toastAlert && (
+        <div
+          role="alert"
+          className="fixed top-4 right-4 z-50 max-w-sm w-[calc(100%-2rem)] bg-white text-[#000000] rounded-2xl p-4 border-2 border-[#4975B9] shadow-[0_16px_36px_rgba(18,27,48,0.22)] flex items-start gap-3"
+        >
+          <span className="w-9 h-9 rounded-xl gd-admin-gradient-badge flex items-center justify-center shrink-0 mt-0.5">
+            <BellRing className="w-5 h-5 text-white" aria-hidden="true" />
+          </span>
+          <div className="flex-1 min-w-0 space-y-1">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-[#4975B9]">
+              {toastAlert.title}
+            </p>
+            <p className="text-xs text-[#000000] leading-snug">{toastAlert.message}</p>
             <button
               type="button"
-              onClick={() => setToastAlert(null)}
-              aria-label="Dismiss notification"
-              className="text-[#000000]/50 hover:text-[#000000] cursor-pointer"
+              onClick={() => handleOpenNotification(toastAlert)}
+              className="text-[11px] font-bold text-[#4975B9] hover:text-[#121B30] hover:underline cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              Open Order →
             </button>
           </div>
-        )}
-
-        {/* 1. TOP HEADER: Dark Navy Blue Header */}
-        <header className="bg-[#121B30] text-white border border-[#4975B9]/40 rounded-2xl p-4 sm:p-5 space-y-4 shadow-[0_10px_28px_rgba(18,27,48,0.25)]">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            {/* Brand Logo + Title + Owner Active Badge */}
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl overflow-hidden bg-white border border-[#ACC0ED] shadow-xs flex items-center justify-center shrink-0 gd-icon-blink-glow">
-                {settings.logoUrl ? (
-                  <SafeImage
-                    src={settings.logoUrl}
-                    alt="Gurudev Designs Logo"
-                    className="w-full h-full object-cover"
-                    fallbackLabel="GD"
-                  />
-                ) : (
-                  <span className="font-display font-extrabold text-base text-[#121B30]">
-                    GD
-                  </span>
-                )}
-              </div>
-
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="font-display font-extrabold text-lg sm:text-2xl tracking-tight text-white truncate">
-                    GURUDEV DESIGNS Admin
-                  </h1>
-                  <span
-                    data-testid="admin-access-badge"
-                    className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#000000] bg-[#41D181] border border-[#41D181] px-2.5 py-0.5 rounded-lg"
-                  >
-                    <ShieldCheck className="w-4 h-4 text-[#000000] gd-svg-blink-glow" aria-hidden="true" />
-                    <span>Owner Admin Active</span>
-                  </span>
-                  <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#ACC0ED] bg-white/10 border border-white/15 px-2.5 py-0.5 rounded-lg">
-                    <Radio className="w-4 h-4 gd-svg-blink-glow text-[#41D181]" aria-hidden="true" />
-                    <span>{stats.totalServices} Services Live</span>
-                  </span>
-                </div>
-                <p className="text-xs text-[#ACC0ED] truncate">
-                  Admin Profile: <strong className="text-white">{user.email}</strong>
-                </p>
-              </div>
-            </div>
-
-            {/* Right Header Utility Controls & Logout */}
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleToggleSound}
-                aria-label={`Notification Sound ${soundEnabled ? 'ON' : 'OFF'}`}
-                className={`px-2.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                  soundEnabled
-                    ? 'bg-[#41D181] border-[#41D181] text-[#000000]'
-                    : 'bg-white/10 border-white/20 text-[#ACC0ED]'
-                }`}
-              >
-                {soundEnabled ? (
-                  <Volume2 className="w-[18px] h-[18px] text-[#000000] gd-svg-blink-glow" aria-hidden="true" />
-                ) : (
-                  <VolumeX className="w-[18px] h-[18px]" aria-hidden="true" />
-                )}
-                <span className="hidden sm:inline">Sound: {soundEnabled ? 'ON' : 'OFF'}</span>
-              </button>
-
-              {pushPermission !== 'unsupported' && pushPermission !== 'denied' && (
-                <button
-                  type="button"
-                  onClick={handleRequestPushPermission}
-                  disabled={pushPermission === 'granted'}
-                  className={`px-2.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 ${
-                    pushPermission === 'granted'
-                      ? 'bg-[#4975B9] border-[#4975B9] text-white'
-                      : 'bg-white/10 border-white/20 text-white hover:bg-[#4975B9] hover:border-[#4975B9] cursor-pointer'
-                  }`}
-                >
-                  <Bell className="w-[18px] h-[18px] gd-svg-blink-glow" aria-hidden="true" />
-                  <span className="hidden sm:inline">
-                    {pushPermission === 'granted' ? 'Push Active' : 'Enable Push'}
-                  </span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setNotifDrawerOpen((o) => !o)}
-                aria-label="Open live notifications"
-                className="relative px-3 py-2 rounded-xl bg-white/10 border border-white/20 text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer hover:bg-[#4975B9] hover:border-[#4975B9] transition-colors"
-              >
-                <BellRing
-                  className={`w-[18px] h-[18px] gd-svg-blink-glow ${unreadCount > 0 ? 'text-[#41D181]' : 'text-[#ACC0ED]'}`}
-                  aria-hidden="true"
-                />
-                <span>Alerts</span>
-                {unreadCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-[#4975B9] text-white font-mono-tabular text-[10px] font-extrabold">
-                    {unreadCount}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={onExitAdmin}
-                className="px-3 py-2 rounded-xl bg-white text-xs font-bold text-[#000000] hover:bg-[#ACC0ED] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <ArrowLeft className="w-[18px] h-[18px] text-[#4975B9]" aria-hidden="true" />
-                <span>View Website</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="px-3.5 py-2 rounded-xl bg-rose-500/20 border border-rose-400/50 text-xs font-bold text-rose-100 hover:bg-rose-600 hover:text-white inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <LogOut className="w-[18px] h-[18px]" aria-hidden="true" />
-                <span>Logout</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Mobile Horizontal Quick Nav Strip */}
-          <nav
-            aria-label="Mobile Admin Navigation"
-            className="flex lg:hidden items-center gap-1.5 overflow-x-auto pb-1 pt-2 border-t border-white/15"
+          <button
+            type="button"
+            onClick={() => setToastAlert(null)}
+            aria-label="Dismiss notification"
+            className="p-1 text-[#000000]/50 hover:text-[#000000] cursor-pointer"
           >
-            {ADMIN_MENU_ITEMS.map((item) => {
-              const active = activeSection === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigateSection(item.id)}
-                  className={`px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all ${
-                    active
-                      ? 'bg-[#4975B9] text-white shadow-sm'
-                      : 'bg-white/10 text-[#ACC0ED] border border-white/15 hover:bg-white/20 hover:text-white'
-                  }`}
-                >
-                  {ADMIN_SECTION_ICONS[item.id]}
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
-          {/* Live Studio Notification Drawer */}
-          {notifDrawerOpen && (
-            <div className="pt-3 border-t border-white/15 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-bold text-[#ACC0ED]">
-                  Live Studio Notifications ({notifications.length})
-                </p>
-                <div className="flex items-center gap-3 text-[11px]">
-                  {notifications.length > 0 && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
-                        }
-                        className="text-[#41D181] font-semibold hover:underline cursor-pointer"
-                      >
-                        Mark all read
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setNotifications([])}
-                        className="text-[#ACC0ED] hover:text-white cursor-pointer"
-                      >
-                        Clear
-                      </button>
-                    </>
+      {/* MOBILE HEADER BAR */}
+      <header className="lg:hidden bg-white/95 backdrop-blur-md border-b border-[#ACC0ED] px-3 py-2.5 flex items-center justify-between gap-2 sticky top-0 z-40 shadow-sm">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setMobileDrawerOpen((prev) => !prev)}
+            aria-label="Open Admin Navigation Menu"
+            className="min-w-[44px] min-h-[44px] rounded-xl bg-[#ACC0ED]/30 border border-[#4975B9]/35 text-[#121B30] flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <Menu className="w-5 h-5" aria-hidden="true" />
+          </button>
+          <div className="min-w-0">
+            <p className="font-display font-extrabold text-sm text-[#121B30] truncate">
+              GURUDEV STUDIO
+            </p>
+            <p className="text-[10px] font-bold text-[#4975B9] truncate">{activeMenuLabel}</p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleToggleSound}
+            aria-label={soundEnabled ? 'Mute alert sound' : 'Unmute alert sound'}
+            className={`min-w-[44px] min-h-[44px] rounded-xl border flex items-center justify-center cursor-pointer ${
+              soundEnabled
+                ? 'bg-[#41D181]/25 border-[#2EBB6C] text-[#121B30]'
+                : 'bg-[#ACC0ED]/25 border-[#ACC0ED] text-[#4975B9]'
+            }`}
+          >
+            {soundEnabled ? (
+              <Volume2 className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <VolumeX className="w-4 h-4" aria-hidden="true" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setNotifDrawerOpen((o) => !o)}
+            aria-label="Live Alerts"
+            className="relative min-w-[44px] min-h-[44px] rounded-xl bg-[#ACC0ED]/30 border border-[#4975B9]/35 text-[#121B30] flex items-center justify-center cursor-pointer"
+          >
+            <BellRing className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
+            {unreadCount > 0 && (
+              <span className="absolute top-1 right-1 px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[9px] font-extrabold">
+                {unreadCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onExitAdmin}
+            className="gd-glow-btn-royal min-h-[44px] px-3 rounded-xl font-bold text-xs inline-flex items-center gap-1 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Site</span>
+          </button>
+        </div>
+      </header>
+
+      {/* MOBILE NAVIGATION DRAWER */}
+      {mobileDrawerOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-[#121B30]/55 backdrop-blur-xs"
+            onClick={() => setMobileDrawerOpen(false)}
+          />
+          <div className="relative w-80 max-w-[85vw] bg-white border-r border-[#ACC0ED] p-4 flex flex-col h-full overflow-y-auto space-y-4 z-10 shadow-2xl">
+            <div className="flex items-center justify-between pb-3 border-b border-[#ACC0ED]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-10 h-10 rounded-xl overflow-hidden gd-admin-gradient-badge flex items-center justify-center font-display font-extrabold text-sm shrink-0">
+                  {settings.logoUrl ? (
+                    <SafeImage
+                      src={settings.logoUrl}
+                      alt="Logo"
+                      className="w-full h-full object-cover"
+                      fallbackLabel="GD"
+                    />
+                  ) : (
+                    'GD'
                   )}
                 </div>
+                <div className="min-w-0">
+                  <p className="font-display font-bold text-sm text-[#121B30] truncate">
+                    GURUDEV STUDIO
+                  </p>
+                  <p className="text-[10px] font-bold text-[#4975B9] uppercase tracking-wider">
+                    Admin Panel
+                  </p>
+                </div>
               </div>
-
-              {notifications.length === 0 ? (
-                <p className="text-xs text-[#ACC0ED]">
-                  Listening in real time for new orders, verified payments, failed payments, cancellations, and custom requests.
-                </p>
-              ) : (
-                <ul className="space-y-1.5 max-h-56 overflow-y-auto">
-                  {notifications.map((n) => (
-                    <li key={n.id}>
-                      <button
-                        type="button"
-                        onClick={() => handleOpenNotification(n)}
-                        className={`w-full text-left px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-3 cursor-pointer ${
-                          n.read
-                            ? 'bg-white/10 border-white/15 text-[#ACC0ED]'
-                            : 'bg-white border-[#4975B9] text-[#000000] shadow-sm'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <span className={`font-bold mr-2 ${n.read ? 'text-white' : 'text-[#4975B9]'}`}>{n.title}</span>
-                          <span className="truncate">{n.message}</span>
-                        </div>
-                        <span className="text-[10px] opacity-75 font-mono-tabular shrink-0">
-                          {new Date(n.createdAtMs).toLocaleTimeString('en-IN', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(false)}
+                aria-label="Close Navigation Menu"
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#121B30] hover:bg-[#ACC0ED]/30 cursor-pointer"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
             </div>
-          )}
-        </header>
 
-        {ordersError && (
-          <div role="alert" className="rounded-2xl bg-rose-50 border border-rose-200 p-3 text-xs font-medium text-rose-700">
-            {ordersError}
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
-          {/* Desktop Sidebar Navigation */}
-          <aside className="hidden lg:block lg:col-span-3 bg-white border border-[#ACC0ED] rounded-2xl p-3 sticky top-4 shadow-[0_4px_20px_rgba(18,27,48,0.08)]">
-            <p className="px-3 pt-1 pb-2 text-[10px] font-extrabold uppercase tracking-widest text-[#4975B9]">
-              Admin Navigation
-            </p>
-            <nav
-              aria-label="Admin navigation"
-              data-testid="admin-sidebar-nav"
-              className="space-y-1"
-            >
-              {ADMIN_MENU_ITEMS.map((sec) => {
-                const active = activeSection === sec.id;
+            <nav aria-label="Admin Mobile Navigation" className="space-y-1 flex-1">
+              {ADMIN_MENU_ITEMS.map((item) => {
+                const active = activeSection === item.id;
                 return (
                   <button
-                    key={sec.id}
+                    key={item.id}
                     type="button"
-                    onClick={() => navigateSection(sec.id)}
-                    className={`w-full px-3.5 py-2.5 rounded-xl text-left text-sm font-semibold flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                    onClick={() => navigateSection(item.id)}
+                    className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-left text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer ${
                       active
-                        ? 'bg-[#4975B9] text-white font-bold shadow-sm'
-                        : 'text-[#000000] hover:bg-[#ACC0ED]/35'
+                        ? 'gd-admin-gradient-badge text-white'
+                        : 'text-[#121B30] hover:bg-[#ACC0ED]/30'
                     }`}
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
-                      {ADMIN_SECTION_ICONS[sec.id]}
-                      <span className="truncate">{sec.label}</span>
+                      <span className={active ? 'text-white' : 'text-[#4975B9]'}>
+                        {ADMIN_SECTION_ICONS[item.id]}
+                      </span>
+                      <span className="truncate">{item.label}</span>
                     </span>
-                    {sec.id === 'orders' && stats.pendingOrders > 0 && (
+                    {item.id === 'orders' && stats.pendingOrders > 0 && (
                       <span
-                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono-tabular font-extrabold ${
-                          active
-                            ? 'bg-white text-[#121B30]'
-                            : 'bg-[#ACC0ED]/45 text-[#000000] border border-[#ACC0ED]'
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono-tabular font-extrabold ${
+                          active ? 'bg-white text-[#121B30]' : 'bg-rose-600 text-white'
                         }`}
                       >
                         {stats.pendingOrders}
@@ -870,421 +772,670 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 );
               })}
             </nav>
-          </aside>
 
-          {/* Main Content Workspace */}
-          <main className="lg:col-span-9 min-w-0 space-y-6">
-            {/* DASHBOARD OVERVIEW */}
-            {activeSection === 'overview' && (
-              <div className="space-y-6">
-                {/* Quick Actions Bar */}
-                <div className="bg-white border border-[#ACC0ED] rounded-2xl p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3 shadow-[0_4px_20px_rgba(18,27,48,0.08)]">
-                  <div>
-                    <p className="text-xs font-extrabold uppercase tracking-wider text-[#4975B9]">
-                      Quick Actions
-                    </p>
-                    <p className="text-xs text-[#000000]/70">
-                      Jump directly to studio workflows
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => navigateSection('services')}
-                      className="gd-glow-btn-royal px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Plus className="w-[18px] h-[18px] gd-svg-blink-glow" aria-hidden="true" />
-                      <span>Manage Services</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateSection('service-details')}
-                      className="gd-glow-btn-blue px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Images className="w-[18px] h-[18px] gd-svg-blink-glow" aria-hidden="true" />
-                      <span>Service Details Manager</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateSection('orders', 'PENDING')}
-                      className="gd-glow-btn-blue px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Clock className="w-[18px] h-[18px] gd-svg-blink-glow" aria-hidden="true" />
-                      <span>Pending ({stats.pendingOrders})</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateSection('payments', 'ALL')}
-                      className="gd-glow-btn-whatsapp px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <CreditCard className="w-[18px] h-[18px] gd-svg-blink-glow" aria-hidden="true" />
-                      <span>Verify Payments</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateSection('deals')}
-                      className="gd-glow-btn-blue px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Percent className="w-[18px] h-[18px] gd-svg-blink-glow" aria-hidden="true" />
-                      <span>Deals &amp; Offers</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateSection('notifications')}
-                      className="gd-glow-btn-blue px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Bell className="w-[18px] h-[18px] gd-svg-blink-glow" aria-hidden="true" />
-                      <span>Notifications</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateSection('logo-editor')}
-                      className="gd-glow-btn-blue px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Sparkles className="w-[18px] h-[18px] gd-svg-blink-glow" aria-hidden="true" />
-                      <span>Logo Editor</span>
-                    </button>
-                  </div>
-                </div>
+            <div className="pt-4 border-t border-[#ACC0ED] space-y-2">
+              <div className="px-3 py-2 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-[11px] text-[#121B30]">
+                <p className="font-bold truncate">{user.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="w-full min-h-[44px] py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" aria-hidden="true" />
+                <span>Logout</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
-                {/* 6 Statistics Cards */}
-                <div
-                  data-testid="admin-stats-grid"
-                  className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 sm:gap-4"
-                >
-                  {dashboardStatCards.map((stat) => (
-                    <button
-                      key={stat.label}
-                      type="button"
-                      onClick={stat.onClick}
-                      className="bg-white border border-[#ACC0ED] hover:border-[#4975B9] rounded-2xl p-4 sm:p-5 text-left space-y-2 cursor-pointer group shadow-[0_4px_16px_rgba(18,27,48,0.08)] transition-all"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-[#000000]/75">
-                          {stat.label}
-                        </span>
-                        <span className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 gd-icon-blink-glow ${stat.iconBg}`}>
-                          {stat.icon}
-                        </span>
-                      </div>
-                      <p
-                        className={`font-mono-tabular text-2xl sm:text-3xl font-extrabold ${stat.accentClass}`}
-                      >
-                        {stat.value}
-                      </p>
-                      <p className="text-[11px] text-[#000000]/65 flex items-center justify-between">
-                        <span>{stat.subtext}</span>
-                        <ArrowUpRight className="w-3.5 h-3.5 text-[#4975B9] opacity-0 group-hover:opacity-100 transition-opacity" aria-hidden="true" />
-                      </p>
-                    </button>
-                  ))}
-                </div>
+      {/* DESKTOP SIDEBAR */}
+      <aside className="hidden lg:flex flex-col w-72 bg-white/95 backdrop-blur-md border-r border-[#ACC0ED] p-5 sticky top-0 h-screen overflow-y-auto shrink-0 shadow-[4px_0_24px_rgba(18,27,48,0.08)]">
+        {/* Brand Header */}
+        <div className="flex items-center gap-3.5 pb-4 border-b border-[#ACC0ED]">
+          <div className="w-12 h-12 rounded-2xl overflow-hidden gd-admin-gradient-badge flex items-center justify-center shrink-0">
+            {settings.logoUrl ? (
+              <SafeImage
+                src={settings.logoUrl}
+                alt="Logo"
+                className="w-full h-full object-cover"
+                fallbackLabel="GD"
+              />
+            ) : (
+              <span className="font-display font-extrabold text-white text-base">GD</span>
+            )}
+          </div>
+          <div className="min-w-0">
+            <h1 className="font-display font-extrabold text-base tracking-tight gd-admin-gradient-text truncate">
+              GURUDEV STUDIO
+            </h1>
+            <p className="text-[11px] font-bold text-[#4975B9] uppercase tracking-wider">
+              Admin Dashboard
+            </p>
+          </div>
+        </div>
 
-                {/* Order Analytics Chart (7-Day Real Firebase Series) + Order Status Breakdown */}
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                  {/* Order Analytics Chart */}
-                  <div
-                    className="lg:col-span-7 bg-white border border-[#ACC0ED] rounded-2xl p-4 sm:p-5 space-y-4 shadow-[0_4px_20px_rgba(18,27,48,0.08)]"
-                    data-testid="admin-order-analytics-chart"
+        {/* Sidebar Menu Links */}
+        <nav aria-label="Admin Desktop Navigation" className="space-y-1 py-4 flex-1">
+          {ADMIN_MENU_ITEMS.map((item) => {
+            const active = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigateSection(item.id)}
+                className={`w-full px-3.5 py-2.5 rounded-xl text-left text-xs font-bold flex items-center justify-between gap-2.5 transition-all cursor-pointer ${
+                  active
+                    ? 'gd-admin-gradient-badge text-white'
+                    : 'text-[#121B30] hover:bg-[#ACC0ED]/30'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <span className={active ? 'text-white' : 'text-[#4975B9]'}>
+                    {ADMIN_SECTION_ICONS[item.id]}
+                  </span>
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.id === 'orders' && stats.pendingOrders > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono-tabular font-extrabold ${
+                      active ? 'bg-white text-[#121B30]' : 'bg-rose-600 text-white'
+                    }`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#4975B9]">
-                          <TrendingUp className="w-4 h-4" aria-hidden="true" />
-                          <span>Order Analytics (Last 7 Days)</span>
-                        </div>
-                        <p className="text-xs text-[#000000]/65 mt-0.5">
-                          Live daily orders and revenue synced from Firestore
-                        </p>
-                      </div>
-                      <span className="px-2.5 py-1 rounded-lg bg-[#ACC0ED]/35 border border-[#ACC0ED] text-[11px] font-mono-tabular font-bold text-[#000000]">
-                        {analyticsSeries.reduce((sum, d) => sum + d.ordersCount, 0)} Orders (7d)
+                    {stats.pendingOrders}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Sidebar Footer / Logout */}
+        <div className="pt-4 border-t border-[#ACC0ED] space-y-2.5">
+          <div className="px-3 py-2 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-[11px] text-[#121B30] space-y-0.5">
+            <p className="font-bold text-[#121B30] truncate">{user.email}</p>
+            <p className="font-mono-tabular text-[10px] text-[#4975B9]">
+              UID: {user.uid.slice(0, 10)}...
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleSignOut}
+            className="w-full py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold flex items-center justify-center gap-2 hover:bg-rose-600 hover:text-white transition-colors cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" aria-hidden="true" />
+            <span>Logout</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* MAIN CONTENT AREA */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Header Bar for Desktop */}
+        <header className="hidden lg:flex items-center justify-between bg-white/95 backdrop-blur-md border-b border-[#ACC0ED] px-6 py-3.5 sticky top-0 z-30 shadow-xs">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="px-3 py-1 rounded-lg gd-admin-gradient-badge text-xs font-bold uppercase tracking-wider shrink-0">
+              {activeMenuLabel}
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#121B30]/75 truncate">
+              <Radio className="w-3.5 h-3.5 text-[#41D181] shrink-0" aria-hidden="true" />
+              <span>
+                Firebase Live Sync ({stats.totalServices} Services · {stats.totalOrders} Orders)
+              </span>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {pushPermission === 'default' && (
+              <button
+                type="button"
+                onClick={handleRequestPushPermission}
+                className="gd-glow-btn-blue px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Bell className="w-4 h-4" aria-hidden="true" />
+                <span>Enable Alerts</span>
+              </button>
+            )}
+
+            {/* Sound Toggle */}
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                soundEnabled
+                  ? 'bg-[#41D181] border-[#2EBB6C] text-[#000000]'
+                  : 'bg-white border-[#ACC0ED] text-[#4975B9] hover:bg-[#ACC0ED]/20'
+              }`}
+            >
+              {soundEnabled ? (
+                <Volume2 className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <VolumeX className="w-4 h-4" aria-hidden="true" />
+              )}
+              <span>Sound: {soundEnabled ? 'ON' : 'OFF'}</span>
+            </button>
+
+            {/* Notifications Drawer Button */}
+            <button
+              type="button"
+              onClick={() => setNotifDrawerOpen((o) => !o)}
+              className="gd-glow-btn-blue relative px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer"
+            >
+              <BellRing className="w-4 h-4" aria-hidden="true" />
+              <span>Alerts</span>
+              {unreadCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white font-mono-tabular text-[10px] font-extrabold">
+                  {unreadCount}
+                </span>
+              )}
+            </button>
+
+            {/* View Website */}
+            <button
+              type="button"
+              onClick={onExitAdmin}
+              className="gd-glow-btn-royal px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+              <span>View Website</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Live Notifications Dropdown / Drawer */}
+        {notifDrawerOpen && (
+          <div className="bg-white border-b border-[#ACC0ED] p-4 space-y-3 z-40 shadow-md">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-extrabold text-[#121B30]">
+                Live Order Notifications ({notifications.length})
+              </p>
+              <div className="flex items-center gap-3 text-xs">
+                {notifications.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
+                      }
+                      className="font-bold text-[#4975B9] hover:underline cursor-pointer"
+                    >
+                      Mark all read
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNotifications([])}
+                      className="font-semibold text-[#000000]/60 hover:text-[#000000] cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setNotifDrawerOpen(false)}
+                  aria-label="Close alerts drawer"
+                  className="text-[#121B30] hover:text-[#4975B9] cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            {notifications.length === 0 ? (
+              <p className="text-xs text-[#000000]/65">
+                No new alerts. Listening for real-time order events...
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-60 overflow-y-auto">
+                {notifications.map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => handleOpenNotification(n)}
+                    className={`w-full text-left p-3 rounded-xl border text-xs flex items-center justify-between gap-3 cursor-pointer ${
+                      n.read
+                        ? 'bg-[#ACC0ED]/15 border-[#ACC0ED] text-[#000000]/75'
+                        : 'bg-white border-[#4975B9] text-[#000000] shadow-xs font-bold'
+                    }`}
+                  >
+                    <div>
+                      <p className="text-[#4975B9] font-extrabold">{n.title}</p>
+                      <p>{n.message}</p>
+                    </div>
+                    <span className="text-[10px] font-mono-tabular text-[#000000]/60 shrink-0">
+                      {new Date(n.createdAtMs).toLocaleTimeString()}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* MAIN PANEL VIEW CONTAINER */}
+        <main className="p-4 sm:p-6 lg:p-8 space-y-6 flex-1">
+          {adminSessionInfo?.syncError && (
+            <div
+              role="alert"
+              className="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-900"
+            >
+              {adminSessionInfo.syncError}
+            </div>
+          )}
+
+          {ordersError && (
+            <div
+              role="alert"
+              className="p-3 rounded-2xl bg-rose-50 border border-rose-300 text-xs font-semibold text-rose-800"
+            >
+              {ordersError}
+            </div>
+          )}
+
+          {/* 1. DASHBOARD OVERVIEW */}
+          {activeSection === 'overview' && (
+            <div className="space-y-6">
+              {/* Quick Summary KPI Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {dashboardStatCards.map((stat) => (
+                  <button
+                    key={stat.label}
+                    type="button"
+                    onClick={stat.onClick}
+                    className="gd-admin-stat-card rounded-2xl p-4 sm:p-5 text-left space-y-2 cursor-pointer group"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] sm:text-xs font-bold text-[#121B30]/75 uppercase tracking-wider">
+                        {stat.label}
+                      </span>
+                      <span className="w-10 h-10 rounded-xl gd-admin-gradient-badge flex items-center justify-center shrink-0">
+                        {stat.icon}
                       </span>
                     </div>
+                    <p className="font-mono-tabular text-xl sm:text-3xl font-extrabold text-[#121B30]">
+                      {stat.value}
+                    </p>
+                    <p className="text-[11px] text-[#000000]/65 flex items-center justify-between gap-1">
+                      <span className="truncate">{stat.subtext}</span>
+                      <ArrowUpRight className="w-3.5 h-3.5 text-[#4975B9] opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                    </p>
+                  </button>
+                ))}
+              </div>
 
-                    <div className="pt-2">
-                      <div className="grid grid-cols-7 gap-2 items-end h-40">
-                        {analyticsSeries.map((day) => {
-                          const heightPct =
-                            day.ordersCount > 0
-                              ? Math.max(16, Math.round((day.ordersCount / maxDayOrders) * 100))
-                              : 6;
-                          return (
-                            <div
-                              key={day.dateKey}
-                              className="flex flex-col items-center justify-end h-full gap-1.5 min-w-0"
-                              title={`${day.label}: ${day.ordersCount} order(s) · ${formatPriceINR(day.revenue)}`}
-                            >
-                              <span className="text-[10px] font-mono-tabular font-bold text-[#000000]">
-                                {day.ordersCount}
-                              </span>
-                              <div className="w-full max-w-[36px] flex-1 flex items-end bg-[#ACC0ED]/30 rounded-lg overflow-hidden p-0.5 border border-[#ACC0ED]">
-                                <div
-                                  className={`w-full rounded-md transition-all duration-300 ${
-                                    day.ordersCount > 0
-                                      ? 'bg-gradient-to-t from-[#121B30] to-[#4975B9]'
-                                      : 'bg-slate-200'
-                                  }`}
-                                  style={{ height: `${heightPct}%` }}
-                                />
-                              </div>
-                              <span className="text-[10px] font-medium text-[#000000]/65 truncate w-full text-center">
-                                {day.label}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Order Status Chart / Breakdown */}
-                  <div
-                    className="lg:col-span-5 bg-white border border-[#ACC0ED] rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-[0_4px_20px_rgba(18,27,48,0.08)]"
-                    data-testid="admin-order-status-chart"
+              {/* Quick Admin Shortcuts */}
+              <div className="gd-card rounded-2xl p-4 sm:p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-display font-bold text-base text-[#121B30]">
+                    Quick Studio Controls
+                  </h2>
+                  <span className="text-[11px] font-semibold text-[#4975B9]">
+                    Instant Firebase Sync
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => navigateSection('services')}
+                    className="gd-glow-btn-blue px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    <div>
-                      <h2 className="font-display font-bold text-base text-[#000000]">
-                        Order Status Breakdown
-                      </h2>
-                      <p className="text-xs text-[#000000]/65">
-                        Live distribution across {stats.totalOrders} studio orders
-                      </p>
-                    </div>
+                    <FolderKanban className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Services</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateSection('prices')}
+                    className="gd-glow-btn-blue px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Tag className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Manage Prices</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateSection('deals')}
+                    className="gd-glow-btn-blue px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Percent className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Discounts &amp; Offers</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateSection('offer-management')}
+                    className="gd-glow-btn-blue px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Gift className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Offer Management</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateSection('categories')}
+                    className="gd-glow-btn-blue px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Layers className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Categories</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateSection('service-logo-manager')}
+                    className="gd-glow-btn-blue px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <ImagePlus className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Service Logos</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateSection('website-photos')}
+                    className="gd-glow-btn-blue px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Website Photos</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateSection('orders')}
+                    className="gd-glow-btn-blue px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Package className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Orders</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateSection('menu-management')}
+                    className="gd-glow-btn-blue px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <ListPlus className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Menu Links</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateSection('website-settings')}
+                    className="gd-glow-btn-blue px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Settings className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Settings</span>
+                  </button>
+                </div>
+              </div>
 
-                    <div className="space-y-2.5">
-                      {statusBreakdownItems.map((item) => {
-                        const pct =
-                          stats.totalOrders > 0
-                            ? Math.round((item.count / stats.totalOrders) * 100)
-                            : 0;
-                        return (
-                          <div key={item.label} className="space-y-1">
-                            <div className="flex items-center justify-between text-xs">
-                              <span className="font-semibold text-[#000000]">{item.label}</span>
-                              <span
-                                className={`px-2 py-0.5 rounded-md border text-[10px] font-mono-tabular font-bold ${item.badgeClass}`}
-                              >
-                                {item.count} ({pct}%)
-                              </span>
-                            </div>
-                            <div className="w-full h-2 rounded-full bg-[#ACC0ED]/35 overflow-hidden">
-                              <div
-                                className={`h-full rounded-full transition-all duration-300 ${item.barClass}`}
-                                style={{ width: `${Math.max(item.count > 0 ? 6 : 0, pct)}%` }}
-                              />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+              {/* Order Analytics Chart Preview */}
+              <div className="gd-card rounded-2xl p-5 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display font-bold text-lg text-[#121B30] flex items-center gap-2">
+                      <TrendingUp className="w-5 h-5 text-[#4975B9]" aria-hidden="true" />
+                      <span>Sales &amp; Order Volume Trend (Last 7 Days)</span>
+                    </h3>
+                    <p className="text-xs text-[#000000]/65 mt-0.5">
+                      Live activity synced directly from Firebase Firestore
+                    </p>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => navigateSection('analytics')}
+                    className="gd-glow-btn-royal px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    View Full Analytics →
+                  </button>
                 </div>
 
-                {/* Category-Wise Analytics Breakdown */}
-                <div className="bg-white border border-[#ACC0ED] rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-[0_4px_20px_rgba(18,27,48,0.08)]" data-testid="admin-category-analytics">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h2 className="font-display font-bold text-base sm:text-lg text-[#000000]">
-                        Category-Wise Performance ({stats.categoryBreakdown.length} Categories)
-                      </h2>
-                      <p className="text-xs text-[#000000]/70">
-                        Live breakdown of active services, customer orders, paid count, and revenue per category.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => navigateSection('categories')}
-                      className="gd-glow-btn-blue px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Manage Categories</span>
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                    {stats.categoryBreakdown.map((item) => {
-                      const catConfig = normalizedCategories.find((c) => c.id === item.categoryId);
+                <div className="pt-4 pb-2">
+                  <div className="grid grid-cols-7 gap-3 items-end h-44">
+                    {analyticsSeries.map((day) => {
+                      const heightPct =
+                        day.ordersCount > 0
+                          ? Math.max(16, Math.round((day.ordersCount / maxDayOrders) * 100))
+                          : 8;
                       return (
                         <div
-                          key={item.categoryId}
-                          className="rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] p-3.5 space-y-2"
+                          key={day.dateKey}
+                          className="flex flex-col items-center gap-2 h-full justify-end"
                         >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            {catConfig && <CategoryLogo category={catConfig} size="xs" />}
-                            <p className="font-bold text-sm text-[#000000] truncate">
-                              {item.categoryName}
-                            </p>
-                          </div>
-                          <div className="grid grid-cols-3 gap-2 text-[11px] pt-1.5 border-t border-[#ACC0ED]">
-                            <div>
-                              <span className="text-[#000000]/65 block">Services</span>
-                              <span className="font-mono-tabular font-bold text-[#000000]">
-                                {item.activeServices}/{item.totalServices}
-                              </span>
-                            </div>
-                            <div>
-                              <span className="text-[#000000]/65 block">Orders</span>
-                              <span className="font-mono-tabular font-bold text-[#000000]">
-                                {item.totalOrders} ({item.paidOrders} paid)
-                              </span>
-                            </div>
-                            <div className="text-right">
-                              <span className="text-[#000000]/65 block">Revenue</span>
-                              <span className="font-mono-tabular font-bold text-[#4975B9]">
-                                {formatPriceINR(item.totalRevenue)}
-                              </span>
+                          <span className="text-[11px] font-mono-tabular font-bold text-[#121B30]">
+                            {day.ordersCount > 0 ? day.ordersCount : ''}
+                          </span>
+                          <div
+                            className="w-full max-w-[50px] rounded-t-lg bg-[#4975B9] hover:bg-[#121B30] transition-all relative group"
+                            style={{ height: `${heightPct}%` }}
+                          >
+                            <div className="absolute bottom-full mb-1 left-1/2 -translate-x-1/2 bg-[#121B30] text-white text-[10px] px-2 py-1 rounded shadow-xl opacity-0 group-hover:opacity-100 pointer-events-none whitespace-nowrap z-10">
+                              {day.dateKey}: {day.ordersCount} orders ({formatPriceINR(day.revenue)})
                             </div>
                           </div>
+                          <span className="text-[10px] font-semibold text-[#000000]/70 truncate max-w-full">
+                            {day.dateKey.slice(5)}
+                          </span>
                         </div>
                       );
                     })}
                   </div>
                 </div>
-
-                {/* Recent Orders Section */}
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h2 className="font-display font-bold text-lg sm:text-xl text-[#000000]">
-                        Recent Orders
-                      </h2>
-                      <p className="text-xs text-[#000000]/75">
-                        Newest studio orders first ({stats.inProgressOrders} In Progress · {stats.processingOrders} Processing)
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => navigateSection('orders', 'ALL')}
-                      className="gd-glow-btn-royal px-4 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <span>View All Orders</span>
-                      <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  <AdminOrdersPanel
-                    orders={orders.slice(0, 15)}
-                    services={services}
-                    settings={settings}
-                    statusFilterMode="ALL"
-                    viewVariant="orders"
-                    focusOrderId={focusOrderId}
-                    onClearFocusOrder={() => setFocusOrderId(null)}
-                  />
-                </div>
               </div>
-            )}
 
-            {/* ORDERS */}
-            {activeSection === 'orders' && (
-              <AdminOrdersPanel
-                orders={orders}
-                services={services}
-                settings={settings}
-                statusFilterMode={ordersInitialFilter}
-                viewVariant="orders"
-                focusOrderId={focusOrderId}
-                onClearFocusOrder={() => setFocusOrderId(null)}
-                titleOverride={`All Studio Orders (${orders.length})`}
-              />
-            )}
+              {/* Recent Orders Table on Dashboard */}
+              <div className="gd-card rounded-2xl p-5 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display font-bold text-lg text-[#121B30]">
+                      Recent Customer Orders
+                    </h3>
+                    <p className="text-xs text-[#000000]/65">Latest incoming studio orders</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigateSection('orders')}
+                    className="gd-glow-btn-royal px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    Manage All Orders ({orders.length}) →
+                  </button>
+                </div>
 
-            {/* BOOKINGS */}
-            {activeSection === 'bookings' && (
-              <AdminOrdersPanel
-                orders={orders}
-                services={services}
-                settings={settings}
-                statusFilterMode="ALL"
-                viewVariant="bookings"
-                focusOrderId={focusOrderId}
-                onClearFocusOrder={() => setFocusOrderId(null)}
-                titleOverride={`Service Bookings & Customer Briefs (${orders.length})`}
-              />
-            )}
+                {orders.length === 0 ? (
+                  <p className="text-xs text-[#000000]/65 py-8 text-center">
+                    No orders placed yet. Orders will appear here in real time.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="bg-[#121B30] text-white font-bold">
+                          <th className="p-3 rounded-tl-xl">Order ID</th>
+                          <th className="p-3">Customer Name</th>
+                          <th className="p-3">Service</th>
+                          <th className="p-3">Amount</th>
+                          <th className="p-3">Payment</th>
+                          <th className="p-3">Status</th>
+                          <th className="p-3 rounded-tr-xl text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#ACC0ED]/60">
+                        {orders.slice(0, 6).map((ord) => {
+                          const paid = isPaymentSettled(ord.paymentStatus);
+                          return (
+                            <tr
+                              key={ord.orderId}
+                              className="hover:bg-[#ACC0ED]/15 transition-colors"
+                            >
+                              <td className="p-3 font-mono-tabular font-bold text-[#121B30]">
+                                {ord.orderId}
+                              </td>
+                              <td className="p-3 font-semibold text-[#000000]">
+                                {ord.customerName}
+                              </td>
+                              <td className="p-3 text-[#000000]/80">{ord.serviceName}</td>
+                              <td className="p-3 font-mono-tabular font-bold text-[#4975B9]">
+                                {formatPriceINR(ord.finalAmount || ord.servicePrice || 0)}
+                              </td>
+                              <td className="p-3">
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                    paid
+                                      ? 'bg-[#41D181]/25 border-[#2EBB6C] text-[#000000]'
+                                      : 'bg-amber-50 border-amber-300 text-amber-900'
+                                  }`}
+                                >
+                                  {ord.paymentMethod || 'Online'} · {ord.paymentStatus || 'Pending'}
+                                </span>
+                              </td>
+                              <td className="p-3">
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#ACC0ED]/35 border border-[#4975B9]/30 text-[#121B30]">
+                                  {ord.status || 'Pending'}
+                                </span>
+                              </td>
+                              <td className="p-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setFocusOrderId(ord.orderId);
+                                    navigateSection('orders', 'ALL');
+                                  }}
+                                  className="gd-glow-btn-blue px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer"
+                                >
+                                  Manage
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
-            {/* PAYMENT STATUS */}
-            {activeSection === 'payments' && (
-              <AdminOrdersPanel
-                orders={orders}
-                services={services}
-                settings={settings}
-                statusFilterMode="ALL"
-                viewVariant="payments"
-                focusOrderId={focusOrderId}
-                onClearFocusOrder={() => setFocusOrderId(null)}
-                titleOverride={`Payment Status & Verification (${orders.length})`}
-              />
-            )}
+          {/* 2. ANALYTICS */}
+          {activeSection === 'analytics' && (
+            <AdminAnalyticsPanel orders={orders} services={services} />
+          )}
 
-            {/* PRODUCTS / SERVICES */}
-            {activeSection === 'services' && (
-              <AdminServicesPanel services={services} settings={settings} mode="services" />
-            )}
+          {/* 3. ORDERS MANAGEMENT */}
+          {activeSection === 'orders' && (
+            <AdminOrdersPanel
+              orders={orders}
+              services={services}
+              statusFilterMode={ordersInitialFilter}
+              focusOrderId={focusOrderId}
+              onClearFocusOrder={() => setFocusOrderId(null)}
+              settings={settings}
+            />
+          )}
 
-            {/* SERVICE DETAILS MANAGER */}
-            {activeSection === 'service-details' && (
-              <AdminServiceDetailsManager services={services} settings={settings} />
-            )}
+          {/* 4. SERVICES MANAGEMENT */}
+          {activeSection === 'services' && (
+            <AdminServicesPanel services={services} settings={settings} mode="services" />
+          )}
 
-            {/* MANAGE WEBSITE PHOTOS */}
-            {activeSection === 'website-photos' && (
-              <AdminWebsitePhotosPanel
-                mode="website-photos"
-                settings={settings}
-                services={services}
-              />
-            )}
+          {/* 5. SERVICE DETAILS MANAGER */}
+          {activeSection === 'service-details' && (
+            <AdminServiceDetailsManager services={services} settings={settings} />
+          )}
 
-            {/* MANAGE CATEGORIES */}
-            {activeSection === 'categories' && (
-              <AdminSettingsAndGalleryPanel
-                section="categories"
-                orders={orders}
-                settings={settings}
-                services={services}
-              />
-            )}
+          {/* 6. SERVICE LOGO MANAGER */}
+          {activeSection === 'service-logo-manager' && (
+            <AdminServiceLogoManager services={services} settings={settings} />
+          )}
 
-            {/* MANAGE PRICES */}
-            {activeSection === 'prices' && (
-              <AdminServicesPanel services={services} settings={settings} mode="prices" />
-            )}
+          {/* HOME BANNER IMAGE MANAGER */}
+          {activeSection === 'home-banner' && (
+            <AdminHomeBannerManager settings={settings} />
+          )}
 
-            {/* MANAGE DEALS / OFFERS */}
-            {activeSection === 'deals' && (
-              <AdminServicesPanel services={services} settings={settings} mode="deals" />
-            )}
+          {/* 7. WEBSITE PHOTOS */}
+          {activeSection === 'website-photos' && (
+            <AdminWebsitePhotosPanel settings={settings} services={services} />
+          )}
 
-            {/* LOGO & IMAGE EDITOR MANAGER */}
-            {activeSection === 'logo-editor' && (
-              <AdminLogoEditorPanel settings={settings} services={services} />
-            )}
+          {/* 8. CATEGORIES MANAGEMENT */}
+          {activeSection === 'categories' && (
+            <AdminSettingsAndGalleryPanel
+              section="categories"
+              orders={orders}
+              settings={settings}
+              services={services}
+            />
+          )}
 
-            {/* CUSTOMERS */}
-            {activeSection === 'customers' && (
-              <AdminSettingsAndGalleryPanel
-                section="customers"
-                orders={orders}
-                settings={settings}
-              />
-            )}
+          {/* 9. MANAGE PRICES */}
+          {activeSection === 'prices' && (
+            <AdminServicesPanel services={services} settings={settings} mode="prices" />
+          )}
 
-            {/* NOTIFICATIONS */}
-            {activeSection === 'notifications' && <AdminNotificationsPanel />}
+          {/* 10. DISCOUNTS & OFFERS */}
+          {activeSection === 'deals' && (
+            <AdminServicesPanel services={services} settings={settings} mode="deals" />
+          )}
 
-            {/* WEBSITE SETTINGS */}
-            {activeSection === 'website-settings' && (
-              <AdminSettingsAndGalleryPanel
-                section="website"
-                orders={orders}
-                settings={settings}
-                services={services}
-              />
-            )}
-          </main>
-        </div>
+          {/* OFFER MANAGEMENT */}
+          {activeSection === 'offer-management' && (
+            <AdminOfferManagementPanel offers={promoOffers} />
+          )}
+
+          {/* 11. LOGO & IMAGE EDITOR */}
+          {activeSection === 'logo-editor' && (
+            <AdminLogoEditorPanel settings={settings} services={services} />
+          )}
+
+          {/* 12. CUSTOMERS */}
+          {activeSection === 'customers' && (
+            <AdminSettingsAndGalleryPanel
+              section="customers"
+              orders={orders}
+              settings={settings}
+              services={services}
+            />
+          )}
+
+          {/* 13. BOOKINGS */}
+          {activeSection === 'bookings' && (
+            <AdminOrdersPanel
+              orders={orders}
+              services={services}
+              statusFilterMode="ALL"
+              viewVariant="bookings"
+              settings={settings}
+            />
+          )}
+
+          {/* 14. PAYMENTS */}
+          {activeSection === 'payments' && (
+            <AdminOrdersPanel
+              orders={orders}
+              services={services}
+              statusFilterMode="ALL"
+              viewVariant="payments"
+              settings={settings}
+            />
+          )}
+
+          {/* 15. REPORTS */}
+          {activeSection === 'reports' && (
+            <AdminReportsPanel orders={orders} services={services} />
+          )}
+
+          {/* 16. NOTIFICATIONS */}
+          {activeSection === 'notifications' && <AdminNotificationsPanel />}
+
+          {/* 17. MENU MANAGEMENT */}
+          {activeSection === 'menu-management' && (
+            <AdminMenuManagementPanel
+              menuItems={dynamicMenuItems}
+              services={services}
+              settings={settings}
+            />
+          )}
+
+          {/* 18. SETTINGS */}
+          {activeSection === 'website-settings' && (
+            <AdminSettingsAndGalleryPanel
+              section="website"
+              orders={orders}
+              settings={settings}
+              services={services}
+            />
+          )}
+        </main>
       </div>
     </div>
   );

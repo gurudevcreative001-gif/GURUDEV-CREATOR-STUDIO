@@ -152,6 +152,23 @@ test('validateDesignDetailsInput and validateOrderInput handle Razorpay and QR/U
     paymentMethod: 'Razorpay',
   });
   assert.deepEqual(razorpayValid, {});
+
+  // Cash on Delivery (COD) passes validation without UTR or online payment checkbox
+  const codValid = validateOrderInput({
+    customerName: 'Rakesh Patel',
+    mobile: '+91 98765 43210',
+    serviceId: 'video-reels-edit',
+    serviceName: 'Instagram Reels Editing',
+    designSize: '1080 x 1920 px (Reels)',
+    language: 'Gujarati',
+    designText: '',
+    requirements: 'Edit 30 sec reel with beat sync',
+    specialInstructions: '',
+    paymentMethod: 'COD',
+    paymentReference: '',
+    paymentCompletedChecked: false,
+  });
+  assert.deepEqual(codValid, {});
 });
 
 test('normalizeOrderStatus preserves legacy statuses and maps cleanly to the 4 live order progress steps', () => {
@@ -161,6 +178,8 @@ test('normalizeOrderStatus preserves legacy statuses and maps cleanly to the 4 l
   assert.equal(normalizeOrderStatus('DESIGNING'), 'Processing');
   assert.equal(normalizeOrderStatus('DESIGN COMPLETED'), 'Completed');
   assert.equal(normalizeOrderStatus('DELIVERED'), 'Completed');
+  assert.equal(normalizeOrderStatus('CONFIRMED'), 'Confirmed');
+  assert.equal(normalizeOrderStatus('Confirmed'), 'Confirmed');
   assert.equal(normalizeOrderStatus('CANCELLED'), 'Cancelled');
 
   const pending = getLiveOrderStepsState('Pending', 'PAYMENT VERIFICATION PENDING');
@@ -168,6 +187,11 @@ test('normalizeOrderStatus preserves legacy statuses and maps cleanly to the 4 l
   assert.equal(pending.friendlyLabel, 'Pending');
   assert.equal(pending.steps.length, 4);
   assert.equal(getOrderProgressPercent('Pending'), 25);
+
+  const confirmed = getLiveOrderStepsState('Confirmed', 'Pending');
+  assert.equal(confirmed.currentStepIndex, 0);
+  assert.equal(confirmed.friendlyLabel, 'Confirmed');
+  assert.equal(getOrderProgressPercent('Confirmed'), 35);
 
   const inProgress = getLiveOrderStepsState('In Progress', 'PAYMENT VERIFIED');
   assert.equal(inProgress.currentStepIndex, 1);
@@ -249,12 +273,39 @@ test('formatWhatsAppMessage and buildWhatsAppUrl include order ID, price, paymen
 
   const url = buildWhatsAppUrl('98765 43210', msg);
   assert.ok(url.startsWith('https://wa.me/919876543210?text='));
+
+  const codMsg = formatWhatsAppMessage({
+    brandName: 'Gurudev Studio',
+    orderId: 'GD-261125-9001',
+    customerName: 'Asha Patel',
+    mobile: '9876543210',
+    serviceName: 'Wedding Shooting & Highlight',
+    servicePrice: 2500,
+    discountAmount: 0,
+    finalAmount: 2500,
+    paymentMethod: 'COD',
+    paymentReference: '',
+    paymentStatus: 'Pending',
+    designSize: 'Custom',
+    language: 'Gujarati',
+    requirements: 'Full day wedding shoot coverage',
+    designText: '',
+    specialInstructions: '',
+  });
+  assert.ok(codMsg.includes('Payment Method: COD'));
+  assert.ok(codMsg.includes('Payment Mode: Cash on Delivery (Pay on Delivery)'));
+  assert.ok(codMsg.includes('Payment Status: Pending'));
+  assert.equal(codMsg.includes('UTR'), false);
 });
 
 test('getDeliveryStatusText and formatPriceINR handle states cleanly', () => {
   assert.equal(
     getDeliveryStatusText('Pending'),
     'Pending — Awaiting Studio Review'
+  );
+  assert.equal(
+    getDeliveryStatusText('Confirmed'),
+    'Confirmed — Cash on Delivery Order Confirmed'
   );
   assert.equal(getDeliveryStatusText('In Progress'), 'In Progress — Designer Assigned & Working');
   assert.equal(getDeliveryStatusText('Processing'), 'Processing — Finalizing Artwork & Quality Check');

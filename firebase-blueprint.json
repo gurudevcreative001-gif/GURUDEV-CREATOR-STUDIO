@@ -7,10 +7,10 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "serviceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "serviceName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "serviceName": { "type": "string", "minLength": 1, "maxLength": 240 },
         "categoryId": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 240 },
         "price": { "type": "number" },
         "originalPrice": { "type": "number" },
         "discountedPrice": { "type": "number" },
@@ -86,7 +86,7 @@
         "specialInstructions": { "type": "string", "minLength": 0, "maxLength": 1500 },
         "referencePhotos": { "type": "array" },
         "logoUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
-        "paymentMethod": { "type": "string", "enum": ["Razorpay", "Scan & Pay QR", "UPI Payment"] },
+        "paymentMethod": { "type": "string", "enum": ["Razorpay", "Scan & Pay QR", "UPI Payment", "COD"] },
         "paymentReference": { "type": "string", "minLength": 0, "maxLength": 80 },
         "paymentScreenshotUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
         "razorpayOrderId": { "type": "string", "minLength": 0, "maxLength": 80 },
@@ -94,12 +94,13 @@
         "razorpaySignature": { "type": "string", "minLength": 0, "maxLength": 128 },
         "paymentStatus": {
           "type": "string",
-          "enum": ["PAYMENT VERIFICATION PENDING", "PAYMENT VERIFIED", "PAYMENT REJECTED"]
+          "enum": ["PAYMENT VERIFICATION PENDING", "PAYMENT VERIFIED", "PAYMENT REJECTED", "Pending", "Paid"]
         },
         "status": {
           "type": "string",
           "enum": [
             "Pending",
+            "Confirmed",
             "In Progress",
             "Processing",
             "Completed",
@@ -156,14 +157,16 @@
         "designSize": { "type": "string", "minLength": 1, "maxLength": 100 },
         "language": { "type": "string", "enum": ["Gujarati", "Hindi", "English"] },
         "requirements": { "type": "string", "minLength": 0, "maxLength": 3000 },
+        "paymentMethod": { "type": "string", "enum": ["Razorpay", "Scan & Pay QR", "UPI Payment", "COD"] },
         "paymentStatus": {
           "type": "string",
-          "enum": ["PAYMENT VERIFICATION PENDING", "PAYMENT VERIFIED", "PAYMENT REJECTED"]
+          "enum": ["PAYMENT VERIFICATION PENDING", "PAYMENT VERIFIED", "PAYMENT REJECTED", "Pending", "Paid"]
         },
         "status": {
           "type": "string",
           "enum": [
             "Pending",
+            "Confirmed",
             "In Progress",
             "Processing",
             "Completed",
@@ -216,7 +219,7 @@
       "description": "Editable website branding, contact, WhatsApp, discount, Razorpay public config, menu visibility, and payment settings.",
       "type": "object",
       "properties": {
-        "brandName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "brandName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "logoUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
         "ownerName": { "type": "string", "minLength": 0, "maxLength": 80 },
         "ownerEmail": { "type": "string", "minLength": 0, "maxLength": 150 },
@@ -226,25 +229,30 @@
           "description": "Previous image URLs keyed by media slot for instant Admin restore."
         },
         "whatsappNumber": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "whatsappCommunityEnabled": { "type": "boolean" },
         "whatsappCommunityUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "whatsappCommunityMarqueeText": { "type": "string", "minLength": 0, "maxLength": 400 },
         "instagramUrl": { "type": "string", "minLength": 0, "maxLength": 300 },
         "contactEmail": { "type": "string", "minLength": 0, "maxLength": 120 },
         "contactPhone": { "type": "string", "minLength": 0, "maxLength": 100 },
-        "contactAddress": { "type": "string", "minLength": 0, "maxLength": 250 },
-        "websiteDescription": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "contactAddress": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "websiteDescription": { "type": "string", "minLength": 1, "maxLength": 1500 },
         "paymentQrUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
         "upiId": { "type": "string", "minLength": 0, "maxLength": 100 },
         "razorpayEnabled": { "type": "boolean" },
         "razorpayKeyId": { "type": "string", "minLength": 0, "maxLength": 100 },
         "razorpayMerchantName": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "codEnabled": { "type": "boolean" },
         "addFundsEnabled": { "type": "boolean" },
         "addFundsMinAmount": { "type": "number" },
         "addFundsMaxAmount": { "type": "number" },
         "discountPercent": { "type": "number" },
         "discountFlat": { "type": "number" },
         "discountLabel": { "type": "string", "minLength": 0, "maxLength": 80 },
-        "bannerTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "bannerSubtitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "discountStartDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "discountEndDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "bannerTitle": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "bannerSubtitle": { "type": "string", "minLength": 1, "maxLength": 600 },
         "bannerImageUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
         "sliderImages": {
           "type": "array",
@@ -294,12 +302,16 @@
     },
     "AdminUser": {
       "title": "AdminUser",
-      "description": "Authorized admin role mapping.",
+      "description": "Authorized admin role mapping keyed by Firebase Auth UID.",
       "type": "object",
       "properties": {
-        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "minLength": 3, "maxLength": 150 },
-        "addedAt": { "type": "string", "format": "date-time" }
+        "role": { "type": "string", "enum": ["admin"] },
+        "active": { "type": "boolean" },
+        "emailVerified": { "type": "boolean" },
+        "addedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "addedAt"]
     },
@@ -335,6 +347,121 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "mediaType", "mediaUrl", "title", "description", "category", "enabled", "displayOrder", "createdAt", "updatedAt"]
+    },
+    "ServiceLogo": {
+      "title": "ServiceLogo",
+      "description": "Dynamic per-service or per-category logo image URL and live adjustment transforms keyed by dynamic targetId.",
+      "type": "object",
+      "properties": {
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["service", "category"] },
+        "serviceName": { "type": "string", "minLength": 1, "maxLength": 360 },
+        "logoUrl": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "widthPercent": { "type": "number" },
+        "heightPercent": { "type": "number" },
+        "zoom": { "type": "number" },
+        "offsetX": { "type": "number" },
+        "offsetY": { "type": "number" },
+        "rotation": { "type": "number" },
+        "aspectLocked": { "type": "boolean" },
+        "naturalWidth": { "type": "number" },
+        "naturalHeight": { "type": "number" },
+        "crop": {
+          "type": "object",
+          "properties": {
+            "x": { "type": "number" },
+            "y": { "type": "number" },
+            "width": { "type": "number" },
+            "height": { "type": "number" }
+          },
+          "required": ["x", "y", "width", "height"]
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "targetId",
+        "targetType",
+        "serviceName",
+        "logoUrl",
+        "widthPercent",
+        "heightPercent",
+        "zoom",
+        "offsetX",
+        "offsetY",
+        "rotation",
+        "aspectLocked",
+        "naturalWidth",
+        "naturalHeight",
+        "crop",
+        "updatedAt"
+      ]
+    },
+    "DynamicMenuItem": {
+      "title": "DynamicMenuItem",
+      "description": "Admin-managed website menu item supporting custom titles, preset or uploaded icons, platform/custom URLs, ordering, and enable/disable state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subtitle": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "linkType": { "type": "string", "enum": ["instagram", "youtube", "facebook", "telegram", "whatsapp", "custom"] },
+        "url": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "iconType": { "type": "string", "enum": ["preset", "custom"] },
+        "iconKey": { "type": "string", "enum": ["instagram", "youtube", "facebook", "telegram", "whatsapp", "globe", "link", "video", "photo", "sparkles", "star", "store"] },
+        "customIconUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "enabled": { "type": "boolean" },
+        "displayOrder": { "type": "number" },
+        "openInNewTab": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "linkType",
+        "url",
+        "iconType",
+        "iconKey",
+        "customIconUrl",
+        "enabled",
+        "displayOrder",
+        "openInNewTab",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PromoOffer": {
+      "title": "PromoOffer",
+      "description": "Dynamic promotional offer with discount percentage, flat discount amount, promo code, banner image, schedule dates, and active toggle managed by Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 1200 },
+        "discountPercent": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "bannerUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "promoCode": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "startDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "expiryDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "discountPercent",
+        "discountAmount",
+        "bannerUrl",
+        "promoCode",
+        "startDate",
+        "expiryDate",
+        "enabled",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -373,6 +500,18 @@
     "/demo_gallery/{itemId}": {
       "schema": { "$ref": "#/entities/DemoGalleryItem" },
       "description": "Public showcase photos and MP4 videos displayed in Demo Gallery and managed by Admin."
+    },
+    "/service_logos/{targetId}": {
+      "schema": { "$ref": "#/entities/ServiceLogo" },
+      "description": "Universal dynamic service & category logos with crop/size/zoom/rotation/position adjustments managed by Admin."
+    },
+    "/menu_items/{menuItemId}": {
+      "schema": { "$ref": "#/entities/DynamicMenuItem" },
+      "description": "Dynamic website menu links (social platforms and custom URLs) managed and reordered by Admin."
+    },
+    "/promo_offers/{offerId}": {
+      "schema": { "$ref": "#/entities/PromoOffer" },
+      "description": "Dynamic promotional offers with discount percentage/amount, banner image, promo code, dates, and active toggle."
     }
   }
 }

@@ -29,6 +29,7 @@ import {
   uploadAdminWebsitePhoto,
   validateImageFileForUpload,
 } from '../../utils/mediaUpload';
+import { formatFirestoreUiError } from '../../utils/firestoreUiError';
 import { BouncingDots } from '../Loaders';
 import { SafeImage } from '../SafeImage';
 import { AdminDeleteConfirmModal } from './AdminDeleteConfirmModal';
@@ -75,6 +76,7 @@ export const AdminLogoEditorPanel: React.FC<AdminLogoEditorPanelProps> = ({
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deletingLogo, setDeletingLogo] = useState(false);
   const [interactiveEditorOpen, setInteractiveEditorOpen] = useState(false);
+  const [alsoUpdateSiteBrandLogo, setAlsoUpdateSiteBrandLogo] = useState(true);
 
   useEffect(() => {
     setConfig(normalizeLogoEditorSettings(settings.logoEditorSettings));
@@ -82,7 +84,8 @@ export const AdminLogoEditorPanel: React.FC<AdminLogoEditorPanelProps> = ({
 
   const handleSave = async (
     nextConfig: LogoEditorSettings = config,
-    message = 'Logo & Image Editor settings saved.'
+    message = 'All Changes Saved Successfully — Logo & Image Editor settings saved.',
+    siteLogoUrlOverride?: string
   ): Promise<boolean> => {
     const token = startLoading('Saving Logo Editor settings...');
     setSaving(true);
@@ -92,6 +95,7 @@ export const AdminLogoEditorPanel: React.FC<AdminLogoEditorPanelProps> = ({
       const normalized = normalizeLogoEditorSettings(nextConfig);
       await updateSiteSettings({
         ...settings,
+        ...(siteLogoUrlOverride !== undefined ? { logoUrl: siteLogoUrlOverride } : {}),
         logoEditorSettings: normalized,
       });
       setConfig(normalized);
@@ -99,7 +103,7 @@ export const AdminLogoEditorPanel: React.FC<AdminLogoEditorPanelProps> = ({
       return true;
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : 'Failed to save Logo & Image Editor settings.'
+        formatFirestoreUiError(err, 'Failed to save Logo & Image Editor settings.')
       );
       return false;
     } finally {
@@ -159,10 +163,17 @@ export const AdminLogoEditorPanel: React.FC<AdminLogoEditorPanelProps> = ({
       };
       const nextSettings: SiteSettings = {
         ...settings,
+        ...(alsoUpdateSiteBrandLogo ? { logoUrl: res.url } : {}),
         logoEditorSettings: updated,
       };
       setConfig(updated);
-      const saved = await handleSave(updated, 'Default studio logo uploaded & saved permanently.');
+      const saved = await handleSave(
+        updated,
+        alsoUpdateSiteBrandLogo
+          ? 'All Changes Saved Successfully — Logo updated across Header, Footer & Studio Editor.'
+          : 'All Changes Saved Successfully — Default studio logo saved permanently.',
+        alsoUpdateSiteBrandLogo ? res.url : undefined
+      );
       if (saved && previousUrl && previousUrl !== res.url) {
         if (shouldDeleteStorageMediaUrl(previousUrl, nextSettings, services)) {
           void deleteAdminWebsitePhoto(previousUrl);
@@ -198,6 +209,8 @@ export const AdminLogoEditorPanel: React.FC<AdminLogoEditorPanelProps> = ({
         await deleteAdminWebsitePhoto(previousUrl);
       }
       setDeleteConfirmOpen(false);
+    } catch (err) {
+      setErrorMsg(formatFirestoreUiError(err, 'Failed to delete default studio logo.'));
     } finally {
       setDeletingLogo(false);
     }
@@ -505,6 +518,37 @@ export const AdminLogoEditorPanel: React.FC<AdminLogoEditorPanelProps> = ({
                 style={{ width: `${uploadPercent}%` }}
               />
             </div>
+          )}
+
+          <label className="rounded-xl border border-[#ACC0ED] p-3 flex items-center justify-between gap-2 cursor-pointer bg-[#ACC0ED]/10">
+            <span className="text-xs font-bold text-[#000000]">
+              Also apply uploaded/edited logo across Header &amp; Footer Brand Logo
+            </span>
+            <input
+              type="checkbox"
+              checked={alsoUpdateSiteBrandLogo}
+              onChange={(e) => setAlsoUpdateSiteBrandLogo(e.target.checked)}
+              className="w-4 h-4 accent-[#4975B9]"
+            />
+          </label>
+
+          {resolvedDefaultLogo && resolvedDefaultLogo !== resolveAssetUrl(settings.logoUrl) && (
+            <button
+              type="button"
+              disabled={saving || uploading}
+              onClick={() =>
+                void handleSave(
+                  config,
+                  'Website Brand Logo updated across Header, Footer & Admin!',
+                  config.defaultLogoUrl
+                )
+              }
+              data-testid="admin-apply-logo-sitewide-btn"
+              className="gd-glow-btn-blue w-full min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+            >
+              <CheckCircle2 className="w-4 h-4 text-[#2EBB6C]" aria-hidden="true" />
+              <span>Apply Current Logo Across Website</span>
+            </button>
           )}
 
           <button

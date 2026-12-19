@@ -1,5 +1,6 @@
 import { DEFAULT_SITE_SETTINGS, SEED_SERVICES } from '../src/data/seedCatalog.ts';
-import type { ServiceItem, ServicePricingResult, SiteSettings } from '../src/types/design.ts';
+import type { DiscountRule, ServiceItem, ServicePricingResult, SiteSettings } from '../src/types/design.ts';
+import { normalizeDiscountRule } from '../src/utils/discountOfferUtils.ts';
 import { calculateServicePricing, normalizeServiceDiscountFields } from '../src/utils/pricing.ts';
 
 export type FirestoreRestValue = {
@@ -72,6 +73,36 @@ export async function fetchPublicFirestoreDoc(
   }
 }
 
+export async function fetchPublicFirestoreCollection(
+  projectId: string,
+  databaseId: string,
+  collectionName: string
+): Promise<Array<{ id: string; fields: Record<string, unknown> }>> {
+  const cleanDb = databaseId || '(default)';
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    projectId
+  )}/databases/${encodeURIComponent(cleanDb)}/documents/${encodeURIComponent(
+    collectionName
+  )}?pageSize=200`;
+
+  try {
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return [];
+    const payload = (await res.json()) as { documents?: FirestoreRestDocument[] };
+    const docs = Array.isArray(payload.documents) ? payload.documents : [];
+    return docs
+      .filter((d) => Boolean(d.fields))
+      .map((d) => ({
+        id: String(d.name || '').split('/').pop() || '',
+        fields: decodeFirestoreFields(d.fields),
+      }));
+  } catch {
+    return [];
+  }
+}
+
 export async function resolveAuthoritativePricing(params: {
   projectId: string;
   databaseId: string;
@@ -88,9 +119,10 @@ export async function resolveAuthoritativePricing(params: {
     return null;
   }
 
-  const [serviceFields, settingsFields] = await Promise.all([
+  const [serviceFields, settingsFields, discountDocs] = await Promise.all([
     fetchPublicFirestoreDoc(params.projectId, params.databaseId, `services/${cleanId}`),
     fetchPublicFirestoreDoc(params.projectId, params.databaseId, 'settings/site'),
+    fetchPublicFirestoreCollection(params.projectId, params.databaseId, 'discounts'),
   ]);
 
   const seedMatch = SEED_SERVICES.find((s) => s.id === cleanId);
@@ -138,9 +170,22 @@ export async function resolveAuthoritativePricing(params: {
     discountPercent: Number(rawSettings.discountPercent) || 0,
     discountFlat: Number(rawSettings.discountFlat) || 0,
     discountLabel: typeof rawSettings.discountLabel === 'string' ? rawSettings.discountLabel : '',
+    discountStartDate:
+      typeof rawSettings.discountStartDate === 'string' ? rawSettings.discountStartDate : '',
+    discountEndDate:
+      typeof rawSettings.discountEndDate === 'string' ? rawSettings.discountEndDate : '',
   };
 
-  const pricing = calculateServicePricing(service, settings, params.referenceDateStr);
+  const discounts: DiscountRule[] = discountDocs.map((d) =>
+    normalizeDiscountRule(d.fields as Partial<DiscountRule>, d.id)
+  );
+
+  const pricing = calculateServicePricing(
+    service,
+    settings,
+    params.referenceDateStr,
+    discounts
+  );
 
   return {
     service,

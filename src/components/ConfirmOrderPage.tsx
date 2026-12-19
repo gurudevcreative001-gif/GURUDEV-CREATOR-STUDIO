@@ -8,7 +8,11 @@ import {
   Home,
 } from 'lucide-react';
 import type { ConfirmedOrderSummary, SiteSettings } from '../types/design';
-import { formatPriceINR } from '../utils/orderUtils';
+import {
+  formatPaymentMethodLabel,
+  formatPriceINR,
+  isPaymentSettled,
+} from '../utils/orderUtils';
 import { buildOrderConfirmationWhatsAppUrl } from '../utils/whatsappConfig';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
@@ -155,10 +159,25 @@ export const ConfirmOrderPage: React.FC<ConfirmOrderPageProps> = ({
             </div>
 
             <div className="space-y-1">
+              <span className="text-xs uppercase tracking-wider text-[#000000]/65 font-bold">Payment Method</span>
+              <p data-testid="confirm-payment-method" className="font-bold text-[#000000]">
+                {formatPaymentMethodLabel(latestOrder.paymentMethod)}
+              </p>
+            </div>
+
+            <div className="space-y-1">
+              <span className="text-xs uppercase tracking-wider text-[#000000]/65 font-bold">Order Status</span>
+              <p data-testid="confirm-order-status" className="font-bold text-[#4975B9]">
+                {latestOrder.orderStatus || 'Confirmed'}
+              </p>
+            </div>
+
+            <div className="space-y-1">
               <span className="text-xs uppercase tracking-wider text-[#000000]/65 font-bold">Payment Status</span>
               <p
+                data-testid="confirm-payment-status"
                 className={`font-bold ${
-                  latestOrder.paymentStatus === 'PAYMENT VERIFIED'
+                  isPaymentSettled(latestOrder.paymentStatus)
                     ? 'text-[#000000] inline-block px-2 py-0.5 rounded-lg bg-[#41D181]/30'
                     : 'text-[#4975B9]'
                 }`}

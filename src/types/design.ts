@@ -49,6 +49,7 @@ export interface ServiceCategoryConfig {
 
 export const ORDER_STATUSES = [
   'Pending',
+  'Confirmed',
   'In Progress',
   'Processing',
   'Completed',
@@ -70,6 +71,8 @@ export const PAYMENT_VERIFICATION_STATUSES = [
   'PAYMENT VERIFICATION PENDING',
   'PAYMENT VERIFIED',
   'PAYMENT REJECTED',
+  'Pending',
+  'Paid',
 ] as const;
 
 export type PaymentVerificationStatus = (typeof PAYMENT_VERIFICATION_STATUSES)[number];
@@ -78,6 +81,7 @@ export const PAYMENT_METHOD_OPTIONS = [
   'Razorpay',
   'Scan & Pay QR',
   'UPI Payment',
+  'COD',
 ] as const;
 
 export type PaymentMethodOption = (typeof PAYMENT_METHOD_OPTIONS)[number];
@@ -89,6 +93,45 @@ export type DesignLanguage = (typeof DESIGN_LANGUAGES)[number];
 export type ServiceDiscountType = 'none' | 'fixed' | 'percentage' | 'custom_price';
 
 export type OfferStatus = 'active' | 'scheduled' | 'expired' | 'inactive';
+
+export type DiscountRuleType = 'percentage' | 'fixed';
+
+export type DiscountScope = 'all' | 'category' | 'service';
+
+export type RuleScheduleStatus = 'active' | 'scheduled' | 'expired' | 'disabled';
+
+export interface DiscountRule {
+  id: string;
+  name: string;
+  discountType: DiscountRuleType;
+  discountValue: number;
+  scope: DiscountScope;
+  categoryId: string;
+  categoryName?: string;
+  serviceId: string;
+  serviceName?: string;
+  startDate: string;
+  expiryDate: string;
+  minOrderAmount: number;
+  enabled: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PromotionalOffer {
+  id: string;
+  title: string;
+  description: string;
+  discountPercent: number;
+  discountAmount: number;
+  bannerUrl: string;
+  promoCode: string;
+  startDate: string;
+  expiryDate: string;
+  enabled: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
 
 export interface ServiceItem {
   id: string;
@@ -117,6 +160,7 @@ export interface ServiceItem {
   turnaround: string;
   deliverables: string[];
   features?: string[];
+  previousEnabled?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -130,8 +174,10 @@ export interface ServicePricingResult {
   discountPercentage: number;
   offerStatus: OfferStatus;
   isOfferActive: boolean;
-  offerSource: 'service' | 'storewide' | 'none';
+  offerSource: 'discount_rule' | 'service' | 'storewide' | 'none';
   offerLabel: string;
+  appliedDiscountId?: string;
+  appliedDiscountName?: string;
 }
 
 export type OrderStatusFilter = 'All' | OrderStatus;
@@ -187,6 +233,7 @@ export interface OrderTrackingRecord {
   servicePrice?: number;
   discountAmount?: number;
   finalAmount?: number;
+  paymentMethod?: PaymentMethodOption;
   paymentStatus?: PaymentVerificationStatus;
   status: OrderStatus;
   deliveryStatus: string;
@@ -348,7 +395,9 @@ export interface SiteSettings {
   ownerProfilePhotoUrl?: string;
   mediaBackups?: Record<string, string>;
   whatsappNumber: string;
+  whatsappCommunityEnabled?: boolean;
   whatsappCommunityUrl?: string;
+  whatsappCommunityMarqueeText?: string;
   instagramUrl: string;
   contactEmail: string;
   contactPhone: string;
@@ -359,12 +408,21 @@ export interface SiteSettings {
   razorpayEnabled?: boolean;
   razorpayKeyId?: string;
   razorpayMerchantName?: string;
+  codEnabled?: boolean;
   discountPercent: number;
   discountFlat: number;
   discountLabel: string;
+  discountStartDate?: string;
+  discountEndDate?: string;
   bannerTitle: string;
   bannerSubtitle: string;
   bannerImageUrl: string;
+  homeBannerEnabled?: boolean;
+  homeBannerFit?: 'cover' | 'contain';
+  homeBannerPosition?: 'center' | 'top' | 'bottom';
+  homeBannerHeading?: string;
+  homeBannerSubheading?: string;
+  homeBannerLinkUrl?: string;
   sliderImages?: WebsiteSliderItem[];
   galleryImages?: WebsiteGalleryItem[];
   sectionPhotos?: WebsiteSectionPhotos;
@@ -373,6 +431,36 @@ export interface SiteSettings {
   videoEditingSeeded?: boolean;
   defaultPricesSeeded?: boolean;
   menuVisibility: MenuVisibility;
+  updatedAt?: unknown;
+}
+
+export type ServiceLogoTargetType = 'service' | 'category';
+
+export interface ServiceLogoCrop {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface ServiceLogoAdjustment {
+  widthPercent: number;
+  heightPercent: number;
+  zoom: number;
+  offsetX: number;
+  offsetY: number;
+  rotation: number;
+  aspectLocked: boolean;
+  naturalWidth: number;
+  naturalHeight: number;
+  crop: ServiceLogoCrop;
+}
+
+export interface ServiceLogoRecord extends ServiceLogoAdjustment {
+  targetId: string;
+  targetType: ServiceLogoTargetType;
+  serviceName: string;
+  logoUrl: string;
   updatedAt?: unknown;
 }
 
@@ -394,3 +482,50 @@ export type AppView =
   | 'refund'
   | 'shipping'
   | 'admin';
+
+export const DYNAMIC_MENU_LINK_TYPES = [
+  'instagram',
+  'youtube',
+  'facebook',
+  'telegram',
+  'whatsapp',
+  'custom',
+] as const;
+
+export type DynamicMenuLinkType = (typeof DYNAMIC_MENU_LINK_TYPES)[number];
+
+export const DYNAMIC_MENU_ICON_KEYS = [
+  'instagram',
+  'youtube',
+  'facebook',
+  'telegram',
+  'whatsapp',
+  'globe',
+  'link',
+  'video',
+  'photo',
+  'sparkles',
+  'star',
+  'store',
+] as const;
+
+export type DynamicMenuIconKey = (typeof DYNAMIC_MENU_ICON_KEYS)[number];
+
+export type DynamicMenuIconType = 'preset' | 'custom';
+
+export interface DynamicMenuItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  linkType: DynamicMenuLinkType;
+  url: string;
+  iconType: DynamicMenuIconType;
+  iconKey: DynamicMenuIconKey;
+  customIconUrl: string;
+  enabled: boolean;
+  displayOrder: number;
+  openInNewTab: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+

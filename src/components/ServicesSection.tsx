@@ -24,7 +24,7 @@ import {
   resolveServiceCategoryId,
 } from '../utils/categoryUtils';
 import { formatPriceINR } from '../utils/orderUtils';
-import { calculateServicePricing } from '../utils/pricing';
+import { calculateServicePricing, isStorewideOfferActive } from '../utils/pricing';
 import { CategoryLogo } from './CategoryLogo';
 import { ServiceIcon } from './ServiceIcon';
 
@@ -133,8 +133,7 @@ export const ServicesSection: React.FC<ServicesSectionProps> = ({
     settings,
   ]);
 
-  const hasActiveStoreOffer =
-    (Number(settings.discountPercent) || 0) > 0 || (Number(settings.discountFlat) || 0) > 0;
+  const hasActiveStoreOffer = isStorewideOfferActive(settings);
 
   const pageHeading =
     browseMode === 'all'
@@ -204,6 +203,7 @@ export const ServicesSection: React.FC<ServicesSectionProps> = ({
                 {settings.discountPercent > 0 ? `${settings.discountPercent}% OFF` : ''}
                 {settings.discountPercent > 0 && settings.discountFlat > 0 ? ' + ' : ''}
                 {settings.discountFlat > 0 ? `${formatPriceINR(settings.discountFlat)} OFF` : ''}
+                {settings.discountEndDate ? ` · Till ${settings.discountEndDate}` : ''}
               </span>
             </div>
           )}

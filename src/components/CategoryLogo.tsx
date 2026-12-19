@@ -1,12 +1,15 @@
 import React, { useEffect, useId, useState } from 'react';
-import type { CategoryIconKey, ServiceCategoryConfig } from '../types/design';
+import { useServiceLogos } from '../context/ServiceLogosContext';
+import type { CategoryIconKey, ServiceCategoryConfig, ServiceLogoRecord } from '../types/design';
 import { getPermanentCategoryLogoUrl, inferCategoryIconKey } from '../utils/categoryUtils';
 import { resolveAssetUrl } from '../utils/assetUrl';
+import { AdjustedServiceLogo } from './AdjustedServiceLogo';
 
 export interface CategoryLogoProps {
   category?: Partial<Pick<ServiceCategoryConfig, 'id' | 'name' | 'iconKey' | 'logoUrl'>> | null;
   iconKey?: CategoryIconKey;
   logoUrl?: string;
+  logoOverride?: ServiceLogoRecord | null;
   size?: 'xs' | 'sm' | 'medium' | 'md' | 'lg';
   className?: string;
   disableAnimation?: boolean;
@@ -51,13 +54,23 @@ export const CategoryLogo: React.FC<CategoryLogoProps> = ({
   category,
   iconKey: explicitIconKey,
   logoUrl: explicitLogoUrl,
+  logoOverride,
   size = 'md',
   className = '',
   disableAnimation = false,
 }) => {
   const uid = useId().replace(/:/g, '');
+  const { serviceLogosById } = useServiceLogos();
   const [imgFailed, setImgFailed] = useState(false);
   const [permanentImgFailed, setPermanentImgFailed] = useState(false);
+  const [dynamicLogoFailed, setDynamicLogoFailed] = useState(false);
+
+  const activeDynamicLogo =
+    logoOverride !== undefined
+      ? logoOverride
+      : category?.id
+        ? serviceLogosById[category.id] || null
+        : null;
 
   const resolvedPrimaryLogoUrl = resolveAssetUrl(explicitLogoUrl ?? category?.logoUrl);
   const resolvedKey: CategoryIconKey =
@@ -77,7 +90,12 @@ export const CategoryLogo: React.FC<CategoryLogoProps> = ({
     setPermanentImgFailed(false);
   }, [resolvedPrimaryLogoUrl, resolvedPermanentLogoUrl]);
 
+  useEffect(() => {
+    setDynamicLogoFailed(false);
+  }, [activeDynamicLogo?.logoUrl]);
+
   const config = SIZE_CONFIG[size];
+  const hasAdjustedLogo = Boolean(activeDynamicLogo?.logoUrl) && !dynamicLogoFailed;
   const hasPrimaryLogo = Boolean(resolvedPrimaryLogoUrl) && !imgFailed;
   const activeLogoUrl = hasPrimaryLogo
     ? resolvedPrimaryLogoUrl
@@ -342,9 +360,16 @@ export const CategoryLogo: React.FC<CategoryLogoProps> = ({
       title={category?.name || 'Category logo'}
     >
       <div
-        className="w-full h-full flex items-center justify-center pointer-events-none"
+        className="w-full h-full relative flex items-center justify-center pointer-events-none overflow-hidden rounded-xl"
       >
-        {hasCustomLogo ? (
+        {hasAdjustedLogo && activeDynamicLogo ? (
+          <AdjustedServiceLogo
+            logoUrl={activeDynamicLogo.logoUrl}
+            adjustment={activeDynamicLogo}
+            alt={category?.name ? `${category.name} logo` : 'Category logo'}
+            onImageError={() => setDynamicLogoFailed(true)}
+          />
+        ) : hasCustomLogo ? (
           <img
             src={activeLogoUrl}
             alt={category?.name ? `${category.name} logo` : 'Category logo'}

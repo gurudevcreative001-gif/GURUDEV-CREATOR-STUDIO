@@ -96,8 +96,31 @@ export const Footer: React.FC<FooterProps> = ({ settings, onNavigate }) => {
 
   const isVerifiedOwner = shouldShowAdminDrawerItem(
     firebaseUser?.email,
-    firebaseUser?.emailVerified
+    firebaseUser?.emailVerified,
+    firebaseUser?.uid ?? null
   );
+
+  const brandName = settings.brandName?.trim() || FOOTER_BRAND_COPY.name;
+  const brandDescription =
+    settings.websiteDescription?.trim() || FOOTER_BRAND_COPY.description;
+  const copyrightText =
+    brandName === FOOTER_BRAND_COPY.name
+      ? FOOTER_BRAND_COPY.copyright
+      : `© ${new Date().getFullYear()} ${brandName}. All Rights Reserved.`;
+  const waDigits = (settings.whatsappNumber || '').replace(/\D/g, '');
+  const liveSocialLinks = FOOTER_SOCIAL_LINKS.map((social) => {
+    if (social.id === 'instagram' && settings.instagramUrl?.trim()) {
+      return { ...social, url: settings.instagramUrl.trim() };
+    }
+    if (social.id === 'whatsapp' && waDigits.length >= 8) {
+      return {
+        ...social,
+        url: `https://wa.me/${waDigits}`,
+        handle: settings.whatsappNumber?.trim() || social.handle,
+      };
+    }
+    return social;
+  });
 
   const handleToggleSection = (sectionId: FooterSectionId) => {
     setOpenSections((prev) => toggleFooterAccordionSection(prev, sectionId));
@@ -199,7 +222,7 @@ export const Footer: React.FC<FooterProps> = ({ settings, onNavigate }) => {
                     <SafeImage
                       src={cleanLogo}
                       fallbackSrc={cleanLogo}
-                      alt={FOOTER_BRAND_COPY.name}
+                      alt={brandName}
                       className="w-full h-full object-contain rounded-lg"
                       fallbackLabel="GD"
                     />
@@ -208,7 +231,7 @@ export const Footer: React.FC<FooterProps> = ({ settings, onNavigate }) => {
               </div>
               <div>
                 <p className="font-display font-extrabold text-lg tracking-tight text-white group-hover:text-[#ACC0ED] transition-colors">
-                  {FOOTER_BRAND_COPY.name}
+                  {brandName}
                 </p>
                 <p className="text-xs font-semibold text-[#ACC0ED]">
                   {FOOTER_BRAND_COPY.tagline}
@@ -217,12 +240,12 @@ export const Footer: React.FC<FooterProps> = ({ settings, onNavigate }) => {
             </button>
 
             <p className="text-xs sm:text-sm text-[#ACC0ED]/90 leading-relaxed">
-              {FOOTER_BRAND_COPY.description}
+              {brandDescription}
             </p>
 
             {/* Quick Social Icon Strip */}
             <div className="flex items-center gap-2.5 pt-1">
-              {FOOTER_SOCIAL_LINKS.map((social) => (
+              {liveSocialLinks.map((social) => (
                 <a
                   key={social.id}
                   href={social.url}
@@ -258,7 +281,7 @@ export const Footer: React.FC<FooterProps> = ({ settings, onNavigate }) => {
             'Contact & Social',
             <div className="space-y-3">
               <div className="space-y-2">
-                {FOOTER_SOCIAL_LINKS.map((social) => (
+                {liveSocialLinks.map((social) => (
                   <a
                     key={`text-${social.id}`}
                     href={social.url}
@@ -319,7 +342,7 @@ export const Footer: React.FC<FooterProps> = ({ settings, onNavigate }) => {
         {/* Bottom Copyright & Verified Owner Admin Bar */}
         <div className="pt-5 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#ACC0ED]/85 sm:pr-16">
           <p className="text-center sm:text-left font-medium tabular-nums">
-            {FOOTER_BRAND_COPY.copyright}
+            {copyrightText}
           </p>
 
           {isVerifiedOwner && (

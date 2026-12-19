@@ -36,7 +36,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ settings, exiting })
         <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-[28px] bg-white border-2 border-[#ACC0ED]/80 p-2 shadow-[0_16px_44px_rgba(73,117,185,0.45)] flex items-center justify-center overflow-hidden gd-icon-blink-glow">
           <SafeImage
             src={logoSrc}
-            fallbackSrc={logoSrc}
+            fallbackSrc={DEFAULT_STUDIO_LOGO}
             alt={settings.brandName || 'Gurudev Studio'}
             fallbackLabel="GD"
             eager

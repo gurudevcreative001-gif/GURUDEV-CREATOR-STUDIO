@@ -402,9 +402,13 @@ export function normalizeServiceRecord(
   const safeId = String(raw.id || raw.serviceId || '').trim();
   const safeName = String(raw.name || raw.serviceName || '').trim();
   const resolvedOriginalPrice =
-    typeof raw.originalPrice === 'number' && Number.isFinite(raw.originalPrice) && raw.originalPrice >= 0
-      ? raw.originalPrice
-      : raw.price;
+    typeof raw.price === 'number' && Number.isFinite(raw.price) && raw.price >= 0
+      ? raw.price
+      : typeof raw.originalPrice === 'number' &&
+          Number.isFinite(raw.originalPrice) &&
+          raw.originalPrice >= 0
+        ? raw.originalPrice
+        : 0;
   const discountFields = normalizeServiceDiscountFields({
     ...raw,
     price: resolvedOriginalPrice,

@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Banknote,
   CheckCircle2,
   CreditCard,
   FileText,
@@ -47,11 +48,16 @@ export const InfoAndPolicyPages: React.FC<InfoPageProps> = ({
               Payment Information
             </h1>
             <p className="text-sm text-[#000000]/75">
-              {brand} supports instant online payment via Razorpay as well as manual UPI QR verification.
+              {brand} supports instant online payment via Razorpay, manual UPI/QR verification
+              {settings.codEnabled !== false ? ', and Cash on Delivery (COD) across all services' : ''}.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div
+            className={`grid grid-cols-1 ${
+              settings.codEnabled !== false ? 'md:grid-cols-3' : 'md:grid-cols-2'
+            } gap-5`}
+          >
             <div className="rounded-2xl bg-[#ACC0ED]/25 border border-[#ACC0ED] p-5 space-y-3">
               <div className="flex items-center gap-2.5 text-[#4975B9]">
                 <CreditCard className="w-6 h-6 gd-svg-blink-glow" aria-hidden="true" />
@@ -88,6 +94,20 @@ export const InfoAndPolicyPages: React.FC<InfoPageProps> = ({
                 </div>
               )}
             </div>
+
+            {settings.codEnabled !== false && (
+              <div className="rounded-2xl bg-[#ACC0ED]/25 border border-[#ACC0ED] p-5 space-y-3">
+                <div className="flex items-center gap-2.5 text-[#4975B9]">
+                  <Banknote className="w-6 h-6 gd-svg-blink-glow" aria-hidden="true" />
+                  <h2 className="font-display font-bold text-lg text-[#000000]">
+                    3. Cash on Delivery (COD)
+                  </h2>
+                </div>
+                <p className="text-xs sm:text-sm text-[#000000]/75 leading-relaxed">
+                  Available across all categories and services without advance online payment. Orders are saved immediately as <strong className="text-[#000000]">Confirmed</strong> with <strong className="text-[#000000]">Payment Status: Pending</strong> until paid on delivery.
+                </p>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-3">

@@ -1,6 +1,9 @@
 export const WHATSAPP_COMMUNITY_URL =
   'https://chat.whatsapp.com/BjEKKyj7cuIClYj0eOMG0h?s=cl&p=a&iam=2';
 
+export const DEFAULT_WHATSAPP_COMMUNITY_MARQUEE_TEXT =
+  '📢 New Services Updates • Exclusive Offers • Special Discounts • Latest Updates • GURUDEV STUDIO';
+
 export function resolveWhatsAppCommunityUrl(rawUrl?: string | null): string {
   const trimmed = String(rawUrl || '').trim();
   if (!trimmed) return WHATSAPP_COMMUNITY_URL;
@@ -8,6 +11,16 @@ export function resolveWhatsAppCommunityUrl(rawUrl?: string | null): string {
     return trimmed.slice(0, 500);
   }
   return WHATSAPP_COMMUNITY_URL;
+}
+
+export function resolveWhatsAppCommunityMarqueeText(rawText?: string | null): string {
+  const trimmed = String(rawText || '').trim();
+  if (!trimmed) return DEFAULT_WHATSAPP_COMMUNITY_MARQUEE_TEXT;
+  return trimmed.slice(0, 400);
+}
+
+export function resolveWhatsAppCommunityEnabled(rawValue: unknown): boolean {
+  return rawValue !== false;
 }
 
 export interface WhatsAppSupportContact {

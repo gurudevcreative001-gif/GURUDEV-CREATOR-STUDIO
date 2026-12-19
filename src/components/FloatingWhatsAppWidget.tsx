@@ -146,7 +146,7 @@ export const FloatingWhatsAppWidget: React.FC<FloatingWhatsAppWidgetProps> = ({
                   rel="noopener noreferrer"
                   data-testid="floating-community-join-btn"
                   onClick={() => setOpen(false)}
-                  className="gd-glow-btn-whatsapp mt-2 w-full min-h-[44px] px-4 py-2.5 rounded-2xl font-display font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+                  className="gd-locked-whatsapp-community-btn mt-2 w-full min-h-[44px] px-4 py-2.5 rounded-2xl font-display font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Users className="w-5 h-5 shrink-0" aria-hidden="true" />
                   <span>Join Community Group</span>

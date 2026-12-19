@@ -2,22 +2,22 @@
 
 @layer base {
   :root {
-    --bg-canvas: #acc0ed;
-    --bg-canvas-end: #d4e0fa;
+    --bg-canvas: #c7dcff;
+    --bg-canvas-end: #eef4ff;
     --primary-navy: #121b30;
     --secondary-blue: #4975b9;
     --accent-green: #41d181;
-    --light-blue: #acc0ed;
+    --light-blue: #c7dcff;
     --bg-card: #ffffff;
     --text-primary: #000000;
     --text-muted: #334155;
-    --border-subtle: rgba(73, 117, 185, 0.28);
+    --border-subtle: rgba(59, 130, 246, 0.35);
   }
 
   html {
     scroll-behavior: smooth;
     font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'DM Sans', 'Noto Sans Gujarati', 'Noto Sans Devanagari', system-ui, sans-serif;
-    background: linear-gradient(180deg, #acc0ed 0%, #c9d7f6 55%, #dbe6fb 100%);
+    background: linear-gradient(180deg, #c7dcff 0%, #dce8ff 50%, #eef4ff 100%);
     background-attachment: fixed;
     color: #000000;
     color-scheme: light;
@@ -29,7 +29,7 @@
   }
 
   body {
-    background: linear-gradient(180deg, #acc0ed 0%, #c9d7f6 55%, #dbe6fb 100%);
+    background: linear-gradient(180deg, #c7dcff 0%, #dce8ff 50%, #eef4ff 100%);
     background-attachment: fixed;
     color: #000000;
     overflow-x: clip;
@@ -299,6 +299,37 @@
   will-change: opacity, filter;
 }
 
+/* ============================================================================
+ * WHATSAPP COMMUNITY RIGHT-TO-LEFT CONTINUOUS MARQUEE
+ * ============================================================================ */
+@keyframes gd-wa-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.gd-wa-marquee-viewport {
+  overflow: hidden;
+  width: 100%;
+  mask-image: linear-gradient(90deg, transparent 0%, #000000 5%, #000000 95%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000000 5%, #000000 95%, transparent 100%);
+}
+
+.gd-wa-marquee-track {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  animation: gd-wa-marquee 20s linear infinite;
+  will-change: transform;
+}
+
+.gd-wa-marquee-viewport:hover .gd-wa-marquee-track {
+  animation-play-state: paused;
+}
+
 /* Premium Stationary Rounded Square Logo Container on Clean White Surface */
 .gd-logo-container {
   background-color: #ffffff;
@@ -410,7 +441,8 @@
   .gd-anim-yt,
   .gd-anim-wa,
   .gd-logo-container,
-  .gd-dot {
+  .gd-dot,
+  .gd-wa-marquee-track {
     animation: none !important;
     transition: none !important;
   }
@@ -418,3 +450,78 @@
     opacity: 0.9;
   }
 }
+
+/* ============================================================================
+ * BRAND HEADER, WHATSAPP COMMUNITY & BOTTOM NAVIGATION STYLES
+ * 1. Top Header Bar -> Dark Navy Blue (#0D1526 -> #121B30 -> #1B2846)
+ * 2. WhatsApp Community Group ("Join WhatsApp Community Group") -> Official WhatsApp Green (#25D366)
+ * 3. Mobile Bottom Navigation Bar buttons, icons & text -> Crisp White (#FFFFFF) + Blue Gradient CTA
+ * ============================================================================ */
+.gd-locked-top-header {
+  background: linear-gradient(90deg, #0d1526 0%, #121b30 50%, #1b2846 100%) !important;
+  border-bottom: 1px solid rgba(172, 192, 237, 0.28) !important;
+  box-shadow: 0 4px 20px rgba(10, 16, 32, 0.45) !important;
+  color: #ffffff !important;
+}
+
+.gd-locked-whatsapp-community-bg {
+  background: linear-gradient(90deg, #1ea853 0%, #25d366 50%, #1ea853 100%) !important;
+  color: #ffffff !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.32);
+}
+
+.gd-locked-whatsapp-community-circle {
+  background: #25d366 !important;
+  border-color: rgba(255, 255, 255, 0.85) !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 20px rgba(37, 211, 102, 0.55) !important;
+}
+
+.gd-locked-whatsapp-community-btn {
+  background: #25d366 !important;
+  color: #ffffff !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.78) !important;
+  box-shadow: 0 4px 18px rgba(37, 211, 102, 0.48) !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.gd-locked-whatsapp-community-btn:hover {
+  background: #1ebe5b !important;
+  box-shadow: 0 6px 22px rgba(37, 211, 102, 0.65) !important;
+}
+
+.gd-locked-bottom-nav-btn {
+  color: #ffffff !important;
+}
+
+.gd-locked-bottom-nav-btn svg,
+.gd-locked-bottom-nav-btn span {
+  color: #ffffff !important;
+  filter: none;
+}
+
+.gd-locked-bottom-nav-btn[aria-current="page"],
+.gd-locked-bottom-nav-btn[aria-expanded="true"] {
+  background-color: rgba(255, 255, 255, 0.18) !important;
+  border: 1px solid rgba(255, 255, 255, 0.65) !important;
+  color: #ffffff !important;
+}
+
+.gd-locked-bottom-nav-cta {
+  background: linear-gradient(135deg, #2563eb 0%, #3b82f6 55%, #1d4ed8 100%) !important;
+  color: #ffffff !important;
+  border: 2px solid #93c5fd !important;
+  box-shadow: 0 6px 22px rgba(37, 99, 235, 0.48) !important;
+}
+
+.gd-locked-bottom-nav-cta:hover {
+  filter: brightness(1.08);
+  box-shadow: 0 8px 26px rgba(59, 130, 246, 0.62) !important;
+}
+
+.gd-locked-bottom-nav-cta svg,
+.gd-locked-bottom-nav-cta span {
+  color: #ffffff !important;
+}
+

@@ -49,7 +49,7 @@ export const FOOTER_SHOP_LINKS: ReadonlyArray<FooterNavLinkItem> = [
   { id: 'new-arrivals', label: 'New Arrivals', view: 'services', catalogMode: 'new-arrivals' },
   { id: 'special-offers', label: 'Special Offers', view: 'services', catalogMode: 'special-offers' },
   { id: 'all-services', label: 'All Services', view: 'services', catalogMode: 'all' },
-  { id: 'create-order', label: 'Create Order', view: 'order-form' },
+  { id: 'create-order', label: 'Create Order', view: 'home', scrollToCategories: true },
 ] as const;
 
 export const FOOTER_IMPORTANT_LINKS: ReadonlyArray<FooterNavLinkItem> = [

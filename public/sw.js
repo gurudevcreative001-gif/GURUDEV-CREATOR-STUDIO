@@ -1,11 +1,11 @@
-const CACHE_NAME = 'gurudev-designs-v5';
+const CACHE_NAME = 'gurudev-designs-v6';
 const STATIC_ASSETS = [
-  '/',
-  '/index.html',
-  '/manifest.webmanifest',
-  '/favicon.ico',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png'
+  './',
+  './index.html',
+  './manifest.webmanifest',
+  './favicon.ico',
+  './icons/icon-192.png',
+  './icons/icon-512.png'
 ];
 
 self.addEventListener('install', (event) => {
@@ -75,8 +75,8 @@ self.addEventListener('fetch', (event) => {
         .catch(async () => {
           const cached =
             (await caches.match(event.request)) ||
-            (await caches.match('/')) ||
-            (await caches.match('/index.html'));
+            (await caches.match('./')) ||
+            (await caches.match('./index.html'));
           return cached || Response.error();
         })
     );

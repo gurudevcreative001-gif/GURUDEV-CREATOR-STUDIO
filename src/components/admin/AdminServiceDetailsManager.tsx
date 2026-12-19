@@ -42,6 +42,7 @@ import {
   validateImageFileForUpload,
   type BatchUploadItemState,
 } from '../../utils/mediaUpload';
+import { formatFirestoreUiError } from '../../utils/firestoreUiError';
 import { formatPriceINR } from '../../utils/orderUtils';
 import {
   calculateServicePricing,
@@ -308,10 +309,10 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
       } catch (err) {
         setFeedback({
           type: 'error',
-          text:
-            err instanceof Error
-              ? err.message
-              : 'Photo uploaded, but saving to Firebase failed. Tap "Save All Changes" to retry.',
+          text: formatFirestoreUiError(
+            err,
+            'Photo uploaded, but saving to Firebase failed. Tap "Save All Changes" to retry.'
+          ),
         });
         setDirty(true);
         return false;
@@ -627,6 +628,11 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
         await deleteAdminWebsitePhoto(targetUrl);
       }
       setPendingDeletePhotoIdx(null);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: formatFirestoreUiError(err, 'Failed to remove service photo.'),
+      });
     } finally {
       setDeletingPhoto(false);
     }
@@ -771,16 +777,13 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
         setDirty(false);
         setFeedback({
           type: 'success',
-          text: `"${cleanName}" saved! Live service details and View Details popup updated automatically across the website.`,
+          text: `All Changes Saved Successfully — "${cleanName}" synced live across the website.`,
         });
       }, 'Saving service details & photos...');
     } catch (err) {
       setFeedback({
         type: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : 'Failed to save service changes to Firestore.',
+        text: formatFirestoreUiError(err, 'Failed to save service changes to Firestore.'),
       });
     } finally {
       setSaving(false);
@@ -817,6 +820,11 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
 
         {activeService && (
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {dirty && !saving && (
+              <span className="px-3 py-1 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold">
+                Unsaved Changes
+              </span>
+            )}
             <button
               type="button"
               disabled={saving || isUploadingAny}
@@ -832,16 +840,16 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
               disabled={saving || isUploadingAny}
               onClick={() => void commitSaveChanges()}
               data-testid="sdm-save-btn-top"
-            className="gd-glow-btn-royal px-5 py-3 rounded-xl text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 shrink-0 shadow-md"
-          >
-            {saving ? (
-              <BouncingDots size="xs" variant="white" label="Saving..." />
-            ) : (
-              <>
-                <Save className="w-4 h-4" aria-hidden="true" />
-                <span>{dirty ? 'Save All Changes *' : 'Save All Changes'}</span>
-              </>
-            )}
+              className="gd-glow-btn-royal px-5 py-3 rounded-xl text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 shrink-0 shadow-md"
+            >
+              {saving ? (
+                <BouncingDots size="xs" variant="white" label="Saving..." />
+              ) : (
+                <>
+                  <Save className="w-4 h-4" aria-hidden="true" />
+                  <span>{dirty ? 'Save All Changes *' : 'Save All Changes'}</span>
+                </>
+              )}
             </button>
           </div>
         )}
@@ -1507,7 +1515,7 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
                       <input
                         type="number"
                         min={0}
-                        max={discountTypeInput === 'percentage' ? 100 : 1000000}
+                        max={discountTypeInput === 'percentage' ? 100 : undefined}
                         disabled={discountTypeInput === 'none'}
                         value={discountValueInput}
                         onChange={(e) => {

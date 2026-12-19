@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_WHATSAPP_COMMUNITY_MARQUEE_TEXT,
   ORDER_MEDIA_WHATSAPP_NUMBER,
   WHATSAPP_COMMUNITY_URL,
   WHATSAPP_SUPPORT_NUMBERS,
   buildOrderConfirmationWhatsAppUrl,
   buildWhatsAppMediaSubmissionUrl,
   buildWhatsAppSupportChatUrl,
+  resolveWhatsAppCommunityEnabled,
+  resolveWhatsAppCommunityMarqueeText,
   resolveWhatsAppCommunityUrl,
 } from './whatsappConfig';
 
@@ -65,5 +68,20 @@ test('resolveWhatsAppCommunityUrl uses custom https URL when valid and safely fa
   );
   assert.equal(resolveWhatsAppCommunityUrl('   '), WHATSAPP_COMMUNITY_URL);
   assert.equal(resolveWhatsAppCommunityUrl('javascript:alert(1)'), WHATSAPP_COMMUNITY_URL);
+});
+
+test('resolveWhatsAppCommunityMarqueeText and resolveWhatsAppCommunityEnabled handle custom and default values', () => {
+  assert.equal(
+    resolveWhatsAppCommunityMarqueeText(''),
+    DEFAULT_WHATSAPP_COMMUNITY_MARQUEE_TEXT
+  );
+  assert.equal(
+    resolveWhatsAppCommunityMarqueeText('  Diwali Offers Live Now!  '),
+    'Diwali Offers Live Now!'
+  );
+  assert.equal(resolveWhatsAppCommunityMarqueeText('X'.repeat(500)).length, 400);
+  assert.equal(resolveWhatsAppCommunityEnabled(undefined), true);
+  assert.equal(resolveWhatsAppCommunityEnabled(true), true);
+  assert.equal(resolveWhatsAppCommunityEnabled(false), false);
 });
 

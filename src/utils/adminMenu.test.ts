@@ -11,31 +11,44 @@ test('ADMIN_MENU_ITEMS has no Admin Channel or Admit Channel option', () => {
   assert.equal(labels.some((label) => label.includes('channel')), false);
 });
 
-test('ADMIN_MENU_ITEMS exposes the 14 GURUDEV DESIGNS navigation sections including Logo & Image Editor and Notifications without Manage Gallery', () => {
+test('ADMIN_MENU_ITEMS exposes all navigation sections including Analytics, Reports, SERVICE LOGO MANAGER, MENU MANAGEMENT, OFFER MANAGEMENT, HOME BANNER IMAGE MANAGER and Notifications without Manage Gallery', () => {
   const ids = ADMIN_MENU_ITEMS.map((item) => item.id as string);
   assert.equal(ids.includes('gallery'), false);
+  assert.equal(ids.includes('analytics'), true);
+  assert.equal(ids.includes('reports'), true);
   assert.equal(ids.includes('notifications'), true);
   assert.equal(ids.includes('logo-editor'), true);
+  assert.equal(ids.includes('service-logo-manager'), true);
+  assert.equal(ids.includes('menu-management'), true);
+  assert.equal(ids.includes('offer-management'), true);
+  assert.equal(ids.includes('home-banner'), true);
 
   assert.deepEqual(
     ADMIN_MENU_ITEMS.map((item) => item.label),
     [
       'Dashboard',
-      'Orders',
-      'Products / Services',
-      'SERVICE DETAILS MANAGER',
-      'Manage Website Photos',
-      'Manage Categories',
+      'Analytics',
+      'Orders Management',
+      'Services Management',
+      'Service Details Manager',
+      'SERVICE LOGO MANAGER',
+      'MENU MANAGEMENT',
+      'OFFER MANAGEMENT',
+      'HOME BANNER IMAGE MANAGER',
+      'Website Photos',
+      'Categories Management',
       'Manage Prices',
-      'Manage Deals / Offers',
+      'Discounts & Offers',
       'Logo & Image Editor',
       'Customers',
       'Bookings',
-      'Payment Status',
+      'Payments',
+      'Reports',
       'Notifications',
-      'Website Settings',
+      'Settings',
     ]
   );
 
-  assert.equal(ADMIN_MENU_ITEMS.length, 14);
+  assert.equal(ADMIN_MENU_ITEMS.length, 20);
 });
+

@@ -13,7 +13,7 @@ test('i18n provides complete Gujarati, Hindi, and English labels', () => {
   const hi = getUiTranslations('Hindi');
 
   assert.equal(en.navDemoGallery, 'Demo Gallery');
-  assert.equal(en.categoriesHeading, 'Select Your Services');
+  assert.equal(en.categoriesHeading, 'Select Platform');
   assert.equal(en.navCreateOrder, 'Create Order');
   assert.equal(en.navMenu, 'Menu');
   assert.equal(gu.navDemoGallery, 'ડેમો ગેલેરી');

@@ -25,17 +25,39 @@ service cloud.firestore {
     }
 
     function isSignedIn() {
-      return request.auth != null;
+      return request.auth != null &&
+        request.auth.uid is string &&
+        request.auth.uid.size() >= 1 &&
+        request.auth.uid.size() <= 128;
     }
 
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string;
+    }
+
+    function isBootstrappedOwner() {
+      return isVerified() &&
+        isValidId(request.auth.uid) &&
+        request.auth.token.email.lower() == 'shubhpatel909455@gmail.com';
+    }
+
+    function isRegisteredAdminDoc() {
+      return isVerified() &&
+        isValidId(request.auth.uid) &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.uid == request.auth.uid &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.email.lower() == request.auth.token.email.lower() &&
+        (!('role' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.keys()) ||
+          get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin') &&
+        (!('active' in get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.keys()) ||
+          get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true);
     }
 
     function isAdmin() {
-      return isVerified() &&
-        'email' in request.auth.token &&
-        request.auth.token.email.lower() == 'shubhpatel909455@gmail.com';
+      return isBootstrappedOwner() || isRegisteredAdminDoc();
     }
 
     function isValidServiceCategory(cat) {
@@ -46,12 +68,12 @@ service cloud.firestore {
       return catObj is map &&
         catObj.keys().hasAll(['id', 'name', 'description', 'imageUrl', 'enabled', 'displayOrder']) &&
         catObj.keys().hasOnly(['id', 'name', 'description', 'imageUrl', 'logoUrl', 'iconKey', 'enabled', 'displayOrder']) &&
-        catObj.id is string && catObj.id.size() >= 1 && catObj.id.size() <= 80 &&
-        catObj.name is string && catObj.name.size() >= 1 && catObj.name.size() <= 80 &&
-        catObj.description is string && catObj.description.size() <= 300 &&
+        catObj.id is string && catObj.id.size() >= 1 && catObj.id.size() <= 128 &&
+        catObj.name is string && catObj.name.size() >= 1 && catObj.name.size() <= 240 &&
+        catObj.description is string && catObj.description.size() <= 1200 &&
         catObj.imageUrl is string && catObj.imageUrl.size() <= 1000 &&
         (!('logoUrl' in catObj.keys()) || (catObj.logoUrl is string && catObj.logoUrl.size() <= 1000)) &&
-        (!('iconKey' in catObj.keys()) || catObj.iconKey in ['instagram', 'facebook', 'youtube', 'whatsapp', 'design', 'custom', 'video', 'photo', 'graphic']) &&
+        (!('iconKey' in catObj.keys()) || (catObj.iconKey is string && catObj.iconKey.size() <= 80)) &&
         catObj.enabled is bool &&
         catObj.displayOrder is number && catObj.displayOrder >= 0 && catObj.displayOrder <= 100;
     }
@@ -356,7 +378,7 @@ service cloud.firestore {
         'sliderImages', 'galleryImages', 'sectionPhotos',
         'categories', 'logoEditorSettings', 'videoEditingSeeded', 'defaultPricesSeeded', 'menuVisibility', 'updatedAt'
       ]) &&
-      data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 80 &&
+      data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 120 &&
       data.logoUrl is string && data.logoUrl.size() <= 1000 &&
       (!('ownerName' in data.keys()) || (data.ownerName is string && data.ownerName.size() <= 80)) &&
       (!('ownerEmail' in data.keys()) || (data.ownerEmail is string && data.ownerEmail.size() <= 150)) &&
@@ -367,8 +389,8 @@ service cloud.firestore {
       data.instagramUrl is string && data.instagramUrl.size() <= 300 &&
       data.contactEmail is string && data.contactEmail.size() <= 120 &&
       data.contactPhone is string && data.contactPhone.size() <= 100 &&
-      data.contactAddress is string && data.contactAddress.size() <= 250 &&
-      data.websiteDescription is string && data.websiteDescription.size() >= 1 && data.websiteDescription.size() <= 600 &&
+      data.contactAddress is string && data.contactAddress.size() <= 500 &&
+      data.websiteDescription is string && data.websiteDescription.size() >= 1 && data.websiteDescription.size() <= 1500 &&
       data.paymentQrUrl is string && data.paymentQrUrl.size() <= 1000 &&
       data.upiId is string && data.upiId.size() <= 100 &&
       (!('razorpayEnabled' in data.keys()) || data.razorpayEnabled is bool) &&
@@ -380,8 +402,8 @@ service cloud.firestore {
       (!('discountPercent' in data.keys()) || (data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 90)) &&
       (!('discountFlat' in data.keys()) || (data.discountFlat is number && data.discountFlat >= 0 && data.discountFlat <= 100000)) &&
       (!('discountLabel' in data.keys()) || (data.discountLabel is string && data.discountLabel.size() <= 80)) &&
-      data.bannerTitle is string && data.bannerTitle.size() >= 1 && data.bannerTitle.size() <= 120 &&
-      data.bannerSubtitle is string && data.bannerSubtitle.size() >= 1 && data.bannerSubtitle.size() <= 200 &&
+      data.bannerTitle is string && data.bannerTitle.size() >= 1 && data.bannerTitle.size() <= 300 &&
+      data.bannerSubtitle is string && data.bannerSubtitle.size() >= 1 && data.bannerSubtitle.size() <= 600 &&
       data.bannerImageUrl is string && data.bannerImageUrl.size() <= 1000 &&
       (!('sliderImages' in data.keys()) || (
         data.sliderImages is list &&
@@ -445,10 +467,14 @@ service cloud.firestore {
 
     function isValidAdminUser(data) {
       return data.keys().hasAll(['uid', 'email', 'addedAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'addedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'role', 'active', 'emailVerified', 'addedAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
-        data.addedAt is timestamp;
+        (!('role' in data.keys()) || data.role == 'admin') &&
+        (!('active' in data.keys()) || data.active is bool) &&
+        (!('emailVerified' in data.keys()) || data.emailVerified is bool) &&
+        data.addedAt is timestamp &&
+        (!('updatedAt' in data.keys()) || data.updatedAt is timestamp);
     }
 
     function isValidNotification(data) {
@@ -591,19 +617,25 @@ service cloud.firestore {
     match /settings/{settingId} {
       allow get: if isValidId(settingId);
       allow list: if false;
-      allow create: if isAdmin() && settingId == 'site' && isValidSiteSettings(incoming()) &&
+      allow create: if isAdmin() && settingId == 'site' &&
+                    isValidSiteSettings(incoming()) &&
                     incoming().updatedAt == request.time;
-      allow update: if isAdmin() && settingId == 'site' && isValidSiteSettings(incoming()) &&
+      allow update: if isAdmin() && settingId == 'site' &&
+                    isValidSiteSettings(incoming()) &&
                     incoming().updatedAt == request.time;
       allow delete: if false;
     }
 
     // Admin role directory
     match /admins/{uid} {
-      allow get: if isAdmin() || (isVerified() && request.auth.uid == uid);
+      allow get: if isAdmin() || (isVerified() && isValidId(uid) && request.auth.uid == uid);
       allow list: if isAdmin();
-      allow create, update: if isAdmin() && isValidId(uid) && isValidAdminUser(incoming()) &&
-                            incoming().uid == uid && incoming().addedAt == request.time;
+      allow create: if isAdmin() && isValidId(uid) && isValidAdminUser(incoming()) &&
+                    incoming().uid == uid && incoming().addedAt == request.time &&
+                    (!('updatedAt' in incoming().keys()) || incoming().updatedAt == request.time);
+      allow update: if isAdmin() && isValidId(uid) && isValidAdminUser(incoming()) &&
+                    incoming().uid == uid && incoming().addedAt == existing().addedAt &&
+                    (!('updatedAt' in incoming().keys()) || incoming().updatedAt == request.time);
       allow delete: if isAdmin() && isValidId(uid);
     }
   }

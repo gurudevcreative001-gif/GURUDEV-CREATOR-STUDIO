@@ -2,7 +2,10 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -13,8 +16,16 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
+import type { User } from 'firebase/auth';
 import { getDownloadURL, ref, uploadBytesResumable } from 'firebase/storage';
-import { BOOTSTRAPPED_ADMIN_EMAIL, db, storage } from '../lib/firebase';
+import { auth, BOOTSTRAPPED_ADMIN_EMAIL, db, storage } from '../lib/firebase';
+import {
+  evaluateAdminAuthorization,
+  isValidAdminUid,
+  type AdminAuthorizationResult,
+  type AdminRegistryDocLike,
+} from '../utils/adminAuth';
+import { formatFirestoreUiError } from '../utils/firestoreUiError';
 import {
   handleFirestoreError,
   logFirestoreError,
@@ -29,6 +40,7 @@ import {
 import type {
   DemoGalleryItem,
   DesignLanguage,
+  DynamicMenuItem,
   NotificationItem,
   OrderRecord,
   OrderStatus,
@@ -36,8 +48,11 @@ import type {
   PaymentMethodOption,
   PaymentVerificationStatus,
   PhoneOrderIndex,
+  PromotionalOffer,
   ServiceCategoryConfig,
   ServiceItem,
+  ServiceLogoRecord,
+  ServiceLogoTargetType,
   SiteSettings,
   WebsiteGalleryItem,
   WebsiteSectionPhotos,
@@ -51,6 +66,14 @@ import {
   type NormalizeCategoryOptions,
 } from '../utils/categoryUtils';
 import { normalizeDemoGalleryItem } from '../utils/demoGalleryUtils';
+import {
+  createStarterMenuPresets,
+  normalizeDynamicMenuItem,
+  sanitizeCustomIconUrl,
+  sanitizeDynamicMenuUrl,
+  sanitizeMenuItemId,
+  sortDynamicMenuItems,
+} from '../utils/dynamicMenuUtils';
 import { normalizeLogoEditorSettings } from '../utils/logoEditorUtils';
 import { normalizeMenuVisibility } from '../utils/menuConfig';
 import {
@@ -73,10 +96,19 @@ import {
   normalizeServiceDiscountFields,
 } from '../utils/pricing';
 import {
+  normalizePromoOffer,
+  sanitizePromoOfferId,
+  sortPromoOffersNewestFirst,
+} from '../utils/promoOfferUtils';
+import {
   sanitizeServiceFeatures,
   sanitizeServicePhotosList,
   syncServicePhotosAndCover,
 } from '../utils/serviceDetailsUtils';
+import {
+  buildServiceLogoFirestorePayload,
+  normalizeServiceLogoRecord,
+} from '../utils/serviceLogoUtils';
 import { resolveWhatsAppCommunityUrl } from '../utils/whatsappConfig';
 
 
@@ -215,19 +247,16 @@ export async function upsertNotification(item: Partial<NotificationItem>): Promi
   const path = 'notifications';
   const id = item.id && item.id.trim() ? item.id : `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const docRef = doc(db, path, id);
-  const hasTimestampLike =
-    typeof item.createdAt === 'object' &&
-    item.createdAt !== null &&
-    ('toMillis' in item.createdAt || 'seconds' in item.createdAt);
   const payload: Record<string, unknown> = {
     id,
     title: item.title?.trim() || 'Announcement',
     message: item.message?.trim() || '',
     date: item.date || new Date().toISOString().slice(0, 10),
     enabled: typeof item.enabled === 'boolean' ? item.enabled : true,
-    createdAt: hasTimestampLike ? item.createdAt : serverTimestamp(),
+    createdAt: isFirestoreTimestampLike(item.createdAt) ? item.createdAt : serverTimestamp(),
   };
   try {
+    await ensureFreshAdminAuthToken();
     await setDoc(docRef, payload, { merge: true });
     return id;
   } catch (error) {
@@ -239,6 +268,7 @@ export async function upsertNotification(item: Partial<NotificationItem>): Promi
 export async function deleteNotification(id: string): Promise<void> {
   const path = `notifications/${id}`;
   try {
+    await ensureFreshAdminAuthToken();
     const docRef = doc(db, 'notifications', id);
     const batch = writeBatch(db);
     batch.delete(docRef);
@@ -304,11 +334,12 @@ export async function upsertDemoGalleryItem(
     category: clean.category || 'Portfolio',
     enabled: clean.enabled !== false,
     displayOrder: Math.max(0, Math.min(10000, Number(clean.displayOrder) || 1)),
-    createdAt: item.createdAt || serverTimestamp(),
+    createdAt: isFirestoreTimestampLike(item.createdAt) ? item.createdAt : serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
 
   try {
+    await ensureFreshAdminAuthToken();
     await setDoc(doc(db, path, clean.id), payload);
     return clean.id;
   } catch (error) {
@@ -320,6 +351,7 @@ export async function upsertDemoGalleryItem(
 export async function deleteDemoGalleryItem(id: string): Promise<void> {
   const path = `demo_gallery/${id}`;
   try {
+    await ensureFreshAdminAuthToken();
     const batch = writeBatch(db);
     batch.delete(doc(db, 'demo_gallery', id));
     await batch.commit();
@@ -332,6 +364,7 @@ export async function deleteDemoGalleryItem(id: string): Promise<void> {
 export async function reorderDemoGalleryItems(items: DemoGalleryItem[]): Promise<void> {
   const path = 'demo_gallery';
   try {
+    await ensureFreshAdminAuthToken();
     const batch = writeBatch(db);
     items.forEach((item, idx) => {
       const nextOrder = idx + 1;
@@ -343,6 +376,229 @@ export async function reorderDemoGalleryItems(items: DemoGalleryItem[]): Promise
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
+export function subscribeMenuItems(
+  onData: (items: DynamicMenuItem[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const path = 'menu_items';
+  const q = query(collection(db, path), limit(50));
+  return onSnapshot(
+    q,
+    (snap) => {
+      if (snap.empty) {
+        onData([]);
+        return;
+      }
+      const list = snap.docs
+        .map((d, idx) =>
+          normalizeDynamicMenuItem(
+            { id: d.id, ...(d.data() as Partial<DynamicMenuItem>) },
+            idx
+          )
+        )
+        .filter((item): item is DynamicMenuItem => item !== null);
+      onData(sortDynamicMenuItems(list));
+    },
+    (error) => {
+      logFirestoreError(error, OperationType.LIST, path);
+      if (onError) onError(error);
+    }
+  );
+}
+
+export async function upsertDynamicMenuItem(
+  item: Partial<DynamicMenuItem> & { title: string; url: string }
+): Promise<string> {
+  const path = 'menu_items';
+  const id = sanitizeMenuItemId(item.id);
+  const linkType = item.linkType || 'custom';
+  const safeUrl = sanitizeDynamicMenuUrl(item.url, linkType);
+  if (!safeUrl) {
+    throw new Error('Please enter a valid link or website URL.');
+  }
+  const clean = normalizeDynamicMenuItem({ ...item, id, url: safeUrl });
+  if (!clean) {
+    throw new Error('Valid Menu Item Name and URL are required.');
+  }
+
+  const payload = {
+    id: clean.id,
+    title: clean.title,
+    subtitle: clean.subtitle || '',
+    linkType: clean.linkType,
+    url: clean.url,
+    iconType: clean.iconType,
+    iconKey: clean.iconKey,
+    customIconUrl: clean.iconType === 'custom' ? sanitizeCustomIconUrl(clean.customIconUrl) : '',
+    enabled: clean.enabled !== false,
+    displayOrder: Math.max(0, Math.min(10000, Number(clean.displayOrder) || 1)),
+    openInNewTab: clean.openInNewTab !== false,
+    createdAt: isFirestoreTimestampLike(item.createdAt) ? item.createdAt : serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await ensureFreshAdminAuthToken();
+    const docRef = doc(db, path, clean.id);
+    await setDoc(docRef, payload);
+    const confirmed = await getDocFromServer(docRef);
+    if (!confirmed.exists()) {
+      throw new Error(`Menu item "${clean.title}" could not be confirmed after save.`);
+    }
+    return clean.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${path}/${clean.id}`);
+    throw error;
+  }
+}
+
+export async function deleteDynamicMenuItem(id: string): Promise<void> {
+  const cleanId = sanitizeMenuItemId(id);
+  const path = `menu_items/${cleanId}`;
+  try {
+    await ensureFreshAdminAuthToken();
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'menu_items', cleanId));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+    throw error;
+  }
+}
+
+export async function reorderDynamicMenuItems(items: DynamicMenuItem[]): Promise<void> {
+  const path = 'menu_items';
+  if (!items || items.length === 0) return;
+  try {
+    await ensureFreshAdminAuthToken();
+    const batch = writeBatch(db);
+    items.forEach((item, idx) => {
+      batch.update(doc(db, path, item.id), {
+        displayOrder: idx + 1,
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+    throw error;
+  }
+}
+
+export function subscribePromoOffers(
+  onData: (offers: PromotionalOffer[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const path = 'promo_offers';
+  const q = query(collection(db, path), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      if (snap.empty) {
+        onData([]);
+        return;
+      }
+      const list = snap.docs.map((d) =>
+        normalizePromoOffer({ ...(d.data() as Partial<PromotionalOffer>), id: d.id }, d.id)
+      );
+      onData(sortPromoOffersNewestFirst(list));
+    },
+    (error) => {
+      logFirestoreError(error, OperationType.LIST, path);
+      if (onError) onError(error);
+    }
+  );
+}
+
+export async function upsertPromoOffer(
+  offer: Partial<PromotionalOffer> & { title: string }
+): Promise<string> {
+  const path = 'promo_offers';
+  const id = sanitizePromoOfferId(offer.id);
+  const clean = normalizePromoOffer({ ...offer, id }, id);
+  if (!clean.title.trim()) {
+    throw new Error('Offer Title is required.');
+  }
+
+  try {
+    await ensureFreshAdminAuthToken();
+    const docRef = doc(db, path, clean.id);
+    let resolvedCreatedAt: unknown = isFirestoreTimestampLike(offer.createdAt)
+      ? offer.createdAt
+      : null;
+
+    if (!resolvedCreatedAt && offer.id) {
+      const existingSnap = await getDoc(docRef);
+      if (existingSnap.exists()) {
+        const existingCreatedAt = existingSnap.data()?.createdAt;
+        if (isFirestoreTimestampLike(existingCreatedAt)) {
+          resolvedCreatedAt = existingCreatedAt;
+        }
+      }
+    }
+
+    const payload = {
+      id: clean.id,
+      title: clean.title,
+      description: clean.description,
+      discountPercent: clean.discountPercent,
+      discountAmount: clean.discountAmount,
+      bannerUrl: clean.bannerUrl,
+      promoCode: clean.promoCode,
+      startDate: clean.startDate,
+      expiryDate: clean.expiryDate,
+      enabled: clean.enabled !== false,
+      createdAt: resolvedCreatedAt ?? serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    await setDoc(docRef, payload);
+    const confirmed = await getDocFromServer(docRef);
+    if (!confirmed.exists()) {
+      throw new Error(`Offer "${clean.title}" could not be confirmed after save.`);
+    }
+    return clean.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${path}/${clean.id}`);
+    throw error;
+  }
+}
+
+export async function deletePromoOffer(id: string): Promise<void> {
+  const cleanId = sanitizePromoOfferId(id);
+  const path = `promo_offers/${cleanId}`;
+  try {
+    await ensureFreshAdminAuthToken();
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'promo_offers', cleanId));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+    throw error;
+  }
+}
+
+export async function seedStarterDynamicMenuItems(existingCount = 0): Promise<number> {
+  const path = 'menu_items';
+  const starters = createStarterMenuPresets(existingCount + 1);
+  try {
+    await ensureFreshAdminAuthToken();
+    const batch = writeBatch(db);
+    for (const starter of starters) {
+      batch.set(doc(db, path, starter.id), {
+        ...starter,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    return starters.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
     throw error;
   }
 }
@@ -376,7 +632,13 @@ export function subscribeSiteSettings(
           !raw.whatsappNumber || raw.whatsappNumber === '919876543210'
             ? DEFAULT_SITE_SETTINGS.whatsappNumber
             : raw.whatsappNumber,
+        whatsappCommunityEnabled: raw.whatsappCommunityEnabled !== false,
         whatsappCommunityUrl: resolveWhatsAppCommunityUrl(raw.whatsappCommunityUrl),
+        whatsappCommunityMarqueeText:
+          typeof raw.whatsappCommunityMarqueeText === 'string' &&
+          raw.whatsappCommunityMarqueeText.trim()
+            ? raw.whatsappCommunityMarqueeText.trim().slice(0, 400)
+            : DEFAULT_SITE_SETTINGS.whatsappCommunityMarqueeText,
         contactPhone:
           !raw.contactPhone || raw.contactPhone === '+91 98765 43210'
             ? DEFAULT_SITE_SETTINGS.contactPhone
@@ -394,9 +656,15 @@ export function subscribeSiteSettings(
           typeof raw.razorpayMerchantName === 'string' && raw.razorpayMerchantName.trim()
             ? raw.razorpayMerchantName
             : DEFAULT_SITE_SETTINGS.razorpayMerchantName,
+        codEnabled:
+          typeof raw.codEnabled === 'boolean'
+            ? raw.codEnabled
+            : Boolean(DEFAULT_SITE_SETTINGS.codEnabled ?? true),
         discountPercent: Number(raw.discountPercent) || 0,
         discountFlat: Number(raw.discountFlat) || 0,
         discountLabel: typeof raw.discountLabel === 'string' ? raw.discountLabel : '',
+        discountStartDate: typeof raw.discountStartDate === 'string' ? raw.discountStartDate : '',
+        discountEndDate: typeof raw.discountEndDate === 'string' ? raw.discountEndDate : '',
         sliderImages: normalizeSliderImages(raw.sliderImages),
         galleryImages: normalizeGalleryImages(raw.galleryImages),
         sectionPhotos: normalizeSectionPhotos(raw.sectionPhotos),
@@ -453,16 +721,169 @@ export function subscribeAllOrders(
   );
 }
 
-export async function checkIsAdmin(
-  _uid: string,
-  email: string | null,
-  emailVerified = true
-): Promise<boolean> {
-  return Boolean(
-    emailVerified &&
-      email &&
-      email.trim().toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+function isFirestoreTimestampLike(value: unknown): boolean {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { toMillis?: unknown }).toMillis === 'function'
   );
+}
+
+async function ensureFreshAdminAuthToken(): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error(
+      `Missing or insufficient permissions: Sign in with the verified Admin account (${BOOTSTRAPPED_ADMIN_EMAIL}).`
+    );
+  }
+  if (!currentUser.emailVerified) {
+    await currentUser.reload().catch(() => undefined);
+  }
+  await currentUser.getIdToken(true);
+}
+
+export interface AdminSessionVerificationResult extends AdminAuthorizationResult {
+  hasAdminDoc: boolean;
+  settingsReadConfirmed: boolean;
+  syncError?: string;
+}
+
+export async function checkIsAdmin(
+  uid: string,
+  email: string | null,
+  emailVerified = false
+): Promise<boolean> {
+  if (!isValidAdminUid(uid) || !emailVerified || !email) {
+    return false;
+  }
+  const cleanUid = uid.trim();
+  let adminDoc: AdminRegistryDocLike | null = null;
+  try {
+    const snap = await getDocFromServer(doc(db, 'admins', cleanUid)).catch(() =>
+      getDoc(doc(db, 'admins', cleanUid))
+    );
+    if (snap.exists()) {
+      adminDoc = snap.data() as AdminRegistryDocLike;
+    }
+  } catch {
+    adminDoc = null;
+  }
+
+  return evaluateAdminAuthorization({
+    uid: cleanUid,
+    email,
+    emailVerified,
+    adminDoc,
+    bootstrappedOwnerEmail: BOOTSTRAPPED_ADMIN_EMAIL,
+  }).authorized;
+}
+
+export async function verifyAndSyncAdminSession(
+  user: User
+): Promise<AdminSessionVerificationResult> {
+  try {
+    await user.reload().catch(() => undefined);
+  } catch {
+    // Keep existing user snapshot if reload fails transiently
+  }
+
+  let tokenClaims: Record<string, unknown> | null = null;
+  try {
+    const tokenResult = await user.getIdTokenResult(true);
+    tokenClaims = tokenResult.claims as Record<string, unknown>;
+  } catch (err) {
+    const msg = formatFirestoreUiError(err, 'Failed to refresh Firebase Auth ID token.');
+    return {
+      authorized: false,
+      reason: 'token-claim-mismatch',
+      uid: user.uid || '',
+      email: (user.email || '').trim().toLowerCase(),
+      emailVerified: Boolean(user.emailVerified),
+      isBootstrappedOwner: false,
+      hasValidAdminDoc: false,
+      needsAdminDocSync: false,
+      hasAdminDoc: false,
+      settingsReadConfirmed: false,
+      message: msg,
+      syncError: msg,
+    };
+  }
+
+  const cleanUid = (user.uid || '').trim();
+  const adminRef = isValidAdminUid(cleanUid) ? doc(db, 'admins', cleanUid) : null;
+  let existingAdminDoc: AdminRegistryDocLike | null = null;
+  if (adminRef) {
+    try {
+      const snap = await getDocFromServer(adminRef).catch(() => getDoc(adminRef));
+      if (snap.exists()) {
+        existingAdminDoc = snap.data() as AdminRegistryDocLike;
+      }
+    } catch {
+      existingAdminDoc = null;
+    }
+  }
+
+  const authEval = evaluateAdminAuthorization({
+    uid: cleanUid,
+    email: user.email,
+    emailVerified: user.emailVerified,
+    tokenClaims,
+    adminDoc: existingAdminDoc,
+    bootstrappedOwnerEmail: BOOTSTRAPPED_ADMIN_EMAIL,
+  });
+
+  if (!authEval.authorized) {
+    return {
+      ...authEval,
+      hasAdminDoc: authEval.hasValidAdminDoc,
+      settingsReadConfirmed: false,
+    };
+  }
+
+  let hasAdminDoc = authEval.hasValidAdminDoc;
+  let syncError: string | undefined;
+
+  if (adminRef && authEval.needsAdminDocSync) {
+    try {
+      const addedAtValue =
+        existingAdminDoc && isFirestoreTimestampLike(existingAdminDoc.addedAt)
+          ? existingAdminDoc.addedAt
+          : serverTimestamp();
+      await setDoc(adminRef, {
+        uid: cleanUid,
+        email: authEval.email,
+        role: 'admin',
+        active: true,
+        emailVerified: true,
+        addedAt: addedAtValue,
+        updatedAt: serverTimestamp(),
+      });
+      const confirmedAdminSnap = await getDocFromServer(adminRef);
+      hasAdminDoc = confirmedAdminSnap.exists();
+    } catch (err) {
+      syncError = formatFirestoreUiError(
+        err,
+        `Could not sync /admins/${cleanUid} role record.`
+      );
+    }
+  }
+
+  let settingsReadConfirmed = false;
+  try {
+    const siteSnap = await getDocFromServer(doc(db, 'settings', 'site'));
+    settingsReadConfirmed = siteSnap.exists() || true;
+  } catch (err) {
+    if (!syncError) {
+      syncError = formatFirestoreUiError(err, 'Could not verify settings/site access.');
+    }
+  }
+
+  return {
+    ...authEval,
+    hasAdminDoc,
+    settingsReadConfirmed,
+    ...(syncError ? { syncError } : {}),
+  };
 }
 
 export function uploadFileWithProgress(
@@ -626,13 +1047,18 @@ export async function submitCustomerOrder(
     Boolean(payload.razorpayOrderId?.trim()) &&
     Boolean(payload.razorpayPaymentId?.trim()) &&
     Boolean(payload.razorpaySignature?.trim());
+  const isCodOrder = payload.paymentMethod === 'COD';
 
   const initialStatus: OrderStatus = isVerifiedRazorpay
     ? 'In Progress'
-    : 'Pending';
+    : isCodOrder
+      ? 'Confirmed'
+      : 'Pending';
   const initialPaymentStatus: PaymentVerificationStatus = isVerifiedRazorpay
     ? 'PAYMENT VERIFIED'
-    : 'PAYMENT VERIFICATION PENDING';
+    : isCodOrder
+      ? 'Pending'
+      : 'PAYMENT VERIFICATION PENDING';
 
   const servicePrice = Math.max(0, Math.min(1000000, Math.round(Number(payload.servicePrice) || 0)));
   const discountAmount = Math.max(
@@ -667,13 +1093,12 @@ export async function submitCustomerOrder(
     referencePhotos: payload.referencePhotos.slice(0, 10).map((u) => u.slice(0, 1000)),
     logoUrl: payload.logoUrl.trim().slice(0, 1000),
     paymentMethod: payload.paymentMethod,
-    paymentReference: (isVerifiedRazorpay
-      ? payload.razorpayPaymentId || ''
-      : payload.paymentReference
-    )
-      .trim()
-      .slice(0, 80),
-    paymentScreenshotUrl: payload.paymentScreenshotUrl.trim().slice(0, 1000),
+    paymentReference: isCodOrder
+      ? ''
+      : (isVerifiedRazorpay ? payload.razorpayPaymentId || '' : payload.paymentReference)
+          .trim()
+          .slice(0, 80),
+    paymentScreenshotUrl: isCodOrder ? '' : payload.paymentScreenshotUrl.trim().slice(0, 1000),
     paymentStatus: initialPaymentStatus,
     status: initialStatus,
     adminNotes: '',
@@ -702,6 +1127,7 @@ export async function submitCustomerOrder(
     designSize: orderData.designSize,
     language: orderData.language,
     requirements: orderData.requirements,
+    paymentMethod: payload.paymentMethod,
     paymentStatus: initialPaymentStatus,
     status: initialStatus,
     deliveryStatus: getDeliveryStatusText(initialStatus),
@@ -780,7 +1206,10 @@ export async function trackCustomerOrder(
       designSize: raw.designSize,
       language: raw.language,
       requirements: raw.requirements,
-      paymentStatus: raw.paymentStatus || 'PAYMENT VERIFICATION PENDING',
+      ...(raw.paymentMethod ? { paymentMethod: raw.paymentMethod } : {}),
+      paymentStatus:
+        raw.paymentStatus ||
+        (raw.paymentMethod === 'COD' ? 'Pending' : 'PAYMENT VERIFICATION PENDING'),
       status: normalizedStatus,
       deliveryStatus: raw.deliveryStatus || getDeliveryStatusText(normalizedStatus),
       createdAt: raw.createdAt,
@@ -877,7 +1306,10 @@ export function subscribeOrdersByPhoneKey(
                 designSize: raw.designSize,
                 language: raw.language,
                 requirements: raw.requirements,
-                paymentStatus: raw.paymentStatus || 'PAYMENT VERIFICATION PENDING',
+                ...(raw.paymentMethod ? { paymentMethod: raw.paymentMethod } : {}),
+                paymentStatus:
+                  raw.paymentStatus ||
+                  (raw.paymentMethod === 'COD' ? 'Pending' : 'PAYMENT VERIFICATION PENDING'),
                 status: normalizedStatus,
                 deliveryStatus: raw.deliveryStatus || getDeliveryStatusText(normalizedStatus),
                 createdAt: raw.createdAt,
@@ -1029,7 +1461,10 @@ export function subscribeOrdersByTrackingKeys(
             designSize: raw.designSize,
             language: raw.language,
             requirements: raw.requirements,
-            paymentStatus: raw.paymentStatus || 'PAYMENT VERIFICATION PENDING',
+            ...(raw.paymentMethod ? { paymentMethod: raw.paymentMethod } : {}),
+            paymentStatus:
+              raw.paymentStatus ||
+              (raw.paymentMethod === 'COD' ? 'Pending' : 'PAYMENT VERIFICATION PENDING'),
             status: normalizedStatus,
             deliveryStatus: raw.deliveryStatus || getDeliveryStatusText(normalizedStatus),
             createdAt: raw.createdAt,
@@ -1150,6 +1585,7 @@ export async function updateOrderDetailsByAdmin(
     (updates.deliveryStatus || '').trim().slice(0, 120) || getDeliveryStatusText(cleanStatus);
 
   try {
+    await ensureFreshAdminAuthToken();
     const batch = writeBatch(db);
     const orderPatch: Record<string, unknown> = {
       status: cleanStatus,
@@ -1318,8 +1754,11 @@ export async function updateOrderDetailsByAdmin(
           typeof trackingPatch.finalAmount === 'number'
             ? trackingPatch.finalAmount
             : Number(existingOrder.finalAmount) || 0,
+        ...(existingOrder.paymentMethod ? { paymentMethod: existingOrder.paymentMethod } : {}),
         paymentStatus:
-          updates.paymentStatus || existingOrder.paymentStatus || 'PAYMENT VERIFICATION PENDING',
+          updates.paymentStatus ||
+          existingOrder.paymentStatus ||
+          (existingOrder.paymentMethod === 'COD' ? 'Pending' : 'PAYMENT VERIFICATION PENDING'),
         status: cleanStatus,
         deliveryStatus: cleanDeliveryStatus,
         createdAt: serverTimestamp(),
@@ -1382,6 +1821,7 @@ export async function deleteOrderRecord(
 ): Promise<void> {
   const path = `orders/${orderDocId}`;
   try {
+    await ensureFreshAdminAuthToken();
     const batch = writeBatch(db);
     batch.delete(doc(db, 'orders', orderDocId));
     batch.delete(doc(db, 'order_tracking', trackingKey));
@@ -1415,13 +1855,17 @@ function buildServiceFirestorePayload(
   categories: ServiceCategoryConfig[] = DEFAULT_CATEGORIES
 ) {
   const cleanId = service.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
-  const cleanName = service.name.trim().slice(0, 120);
+  const cleanName = service.name.trim().slice(0, 80);
   const resolvedOriginalPrice =
-    typeof service.originalPrice === 'number' &&
-    Number.isFinite(service.originalPrice) &&
-    service.originalPrice >= 0
-      ? service.originalPrice
-      : service.price;
+    typeof service.price === 'number' &&
+    Number.isFinite(service.price) &&
+    service.price >= 0
+      ? service.price
+      : typeof service.originalPrice === 'number' &&
+          Number.isFinite(service.originalPrice) &&
+          service.originalPrice >= 0
+        ? service.originalPrice
+        : 0;
   const discountFields = normalizeServiceDiscountFields({
     ...service,
     price: resolvedOriginalPrice,
@@ -1456,7 +1900,8 @@ function buildServiceFirestorePayload(
     ...discountFields,
     originalPrice: discountFields.price,
     discountedPrice: pricing.finalOfferPrice,
-    description: service.description.trim().slice(0, 2000),
+    description:
+      service.description.trim().slice(0, 2000) || 'Custom graphic design service.',
     imageUrl: syncedMedia.imageUrl,
     photos: syncedMedia.photos,
     enabled: enabledFlag,
@@ -1466,7 +1911,9 @@ function buildServiceFirestorePayload(
     turnaround: (service.turnaround || '24 hrs').trim().slice(0, 60),
     deliverables: (service.deliverables || []).slice(0, 8).map((d) => d.slice(0, 120)),
     features: cleanFeatures,
-    createdAt: service.createdAt || serverTimestamp(),
+    createdAt: isFirestoreTimestampLike(service.createdAt)
+      ? service.createdAt
+      : serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
 }
@@ -1478,7 +1925,13 @@ export async function upsertService(
   const payload = buildServiceFirestorePayload(service, categories);
   const path = `services/${payload.id}`;
   try {
-    await setDoc(doc(db, 'services', payload.id), payload);
+    await ensureFreshAdminAuthToken();
+    const docRef = doc(db, 'services', payload.id);
+    await setDoc(docRef, payload);
+    const confirmed = await getDocFromServer(docRef);
+    if (!confirmed.exists()) {
+      throw new Error(`Service "${payload.name}" could not be confirmed after save.`);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -1487,6 +1940,7 @@ export async function upsertService(
 export async function deleteServiceItem(serviceId: string): Promise<void> {
   const path = `services/${serviceId}`;
   try {
+    await ensureFreshAdminAuthToken();
     const batch = writeBatch(db);
     batch.delete(doc(db, 'services', serviceId));
     await batch.commit();
@@ -1500,16 +1954,33 @@ export async function batchUpdateServicePrices(
 ): Promise<void> {
   const path = 'services';
   try {
+    await ensureFreshAdminAuthToken();
     const batch = writeBatch(db);
     for (const { service, newPrice } of updates) {
       const safePrice = Math.max(0, Math.min(1000000, Number(newPrice) || 0));
+      const discountFields = normalizeServiceDiscountFields({
+        ...service,
+        price: safePrice,
+      });
+      const pricing = calculateServicePricing({
+        ...service,
+        ...discountFields,
+      });
       batch.update(doc(db, 'services', service.id), {
         price: safePrice,
         originalPrice: safePrice,
+        discountedPrice: pricing.finalOfferPrice,
         updatedAt: serverTimestamp(),
       });
     }
     await batch.commit();
+    if (updates.length > 0 && updates.length <= 10) {
+      await Promise.all(
+        updates.map(({ service }) => getDocFromServer(doc(db, 'services', service.id)))
+      );
+    } else if (updates.length > 10) {
+      await getDocsFromServer(collection(db, 'services'));
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1521,6 +1992,7 @@ export async function batchUpdateServiceOffers(
 ): Promise<void> {
   const path = 'services';
   try {
+    await ensureFreshAdminAuthToken();
     const chunkSize = 35;
     for (let i = 0; i < updatedServices.length; i += chunkSize) {
       const chunk = updatedServices.slice(i, i + chunkSize);
@@ -1531,8 +2003,60 @@ export async function batchUpdateServiceOffers(
       }
       await batch.commit();
     }
+    if (updatedServices.length > 0 && updatedServices.length <= 10) {
+      await Promise.all(
+        updatedServices.map((svc) => getDocFromServer(doc(db, 'services', svc.id)))
+      );
+    } else if (updatedServices.length > 10) {
+      await getDocsFromServer(collection(db, 'services'));
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function batchUpdateCategoryAndServices(
+  targetCategoryId: string,
+  nextCategories: ServiceCategoryConfig[],
+  allServices: ServiceItem[],
+  currentSettings: SiteSettings
+): Promise<void> {
+  const targetCat = nextCategories.find((c) => c.id === targetCategoryId);
+  const isCategoryEnabled = targetCat ? targetCat.enabled !== false : true;
+
+  await updateSiteSettings({
+    ...currentSettings,
+    categories: nextCategories,
+  });
+
+  const servicesInCategory = allServices.filter(
+    (s) => resolveServiceCategoryId(s, nextCategories) === targetCategoryId
+  );
+
+  if (servicesInCategory.length > 0) {
+    const updatedServices = servicesInCategory.map((svc) => {
+      if (!isCategoryEnabled) {
+        const prevEnabled = svc.enabled !== false && svc.isActive !== false;
+        return {
+          ...svc,
+          enabled: false,
+          isActive: false,
+          status: 'inactive' as const,
+          previousEnabled: svc.previousEnabled !== undefined ? svc.previousEnabled : prevEnabled,
+        };
+      } else {
+        const restored = svc.previousEnabled !== false;
+        return {
+          ...svc,
+          enabled: restored,
+          isActive: restored,
+          status: restored ? ('active' as const) : ('inactive' as const),
+          previousEnabled: undefined,
+        };
+      }
+    });
+
+    await batchUpdateServiceOffers(updatedServices, nextCategories);
   }
 }
 
@@ -1544,6 +2068,7 @@ export async function reorderServices(orderedServices: ServiceItem[]): Promise<v
       .filter((entry) => entry.prevOrder !== entry.nextOrder);
     if (updates.length === 0) return;
 
+    await ensureFreshAdminAuthToken();
     const chunkSize = 35;
     for (let i = 0; i < updates.length; i += chunkSize) {
       const chunk = updates.slice(i, i + chunkSize);
@@ -1564,13 +2089,125 @@ export async function reorderServices(orderedServices: ServiceItem[]): Promise<v
 export async function updateSiteSettings(settings: SiteSettings): Promise<void> {
   const path = 'settings/site';
   try {
-    await setDoc(doc(db, 'settings', 'site'), {
+    await ensureFreshAdminAuthToken();
+    const siteRef = doc(db, 'settings', 'site');
+    await setDoc(siteRef, {
       ...buildSiteSettingsFirestorePayload(settings),
       updatedAt: serverTimestamp(),
     });
+    const confirmedSnap = await getDocFromServer(siteRef);
+    if (!confirmedSnap.exists()) {
+      throw new Error('Website settings document could not be confirmed after save.');
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export function subscribeServiceLogos(
+  onData: (logosById: Record<string, ServiceLogoRecord>) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const path = 'service_logos';
+  const q = query(collection(db, path));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const map: Record<string, ServiceLogoRecord> = {};
+      for (const d of snap.docs) {
+        const normalized = normalizeServiceLogoRecord(
+          d.data() as Partial<ServiceLogoRecord>,
+          d.id
+        );
+        if (normalized) {
+          map[normalized.targetId] = normalized;
+        }
+      }
+      onData(map);
+    },
+    (error) => {
+      logFirestoreError(error, OperationType.LIST, path);
+      if (onError) onError(error);
+    }
+  );
+}
+
+export async function saveServiceLogoRecord(
+  record: ServiceLogoRecord
+): Promise<ServiceLogoRecord> {
+  const payload = buildServiceLogoFirestorePayload(record);
+  const path = `service_logos/${payload.targetId}`;
+  try {
+    await ensureFreshAdminAuthToken();
+    const docRef = doc(db, 'service_logos', payload.targetId);
+    await setDoc(docRef, {
+      ...payload,
+      updatedAt: serverTimestamp(),
+    });
+    const confirmed = await getDocFromServer(docRef);
+    if (!confirmed.exists()) {
+      throw new Error(`Logo for "${payload.serviceName}" could not be confirmed after save.`);
+    }
+    return {
+      ...payload,
+      updatedAt: confirmed.data()?.updatedAt,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export async function deleteServiceLogoRecord(targetId: string): Promise<void> {
+  const cleanId = String(targetId || '').trim();
+  if (!cleanId) return;
+  const path = `service_logos/${cleanId}`;
+  try {
+    await ensureFreshAdminAuthToken();
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'service_logos', cleanId));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+    throw error;
+  }
+}
+
+export async function updateTargetDisplayName(params: {
+  targetType: ServiceLogoTargetType;
+  targetId: string;
+  nextName: string;
+  services: ServiceItem[];
+  settings: SiteSettings;
+}): Promise<void> {
+  const { targetType, targetId, nextName, services, settings } = params;
+  const cleanName = nextName.trim().slice(0, 80);
+  if (!cleanName) return;
+
+  if (targetType === 'category') {
+    const categories = normalizeCategories(settings.categories);
+    const updatedCategories = categories.map((cat) =>
+      cat.id === targetId ? { ...cat, name: cleanName } : cat
+    );
+    await updateSiteSettings({
+      ...settings,
+      categories: updatedCategories,
+    });
+    return;
+  }
+
+  const matchedService = services.find((svc) => svc.id === targetId);
+  if (!matchedService) return;
+  if (matchedService.name.trim() === cleanName) return;
+
+  await upsertService(
+    {
+      ...matchedService,
+      name: cleanName,
+      serviceName: cleanName,
+    },
+    normalizeCategories(settings.categories)
+  );
 }
 
 /**

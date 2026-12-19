@@ -142,7 +142,7 @@ test('never double-discounts when per-service offer and storewide discount both 
   assert.equal(result.offerSource, 'service');
 });
 
-test('falls back cleanly to storewide discount once when service offer is inactive', () => {
+test('falls back cleanly to storewide discount once when service offer is inactive and respects start/end dates', () => {
   const result = calculateServicePricing(
     {
       price: 500,
@@ -153,6 +153,8 @@ test('falls back cleanly to storewide discount once when service offer is inacti
       discountPercent: 10,
       discountFlat: 50,
       discountLabel: 'Festival Offer',
+      discountStartDate: '2026-11-20',
+      discountEndDate: '2026-11-30',
     },
     '2026-11-26'
   );
@@ -163,6 +165,36 @@ test('falls back cleanly to storewide discount once when service offer is inacti
   assert.equal(result.discountPercentage, 20);
   assert.equal(result.offerSource, 'storewide');
   assert.equal(result.isOfferActive, true);
+
+  // Scheduled or expired storewide dates do not apply discount
+  const beforeStart = calculateServicePricing(
+    { price: 500, discountType: 'none', offerEnabled: false },
+    {
+      discountPercent: 20,
+      discountFlat: 0,
+      discountLabel: 'Diwali Offer',
+      discountStartDate: '2026-12-01',
+      discountEndDate: '2026-12-10',
+    },
+    '2026-11-26'
+  );
+  assert.equal(beforeStart.discountAmount, 0);
+  assert.equal(beforeStart.finalOfferPrice, 500);
+  assert.equal(beforeStart.isOfferActive, false);
+
+  // Uncapped flat discount never makes final price negative
+  const hugeFlat = calculateServicePricing(
+    { price: 500, discountType: 'none', offerEnabled: false },
+    {
+      discountPercent: 100,
+      discountFlat: 250000,
+      discountLabel: 'Mega Offer',
+    },
+    '2026-11-26'
+  );
+  assert.equal(hugeFlat.discountAmount, 500);
+  assert.equal(hugeFlat.finalOfferPrice, 0);
+  assert.equal(hugeFlat.discountPercentage, 100);
 });
 
 test('all 53 seeded catalog services sit within ₹150–₹800 and match specified default prices', () => {
@@ -194,7 +226,7 @@ test('all 53 seeded catalog services sit within ₹150–₹800 and match specif
   assert.equal(priceById.get('wedding-highlights-teasers'), 800);
 });
 
-test('validateServicePricingInput rejects invalid prices, discounts, and offer date ranges cleanly', () => {
+test('validateServicePricingInput treats empty discounts as 0, allows uncapped flat and 0-100%, and rejects invalid prices or reversed dates', () => {
   assert.equal(
     validateServicePricingInput({ price: '', discountType: 'none', offerEnabled: false }).valid,
     false
@@ -211,14 +243,51 @@ test('validateServicePricingInput rejects invalid prices, discounts, and offer d
     validateServicePricingInput({ price: 2_000_000, discountType: 'none', offerEnabled: false }).valid,
     false
   );
+  // Empty / 0 discounts and flat discounts >= price are valid and safely clamp final price >= 0
   assert.equal(
     validateServicePricingInput({
       price: 200,
       offerEnabled: true,
       discountType: 'fixed',
-      discountValue: 250,
+      discountValue: '',
+    }).valid,
+    true
+  );
+  assert.equal(
+    validateServicePricingInput({
+      price: 200,
+      offerEnabled: true,
+      discountType: 'fixed',
+      discountValue: 250000,
+    }).valid,
+    true
+  );
+  assert.equal(
+    validateServicePricingInput({
+      price: 200,
+      offerEnabled: true,
+      discountType: 'fixed',
+      discountValue: -10,
     }).valid,
     false
+  );
+  assert.equal(
+    validateServicePricingInput({
+      price: 200,
+      offerEnabled: true,
+      discountType: 'percentage',
+      discountValue: 100,
+    }).valid,
+    true
+  );
+  assert.equal(
+    validateServicePricingInput({
+      price: 200,
+      offerEnabled: true,
+      discountType: 'percentage',
+      discountValue: '',
+    }).valid,
+    true
   );
   assert.equal(
     validateServicePricingInput({
@@ -235,6 +304,15 @@ test('validateServicePricingInput rejects invalid prices, discounts, and offer d
       offerEnabled: true,
       discountType: 'custom_price',
       customOfferPrice: 200,
+    }).valid,
+    true
+  );
+  assert.equal(
+    validateServicePricingInput({
+      price: 200,
+      offerEnabled: true,
+      discountType: 'custom_price',
+      customOfferPrice: -5,
     }).valid,
     false
   );

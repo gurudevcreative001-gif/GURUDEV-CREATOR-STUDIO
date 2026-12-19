@@ -39,12 +39,14 @@ import {
   buildWhatsAppUrl,
   createInitialExpandedOrderMap,
   deduplicateTrackingOrders,
+  formatPaymentMethodLabel,
   formatPriceINR,
   getDeliveryStatusText,
   getLiveOrderStepsState,
   getOrderProgressPercent,
   getStoredTrackingKeys,
   isOrderDetailsExpanded,
+  isPaymentSettled,
   isValidOrderIdFormat,
   normalizeOrderStatus,
   saveAuthorizedTrackingKey,
@@ -91,6 +93,8 @@ function getOrderStatusBadgeClass(status: OrderStatus): string {
   switch (status) {
     case 'Completed':
       return 'bg-[#41D181] text-[#000000] border-transparent shadow-xs';
+    case 'Confirmed':
+      return 'bg-[#41D181]/25 text-[#000000] border-[#41D181] shadow-xs';
     case 'Processing':
       return 'bg-[#121B30] text-white border-transparent';
     case 'In Progress':
@@ -295,6 +299,7 @@ export const OrderTrackingSection: React.FC<OrderTrackingSectionProps> = ({
     const counts: Record<OrderStatusFilter, number> = {
       All: orders.length,
       Pending: 0,
+      Confirmed: 0,
       'In Progress': 0,
       Processing: 0,
       Completed: 0,
@@ -502,8 +507,8 @@ export const OrderTrackingSection: React.FC<OrderTrackingSectionProps> = ({
         </form>
       </div>
 
-      {/* STATUS FILTERS BAR: All | Pending | In Progress | Processing | Completed | Cancelled */}
-      <div className="bg-white rounded-2xl p-2.5 sm:p-3 shadow-md border border-[#ACC0ED] flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+      {/* STATUS FILTERS BAR: All | Pending | Confirmed | In Progress | Processing | Completed | Cancelled */}
+      <div className="bg-white rounded-2xl p-2.5 sm:p-3 shadow-md border border-[#ACC0ED] flex flex-wrap items-center gap-1.5 sm:gap-2">
         {STATUS_FILTER_OPTIONS.map((filter) => {
           const active = statusFilter === filter;
           const count = statusCounts[filter];
@@ -652,8 +657,21 @@ Hello Gurudev Studio team, I am sending photos and videos for my order ${order.o
                     </p>
                   </div>
 
-                  {/* Current Status Badge */}
-                  <div className="flex items-center gap-2 self-start sm:self-center">
+                  {/* Current Status & Payment Badges */}
+                  <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+                    {order.paymentMethod && (
+                      <span
+                        data-testid={`order-payment-badge-${order.orderId}`}
+                        className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border ${
+                          isPaymentSettled(order.paymentStatus)
+                            ? 'bg-[#41D181]/20 text-[#000000] border-[#41D181]'
+                            : 'bg-[#ACC0ED]/25 text-[#121B30] border-[#ACC0ED]'
+                        }`}
+                      >
+                        {order.paymentMethod === 'COD' ? 'COD' : order.paymentMethod} ·{' '}
+                        {order.paymentStatus || 'Pending'}
+                      </span>
+                    )}
                     <span
                       data-testid={`order-status-badge-${order.orderId}`}
                       className={`px-3 py-1 rounded-xl text-xs font-bold border flex items-center gap-1.5 ${getOrderStatusBadgeClass(
@@ -835,21 +853,33 @@ Hello Gurudev Studio team, I am sending photos and videos for my order ${order.o
 
                       <div className="space-y-1">
                         <span className="text-[11px] uppercase tracking-wider font-extrabold text-[#000000]/65">
-                          Payment Verification
+                          Payment Method
+                        </span>
+                        <p className="font-bold text-[#000000]">
+                          {formatPaymentMethodLabel(order.paymentMethod)}
+                        </p>
+                      </div>
+
+                      <div className="space-y-1">
+                        <span className="text-[11px] uppercase tracking-wider font-extrabold text-[#000000]/65">
+                          Payment Status
                         </span>
                         <div className="flex items-center gap-1.5">
-                          {order.paymentStatus === 'PAYMENT VERIFIED' ? (
+                          {isPaymentSettled(order.paymentStatus) ? (
                             <>
                               <ShieldCheck className="w-5 h-5 text-[#41D181] gd-svg-blink-glow" />
                               <span className="font-bold text-[#000000] px-2 py-0.5 rounded-lg bg-[#41D181]/25">
-                                PAYMENT VERIFIED
+                                {order.paymentStatus}
                               </span>
                             </>
                           ) : (
                             <>
                               <Clock className="w-5 h-5 text-[#4975B9] gd-svg-blink-glow" />
                               <span className="font-bold text-[#4975B9]">
-                                {order.paymentStatus || 'PAYMENT VERIFICATION PENDING'}
+                                {order.paymentStatus ||
+                                  (order.paymentMethod === 'COD'
+                                    ? 'Pending'
+                                    : 'PAYMENT VERIFICATION PENDING')}
                               </span>
                             </>
                           )}

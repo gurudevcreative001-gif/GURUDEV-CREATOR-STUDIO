@@ -24,9 +24,9 @@ import type { AppView, SiteSettings } from '../types/design';
 import { UI_LANGUAGES } from '../types/design';
 import { markPendingOAuthReturnView } from '../utils/androidNavigation';
 import { resolveAssetUrl } from '../utils/assetUrl';
+import { shouldShowAdminDrawerItem } from '../utils/menuConfig';
 import {
   clearCustomerLocalSession,
-  isOfficialOwnerEmail,
   loadCustomerLocalProfile,
   resolveOfficialOwnerProfile,
   saveCustomerLocalProfile,
@@ -67,7 +67,11 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const ownerInfo = resolveOfficialOwnerProfile(settings.ownerProfilePhotoUrl);
   const resolvedOwnerPhotoUrl = resolveAssetUrl(ownerInfo.photoUrl);
   const resolvedCustomerPhotoUrl = resolveAssetUrl(firebaseUser?.photoURL);
-  const isOwnerSignedIn = isOfficialOwnerEmail(firebaseUser?.email);
+  const isOwnerSignedIn = shouldShowAdminDrawerItem(
+    firebaseUser?.email,
+    firebaseUser?.emailVerified,
+    firebaseUser?.uid ?? null
+  );
 
   useEffect(() => {
     setCustomerPhotoFailed(false);

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw, WifiOff } from 'lucide-react';
+import { CheckCircle2, RefreshCw, WifiOff, X } from 'lucide-react';
 import { AboutUsSection } from './components/AboutUsSection';
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { ConfirmOrderPage } from './components/ConfirmOrderPage';
@@ -7,12 +7,12 @@ import { ContactSection } from './components/ContactSection';
 import { CustomerNotificationModal } from './components/CustomerNotificationModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FloatingWhatsAppWidget } from './components/FloatingWhatsAppWidget';
-import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { HeroSection } from './components/HeroSection';
 import { InfoAndPolicyPages } from './components/InfoAndPolicyPages';
 import { GlobalLoader } from './components/Loaders';
 import { OrderAndPaymentPage } from './components/OrderAndPaymentPage';
+import { OffersModal } from './components/OffersModal';
 import { OrderTrackingSection } from './components/OrderTrackingSection';
 import { ProfilePage } from './components/ProfilePage';
 import { ServiceDetailModal } from './components/ServiceDetailModal';
@@ -20,10 +20,13 @@ import { ServicesSection } from './components/ServicesSection';
 import { SplashScreen } from './components/SplashScreen';
 import { LanguageProvider } from './context/LanguageContext';
 import { LoadingProvider, useLoading } from './context/LoadingContext';
+import { ServiceLogosProvider } from './context/ServiceLogosContext';
 
 import { DEFAULT_SITE_SETTINGS, SEED_SERVICES } from './data/seedCatalog';
 import {
+  subscribeMenuItems,
   subscribeNotifications,
+  subscribePromoOffers,
   subscribeServices,
   subscribeSiteSettings,
 } from './services/firebaseService';
@@ -31,7 +34,9 @@ import type {
   AppView,
   CatalogBrowseMode,
   ConfirmedOrderSummary,
+  DynamicMenuItem,
   NotificationItem,
+  PromotionalOffer,
   ServiceCategory,
   ServiceItem,
   SiteSettings,
@@ -47,6 +52,8 @@ import {
   resolveInitialBootView,
   resolveNavigationHistoryTransition,
   resolvePoppedAppView,
+  resolveReopenResetView,
+  resolveSafeHistoryView,
   resolveTopOverlayToClose,
   shouldSkipSplashAnimation,
 } from './utils/androidNavigation';
@@ -62,6 +69,7 @@ import {
   markNotificationAsRead,
 } from './utils/customerNotificationStorage';
 import { fetchLiveBuildFingerprint, shouldReloadForServerBuild } from './utils/liveSync';
+import { filterCustomerVisiblePromoOffers } from './utils/promoOfferUtils';
 
 declare global {
   interface Window {
@@ -76,6 +84,7 @@ const INITIAL_BOOT_ROUTE =
         pathname: window.location.pathname,
         hash: window.location.hash,
         search: window.location.search,
+        basePath: import.meta.env.BASE_URL,
       });
 
 function AppShell() {
@@ -92,6 +101,8 @@ function AppShell() {
   const [selectedOrderService, setSelectedOrderService] = useState<ServiceItem | null>(null);
   const [latestConfirmedOrder, setLatestConfirmedOrder] =
     useState<ConfirmedOrderSummary | null>(null);
+  const [orderSuccessToast, setOrderSuccessToast] =
+    useState<ConfirmedOrderSummary | null>(null);
 
   const [trackingTargetOrderId, setTrackingTargetOrderId] = useState('');
   const [trackingTargetKey, setTrackingTargetKey] = useState('');
@@ -99,10 +110,14 @@ function AppShell() {
   const [listenerEpoch, setListenerEpoch] = useState(0);
 
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [dynamicMenuItems, setDynamicMenuItems] = useState<DynamicMenuItem[]>([]);
+  const [promoOffers, setPromoOffers] = useState<PromotionalOffer[]>([]);
+  const [selectedPromoCode, setSelectedPromoCode] = useState('');
   const [readNotificationIds, setReadNotificationIds] = useState<Set<string>>(() =>
     getReadNotificationIds()
   );
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
+  const [isOffersModalOpen, setIsOffersModalOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [whatsappPanelOpen, setWhatsappPanelOpen] = useState(false);
@@ -137,8 +152,20 @@ function AppShell() {
   const logoutConfirmOpenRef = useRef(false);
   const whatsappPanelOpenRef = useRef(false);
   const notificationModalOpenRef = useRef(false);
+  const offersModalOpenRef = useRef(false);
   const detailServiceRef = useRef<ServiceItem | null>(null);
   const adminBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const checkoutEpochRef = useRef(0);
+  const activeViewRef = useRef<AppView>(activeView);
+  activeViewRef.current = activeView;
+
+  useEffect(() => {
+    if (!orderSuccessToast) return undefined;
+    const timer = window.setTimeout(() => {
+      setOrderSuccessToast(null);
+    }, 6500);
+    return () => window.clearTimeout(timer);
+  }, [orderSuccessToast]);
 
   // Subscribe live Firestore collections (services, site settings, notifications)
   useEffect(() => {
@@ -194,6 +221,22 @@ function AppShell() {
         // Soft error handling
       }
     );
+    const unsubMenuItems = subscribeMenuItems(
+      (list) => {
+        setDynamicMenuItems(list);
+      },
+      () => {
+        // Soft error handling
+      }
+    );
+    const unsubPromoOffers = subscribePromoOffers(
+      (list) => {
+        setPromoOffers(list);
+      },
+      () => {
+        // Soft error handling
+      }
+    );
 
     return () => {
       window.clearTimeout(safetyTimer);
@@ -201,6 +244,8 @@ function AppShell() {
       unsubServices();
       unsubSettings();
       unsubNotifications();
+      unsubMenuItems();
+      unsubPromoOffers();
     };
   }, [listenerEpoch, startLoading, stopLoading]);
 
@@ -239,6 +284,7 @@ function AppShell() {
           gdDepth: inAppHistoryDepthRef.current,
           gdOverlay: overlayName,
           gdView: viewStackRef.current[viewStackRef.current.length - 1] || 'home',
+          gdOrderEpoch: checkoutEpochRef.current,
         },
         '',
         window.location.href
@@ -271,6 +317,20 @@ function AppShell() {
     if (!notificationModalOpenRef.current) return;
     notificationModalOpenRef.current = false;
     setIsNotificationModalOpen(false);
+    popOverlayHistoryIfNeeded();
+  }, [popOverlayHistoryIfNeeded]);
+
+  const handleOpenOffersModal = useCallback(() => {
+    if (offersModalOpenRef.current) return;
+    offersModalOpenRef.current = true;
+    setIsOffersModalOpen(true);
+    pushOverlayHistoryEntry('offersModal');
+  }, [pushOverlayHistoryEntry]);
+
+  const handleCloseOffersModal = useCallback(() => {
+    if (!offersModalOpenRef.current) return;
+    offersModalOpenRef.current = false;
+    setIsOffersModalOpen(false);
     popOverlayHistoryIfNeeded();
   }, [popOverlayHistoryIfNeeded]);
 
@@ -406,15 +466,44 @@ function AppShell() {
         navigateToRef.current('home', { historyMode: 'replace' });
         return;
       }
-      const nextView = parseAppViewFromLocation(window.location.pathname, window.location.hash);
+      const rawView = parseAppViewFromLocation(window.location.pathname, window.location.hash);
+      const stateObj =
+        window.history.state && typeof window.history.state === 'object'
+          ? (window.history.state as Record<string, unknown>)
+          : null;
+      const nextView = resolveSafeHistoryView({
+        targetView: rawView,
+        stateOrderEpoch: stateObj?.gdOrderEpoch,
+        currentOrderEpoch: checkoutEpochRef.current,
+      });
+      if (nextView !== rawView) {
+        navigateToRef.current('home', { historyMode: 'replace' });
+        return;
+      }
       viewStackRef.current = pushViewHistoryStack(viewStackRef.current, nextView);
       setActiveView(nextView);
+    };
+
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      const resetView = resolveReopenResetView(activeViewRef.current);
+      if (resetView === 'home') {
+        setSelectedOrderService(null);
+        setSelectedPromoCode('');
+        setLatestConfirmedOrder(null);
+        setOrderSuccessToast(null);
+        hasCategoryContextRef.current = false;
+        viewStackRef.current = ['home'];
+        inAppHistoryDepthRef.current = 0;
+        navigateToRef.current('home', { historyMode: 'replace' });
+      }
     };
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     window.addEventListener('focus', handleVisibilityOrFocus);
     window.addEventListener('hashchange', handleHashChange);
+    window.addEventListener('pageshow', handlePageShow);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     const intervalId = window.setInterval(() => {
@@ -428,6 +517,7 @@ function AppShell() {
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('focus', handleVisibilityOrFocus);
       window.removeEventListener('hashchange', handleHashChange);
+      window.removeEventListener('pageshow', handlePageShow);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.clearInterval(intervalId);
     };
@@ -489,6 +579,10 @@ function AppShell() {
         notificationModalOpenRef.current = false;
         setIsNotificationModalOpen(false);
       }
+      if (offersModalOpenRef.current) {
+        offersModalOpenRef.current = false;
+        setIsOffersModalOpen(false);
+      }
       if (whatsappPanelOpenRef.current) {
         whatsappPanelOpenRef.current = false;
         setWhatsappPanelOpen(false);
@@ -510,14 +604,20 @@ function AppShell() {
         hasCategoryContextRef.current = true;
       } else if (view === 'home') {
         hasCategoryContextRef.current = false;
+        setSelectedOrderService(null);
+        setSelectedPromoCode('');
       }
+
+      const effectiveRequestedMode =
+        options?.historyMode ??
+        (view === 'home' && activeViewRef.current === 'home' ? 'replace' : 'push');
 
       viewStackRef.current = pushViewHistoryStack(viewStackRef.current, view);
       setActiveView(view);
 
       const transition = resolveNavigationHistoryTransition(
         pushedOverlayDepthRef.current,
-        options?.historyMode ?? 'push'
+        effectiveRequestedMode
       );
       if (transition.consumedOverlayDepth > 0) {
         pushedOverlayDepthRef.current = Math.max(
@@ -537,6 +637,7 @@ function AppShell() {
           gdApp: true,
           gdDepth: inAppHistoryDepthRef.current,
           gdView: view,
+          gdOrderEpoch: checkoutEpochRef.current,
           gdCatalogMode: options?.catalogMode ?? (view === 'services' ? catalogBrowseMode : 'category'),
           gdCategory: options?.category ?? selectedCategory,
         };
@@ -579,6 +680,7 @@ function AppShell() {
         drawerOpen: drawerOpenRef.current || drawerOpen,
         serviceDetailOpen: Boolean(detailServiceRef.current || detailService),
         notificationsOpen: notificationModalOpenRef.current || isNotificationModalOpen,
+        offersModalOpen: offersModalOpenRef.current || isOffersModalOpen,
         whatsappPanelOpen: whatsappPanelOpenRef.current || whatsappPanelOpen,
       });
 
@@ -622,6 +724,16 @@ function AppShell() {
         }
         return true;
       }
+      if (topOverlay === 'offersModal') {
+        offersModalOpenRef.current = false;
+        setIsOffersModalOpen(false);
+        if (fromPopState) {
+          pushedOverlayDepthRef.current = Math.max(0, pushedOverlayDepthRef.current - 1);
+        } else {
+          popOverlayHistoryIfNeeded();
+        }
+        return true;
+      }
       if (topOverlay === 'whatsappPanel') {
         whatsappPanelOpenRef.current = false;
         setWhatsappPanelOpen(false);
@@ -642,22 +754,31 @@ function AppShell() {
           typeof window !== 'undefined'
             ? parseAppViewFromLocation(window.location.pathname, window.location.hash)
             : 'home';
-        const targetView = resolvePoppedAppView(poppedState, locationView);
+        const rawTargetView = resolvePoppedAppView(poppedState, locationView);
         const stateObj =
           poppedState && typeof poppedState === 'object'
             ? (poppedState as Record<string, unknown>)
             : null;
+        const targetView = resolveSafeHistoryView({
+          targetView: rawTargetView,
+          stateOrderEpoch: stateObj?.gdOrderEpoch,
+          currentOrderEpoch: checkoutEpochRef.current,
+        });
+        const clampedToHome = targetView !== rawTargetView;
         const poppedCatalogMode =
-          stateObj?.gdApp === true && typeof stateObj.gdCatalogMode === 'string'
+          !clampedToHome && stateObj?.gdApp === true && typeof stateObj.gdCatalogMode === 'string'
             ? (stateObj.gdCatalogMode as CatalogBrowseMode)
             : undefined;
         const poppedCategory =
-          stateObj?.gdApp === true && typeof stateObj.gdCategory === 'string'
+          !clampedToHome && stateObj?.gdApp === true && typeof stateObj.gdCategory === 'string'
             ? (stateObj.gdCategory as ServiceCategory)
             : undefined;
 
         if (targetView === 'home') {
           viewStackRef.current = ['home'];
+          if (clampedToHome) {
+            inAppHistoryDepthRef.current = 0;
+          }
         } else if (
           viewStackRef.current.length >= 2 &&
           viewStackRef.current[viewStackRef.current.length - 2] === targetView
@@ -668,7 +789,7 @@ function AppShell() {
         }
 
         navigateTo(targetView, {
-          historyMode: 'none',
+          historyMode: clampedToHome ? 'replace' : 'none',
           catalogMode: poppedCatalogMode,
           category: poppedCategory,
         });
@@ -712,6 +833,7 @@ function AppShell() {
       detailService,
       drawerOpen,
       isNotificationModalOpen,
+      isOffersModalOpen,
       logoutConfirmOpen,
       navigateTo,
       popOverlayHistoryIfNeeded,
@@ -729,6 +851,7 @@ function AppShell() {
           gdApp: true,
           gdDepth: 0,
           gdView: INITIAL_BOOT_ROUTE.initialView,
+          gdOrderEpoch: checkoutEpochRef.current,
         },
         '',
         INITIAL_BOOT_ROUTE.shouldNormalizeUrl ? INITIAL_BOOT_ROUTE.targetUrl : window.location.href
@@ -804,10 +927,17 @@ function AppShell() {
   };
 
   const handleOrderConfirmed = (summary: ConfirmedOrderSummary) => {
-    setLatestConfirmedOrder(summary);
     if (summary.orderId) setTrackingTargetOrderId(summary.orderId);
     if (summary.trackingKey) setTrackingTargetKey(summary.trackingKey);
-    navigateTo('confirm');
+    checkoutEpochRef.current += 1;
+    setSelectedOrderService(null);
+    setSelectedPromoCode('');
+    setLatestConfirmedOrder(null);
+    hasCategoryContextRef.current = false;
+    viewStackRef.current = ['home'];
+    inAppHistoryDepthRef.current = 0;
+    setOrderSuccessToast(summary);
+    navigateTo('home', { historyMode: 'replace' });
   };
 
   const handleGoToMyOrders = (targetOrderId?: string, targetTrackingKey?: string) => {
@@ -839,6 +969,11 @@ function AppShell() {
     return [...normalized, ...initialVideoServices];
   }, [services, settings]);
 
+  const activePromoOffers = useMemo(
+    () => filterCustomerVisiblePromoOffers(promoOffers),
+    [promoOffers]
+  );
+
   const enabledCount = servicesForDisplay.filter((s) => s.enabled && s.isActive !== false).length;
   const liveDetailService = detailService
     ? servicesForDisplay.find((s) => s.id === detailService.id) || detailService
@@ -855,13 +990,15 @@ function AppShell() {
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        className="min-h-screen flex flex-col overflow-x-clip bg-gradient-to-b from-[#ACC0ED] via-[#C9D7F6] to-[#DBE6FB] text-[#000000]"
+        className="min-h-screen flex flex-col overflow-x-clip bg-gradient-to-b from-[#C7DCFF] via-[#DCE8FF] to-[#EEF4FF] text-[#000000]"
       >
         {activeView !== 'admin' && (
           <Header
             activeView={activeView}
             settings={settings}
+            dynamicMenuItems={dynamicMenuItems}
             unreadNotificationCount={unreadNotificationCount}
+            activeOffersCount={activePromoOffers.length}
             drawerOpen={drawerOpen}
             onDrawerOpenChange={handleDrawerOpenChange}
             logoutConfirmOpen={logoutConfirmOpen}
@@ -874,6 +1011,7 @@ function AppShell() {
             }}
             onSelectMenuDestination={handleSelectMenuDestination}
             onOpenNotifications={handleOpenNotificationModal}
+            onOpenOffers={handleOpenOffersModal}
           />
         )}
 
@@ -943,14 +1081,62 @@ function AppShell() {
             </div>
           )}
 
+          {/* Non-blocking order placement toast on Home Screen (never stored across sessions/refreshes) */}
+          {activeView === 'home' && orderSuccessToast && (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="home-order-success-toast"
+              className="max-w-5xl mx-auto px-4 sm:px-6 mb-4"
+            >
+              <div className="rounded-2xl bg-white border-2 border-[#41D181] px-4 py-3 flex items-center justify-between gap-3 shadow-[0_8px_24px_rgba(18,27,48,0.12)]">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-9 h-9 rounded-xl bg-[#41D181] text-[#000000] inline-flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="font-display font-extrabold text-xs sm:text-sm text-[#121B30] truncate">
+                      Order Placed Successfully ({orderSuccessToast.orderId})
+                    </p>
+                    <p className="text-[11px] sm:text-xs text-slate-600 truncate">
+                      Saved in My Orders for live tracking anytime.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrderSuccessToast(null);
+                      handleGoToMyOrders(orderSuccessToast.orderId, orderSuccessToast.trackingKey);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-[#121B30] hover:bg-[#1E2E52] text-white text-[11px] font-bold cursor-pointer transition-colors"
+                  >
+                    My Orders
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Dismiss order notification"
+                    onClick={() => setOrderSuccessToast(null)}
+                    className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 inline-flex items-center justify-center cursor-pointer transition-colors"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* HOME SCREEN = MAIN SERVICE CATEGORIES & WHATSAPP COMMUNITY */}
           {activeView === 'home' && (
             <HeroSection
               settings={settings}
               notifications={notifications}
+              promoOffers={activePromoOffers}
               readIds={readNotificationIds}
               onSelectCategory={handleSelectCategory}
               onOpenNotifications={handleOpenNotificationModal}
+              onOpenOffers={handleOpenOffersModal}
               onMarkAsRead={handleMarkSingleNotificationAsRead}
               onOpenHistory={() => navigateTo('my-orders')}
               onCreateOrder={() => {
@@ -991,6 +1177,8 @@ function AppShell() {
               selectedService={liveSelectedOrderService}
               services={servicesForDisplay}
               settings={settings}
+              activePromoOffers={activePromoOffers}
+              initialPromoCode={selectedPromoCode}
               onBackToServices={() => {
                 const stepped = performAndroidBackStep(false);
                 if (!stepped) {
@@ -1077,6 +1265,8 @@ function AppShell() {
             <AdminDashboard
               services={servicesForDisplay}
               settings={settings}
+              dynamicMenuItems={dynamicMenuItems}
+              promoOffers={promoOffers}
               onExitAdmin={() => navigateTo('home')}
               backHandlerRef={adminBackHandlerRef}
             />
@@ -1084,18 +1274,6 @@ function AppShell() {
         </main>
 
         {/* WhatsApp automatic redirection disabled. WhatsApp opens ONLY on manual customer button click. */}
-
-        {activeView !== 'admin' && (
-          <Footer
-            settings={settings}
-            onNavigate={(view, options) => {
-              if (view === 'order-form') {
-                setSelectedOrderService(null);
-              }
-              navigateTo(view, options);
-            }}
-          />
-        )}
 
         <ServiceDetailModal
           service={liveDetailService}
@@ -1113,9 +1291,23 @@ function AppShell() {
           onMarkSingleAsRead={handleMarkSingleNotificationAsRead}
           onNavigateToOrder={() => {
             setSelectedOrderService(null);
-            navigateTo('order-form');
+            navigateTo('home');
           }}
           settings={settings}
+        />
+
+        <OffersModal
+          isOpen={isOffersModalOpen}
+          onClose={handleCloseOffersModal}
+          offers={activePromoOffers}
+          onBrowseDeals={() => {
+            navigateTo('services', { catalogMode: 'special-offers' });
+          }}
+          onUseOfferForOrder={(offer) => {
+            setSelectedPromoCode(offer.promoCode || '');
+            setSelectedOrderService(null);
+            navigateTo('order-form');
+          }}
         />
 
         <FloatingWhatsAppWidget
@@ -1133,7 +1325,9 @@ export default function App() {
   return (
     <LanguageProvider>
       <LoadingProvider>
-        <AppShell />
+        <ServiceLogosProvider>
+          <AppShell />
+        </ServiceLogosProvider>
       </LoadingProvider>
     </LanguageProvider>
   );

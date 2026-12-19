@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Banknote,
   Bell,
   Camera,
   CreditCard,
@@ -18,6 +19,7 @@ import {
 import { useLoading } from '../../context/LoadingContext';
 import { DEFAULT_MENU_VISIBILITY } from '../../data/seedCatalog';
 import {
+  batchUpdateCategoryAndServices,
   batchUpdateServiceOffers,
   seedDefaultsIfNeeded,
   updateSiteSettings,
@@ -46,12 +48,17 @@ import {
   validateCategoryLogoFile,
   validateImageFileForUpload,
 } from '../../utils/mediaUpload';
+import { formatFirestoreUiError } from '../../utils/firestoreUiError';
 import { MENU_ITEMS, normalizeMenuVisibility } from '../../utils/menuConfig';
 import { buildWhatsAppUrl, formatPriceINR, formatWhatsAppMessage } from '../../utils/orderUtils';
-import { WHATSAPP_COMMUNITY_URL } from '../../utils/whatsappConfig';
+import {
+  DEFAULT_WHATSAPP_COMMUNITY_MARQUEE_TEXT,
+  WHATSAPP_COMMUNITY_URL,
+} from '../../utils/whatsappConfig';
 import { CategoryLogo } from '../CategoryLogo';
 import { BouncingDots } from '../Loaders';
 import { SafeImage } from '../SafeImage';
+import { WhatsAppCommunitySection } from '../WhatsAppCommunitySection';
 import { AdminDeleteConfirmModal } from './AdminDeleteConfirmModal';
 import { AdminNotificationsPanel } from './AdminNotificationsPanel';
 import { AdminSavePreviewModal } from './AdminSavePreviewModal';
@@ -149,7 +156,22 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
   services = [],
 }) => {
   const { withLoading } = useLoading();
-  const [formSettings, setFormSettings] = useState<SiteSettings>(settings);
+  const normalizeEditableSettings = (raw: SiteSettings): SiteSettings => ({
+    ...raw,
+    codEnabled: raw.codEnabled !== false,
+    whatsappCommunityEnabled: raw.whatsappCommunityEnabled !== false,
+    whatsappCommunityMarqueeText:
+      raw.whatsappCommunityMarqueeText?.trim() || DEFAULT_WHATSAPP_COMMUNITY_MARQUEE_TEXT,
+    categories: normalizeCategoryConfigList(raw.categories),
+    menuVisibility: normalizeMenuVisibility(raw.menuVisibility, DEFAULT_MENU_VISIBILITY),
+  });
+
+  const [formSettings, setFormSettings] = useState<SiteSettings>(() =>
+    normalizeEditableSettings(settings)
+  );
+  const [baselineSettings, setBaselineSettings] = useState<SiteSettings>(() =>
+    normalizeEditableSettings(settings)
+  );
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -171,14 +193,51 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
   const [pendingDelete, setPendingDelete] = useState<PendingDeleteAction | null>(null);
   const [deletingPending, setDeletingPending] = useState(false);
 
+  const isFormDirty = useMemo(() => {
+    const serializeEditable = (s: SiteSettings) =>
+      JSON.stringify({
+        brandName: s.brandName || '',
+        instagramUrl: s.instagramUrl || '',
+        contactEmail: s.contactEmail || '',
+        contactPhone: s.contactPhone || '',
+        whatsappNumber: s.whatsappNumber || '',
+        whatsappCommunityEnabled: s.whatsappCommunityEnabled !== false,
+        whatsappCommunityUrl: s.whatsappCommunityUrl || '',
+        whatsappCommunityMarqueeText:
+          s.whatsappCommunityMarqueeText?.trim() || DEFAULT_WHATSAPP_COMMUNITY_MARQUEE_TEXT,
+        contactAddress: s.contactAddress || '',
+        websiteDescription: s.websiteDescription || '',
+        bannerTitle: s.bannerTitle || '',
+        bannerSubtitle: s.bannerSubtitle || '',
+        logoUrl: s.logoUrl || '',
+        paymentQrUrl: s.paymentQrUrl || '',
+        upiId: s.upiId || '',
+        razorpayEnabled: s.razorpayEnabled !== false,
+        codEnabled: s.codEnabled !== false,
+        razorpayMerchantName: s.razorpayMerchantName || '',
+        razorpayKeyId: s.razorpayKeyId || '',
+        menuVisibility: normalizeMenuVisibility(s.menuVisibility, DEFAULT_MENU_VISIBILITY),
+        categories: normalizeCategoryConfigList(s.categories).map((c) => ({
+          id: c.id,
+          name: c.name,
+          description: c.description,
+          logoUrl: c.logoUrl || '',
+          enabled: c.enabled !== false,
+          displayOrder: c.displayOrder,
+        })),
+      });
+    return serializeEditable(formSettings) !== serializeEditable(baselineSettings);
+  }, [formSettings, baselineSettings]);
 
+  const isFormDirtyRef = React.useRef(isFormDirty);
+  isFormDirtyRef.current = isFormDirty;
 
   React.useEffect(() => {
-    setFormSettings({
-      ...settings,
-      categories: normalizeCategoryConfigList(settings.categories),
-      menuVisibility: normalizeMenuVisibility(settings.menuVisibility, DEFAULT_MENU_VISIBILITY),
-    });
+    const normalized = normalizeEditableSettings(settings);
+    setBaselineSettings(normalized);
+    if (!isFormDirtyRef.current) {
+      setFormSettings(normalized);
+    }
   }, [settings]);
 
   const categoriesList: ServiceCategoryConfig[] = useMemo(
@@ -279,10 +338,13 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
     try {
       await withLoading(async () => {
         await updateSiteSettings(formSettings);
-        setMsg('Website settings saved and synced live across the storefront.');
+        const savedSnapshot = normalizeEditableSettings(formSettings);
+        setBaselineSettings(savedSnapshot);
+        setFormSettings(savedSnapshot);
+        setMsg('All Changes Saved Successfully — Website settings synced live.');
       }, 'Saving website settings...');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to update settings.');
+      setErrorMsg(formatFirestoreUiError(err, 'Failed to update settings.'));
     } finally {
       setSaving(false);
     }
@@ -302,18 +364,20 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
       ...(extraPatch || {}),
       categories: normalized,
     };
-    setFormSettings(updated);
     setSaving(true);
     setMsg(null);
     setErrorMsg(null);
     try {
       await withLoading(async () => {
         await updateSiteSettings(updated);
+        const savedSnapshot = normalizeEditableSettings(updated);
+        setBaselineSettings(savedSnapshot);
+        setFormSettings(savedSnapshot);
         setMsg(statusText);
       }, 'Saving categories...');
       return updated;
-    } catch {
-      setErrorMsg('Failed to save categories to Firestore.');
+    } catch (err) {
+      setErrorMsg(formatFirestoreUiError(err, 'Failed to save categories to Firestore.'));
       return null;
     } finally {
       setSaving(false);
@@ -576,8 +640,10 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
           categories: remainingCategories,
           mediaBackups: clearDeletedUrlFromBackups(formSettings.mediaBackups, removedLogoUrl),
         };
-        setFormSettings(updatedSettings);
         await updateSiteSettings(updatedSettings);
+        const savedSnapshot = normalizeEditableSettings(updatedSettings);
+        setBaselineSettings(savedSnapshot);
+        setFormSettings(savedSnapshot);
         if (
           removedLogoUrl &&
           shouldDeleteStorageMediaUrl(removedLogoUrl, updatedSettings, updatedServicesList)
@@ -589,8 +655,8 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
           `Moved ${affectedServices.length} service(s) to "${targetCategory.name}" and removed "${cat.name}".`
         );
       }, 'Reassigning services & deleting category...');
-    } catch {
-      setErrorMsg('Failed to reassign services and delete category.');
+    } catch (err) {
+      setErrorMsg(formatFirestoreUiError(err, 'Failed to reassign services and delete category.'));
     } finally {
       setSaving(false);
     }
@@ -728,8 +794,10 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
           ...formSettings,
           ...(preview.slot === 'brand' ? { logoUrl: res.url } : { paymentQrUrl: res.url }),
         };
-        setFormSettings(nextSettings);
         await updateSiteSettings(nextSettings);
+        const savedSnapshot = normalizeEditableSettings(nextSettings);
+        setBaselineSettings(savedSnapshot);
+        setFormSettings(savedSnapshot);
         if (
           oldUrl &&
           oldUrl !== res.url &&
@@ -745,8 +813,10 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
       }
       setPendingPreview(null);
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Upload failed. Please check connection and retry.';
+      const message = formatFirestoreUiError(
+        err,
+        'Upload failed. Please check connection and retry.'
+      );
       setPendingPreview((prev) =>
         prev ? { ...prev, uploading: false, percent: 0, error: message } : null
       );
@@ -815,8 +885,10 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
           logoUrl: '',
           mediaBackups: clearDeletedUrlFromBackups(formSettings.mediaBackups, oldUrl),
         };
-        setFormSettings(nextSettings);
         await updateSiteSettings(nextSettings);
+        const savedSnapshot = normalizeEditableSettings(nextSettings);
+        setBaselineSettings(savedSnapshot);
+        setFormSettings(savedSnapshot);
         if (oldUrl && shouldDeleteStorageMediaUrl(oldUrl, nextSettings, services)) {
           await deleteAdminWebsitePhoto(oldUrl);
         }
@@ -828,8 +900,10 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
           paymentQrUrl: '',
           mediaBackups: clearDeletedUrlFromBackups(formSettings.mediaBackups, oldUrl),
         };
-        setFormSettings(nextSettings);
         await updateSiteSettings(nextSettings);
+        const savedSnapshot = normalizeEditableSettings(nextSettings);
+        setBaselineSettings(savedSnapshot);
+        setFormSettings(savedSnapshot);
         if (oldUrl && shouldDeleteStorageMediaUrl(oldUrl, nextSettings, services)) {
           await deleteAdminWebsitePhoto(oldUrl);
         }
@@ -838,7 +912,7 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
 
       setPendingDelete(null);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to delete item.');
+      setErrorMsg(formatFirestoreUiError(err, 'Failed to delete item.'));
     } finally {
       setDeletingPending(false);
     }
@@ -1155,18 +1229,41 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
                     <button
                       type="button"
                       disabled={saving}
-                      onClick={() =>
-                        void persistCategories(
-                          categoriesList.map((c) =>
-                            c.id === cat.id ? { ...c, enabled: !c.enabled } : c
-                          ),
-                          `${cat.name} ${cat.enabled ? 'disabled' : 'enabled'}.`
-                        )
-                      }
+                      onClick={async () => {
+                        const updatedCategories = categoriesList.map((c) =>
+                          c.id === cat.id ? { ...c, enabled: !c.enabled } : c
+                        );
+                        setSaving(true);
+                        setMsg(null);
+                        setErrorMsg(null);
+                        try {
+                          await withLoading(async () => {
+                            await batchUpdateCategoryAndServices(
+                              cat.id,
+                              updatedCategories,
+                              services,
+                              formSettings
+                            );
+                            const savedSnapshot = normalizeEditableSettings({
+                              ...formSettings,
+                              categories: updatedCategories,
+                            });
+                            setBaselineSettings(savedSnapshot);
+                            setFormSettings(savedSnapshot);
+                            setMsg(
+                              `Category "${cat.name}" ${!cat.enabled ? 'enabled' : 'disabled'} live (all services updated).`
+                            );
+                          }, 'Updating category & services...');
+                        } catch (err) {
+                          setErrorMsg(formatFirestoreUiError(err, 'Failed to update category status.'));
+                        } finally {
+                          setSaving(false);
+                        }
+                      }}
                       className={`w-full h-9 px-3 rounded-lg text-xs font-bold border cursor-pointer ${
                         cat.enabled
                           ? 'bg-[#41D181] border-[#2EBB6C] text-[#000000]'
-                          : 'bg-[#ACC0ED]/25 border-[#ACC0ED] text-[#000000]/65'
+                          : 'bg-rose-100 border-rose-300 text-rose-800'
                       }`}
                     >
                       {cat.enabled ? 'Enabled' : 'Disabled'}
@@ -1531,6 +1628,32 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
             </div>
           </div>
 
+          <div className="rounded-2xl bg-[#ACC0ED]/20 border border-[#ACC0ED] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5 min-w-0">
+              <p className="text-sm font-bold text-[#4975B9] inline-flex items-center gap-1.5">
+                <Banknote className="w-4 h-4" aria-hidden="true" />
+                <span>Cash on Delivery (COD) — Global Setting</span>
+              </p>
+              <p className="text-xs text-[#000000]/70">
+                {formSettings.codEnabled !== false
+                  ? 'Enabled globally for all services and categories without exception.'
+                  : 'Disabled globally. Customers will only see Online Payment options.'}
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs font-bold text-[#000000] cursor-pointer shrink-0 bg-white px-3 py-2 rounded-xl border border-[#ACC0ED]">
+              <input
+                type="checkbox"
+                data-testid="admin-cod-enabled-toggle"
+                checked={formSettings.codEnabled !== false}
+                onChange={(e) =>
+                  setFormSettings({ ...formSettings, codEnabled: e.target.checked })
+                }
+                className="w-4 h-4 accent-[#4975B9] cursor-pointer"
+              />
+              Enable Cash on Delivery (COD)
+            </label>
+          </div>
+
           <div className="space-y-1">
             <label className="text-xs font-semibold text-[#000000]">UPI ID</label>
             <input
@@ -1618,37 +1741,116 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
               />
             </div>
 
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-semibold text-[#000000]">
-                  WhatsApp Community Group Invite Link
+            <div className="rounded-2xl bg-[#ACC0ED]/20 border border-[#41D181]/60 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="font-display font-bold text-sm text-[#128A49]">
+                    WhatsApp Community Join Banner (Home Page)
+                  </h4>
+                  <p className="text-[11px] text-[#000000]/70">
+                    Controls the animated WhatsApp Community Join bar, scrolling marquee text, and group invite link.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer px-3 py-1.5 rounded-xl bg-white border border-[#ACC0ED] shadow-2xs">
+                  <input
+                    type="checkbox"
+                    data-testid="admin-whatsapp-community-enabled-toggle"
+                    checked={formSettings.whatsappCommunityEnabled !== false}
+                    onChange={(e) =>
+                      setFormSettings({
+                        ...formSettings,
+                        whatsappCommunityEnabled: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 accent-[#16A34A] cursor-pointer"
+                  />
+                  <span className="text-xs font-bold text-[#000000]">
+                    {formSettings.whatsappCommunityEnabled !== false ? 'Enabled' : 'Disabled'}
+                  </span>
                 </label>
-                <button
-                  type="button"
-                  onClick={() =>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-[#000000]">
+                    Scrolling Marquee Text
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormSettings({
+                        ...formSettings,
+                        whatsappCommunityMarqueeText: DEFAULT_WHATSAPP_COMMUNITY_MARQUEE_TEXT,
+                      })
+                    }
+                    className="text-[11px] font-bold text-[#4975B9] hover:underline cursor-pointer"
+                  >
+                    Reset Default Text
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  maxLength={400}
+                  data-testid="admin-whatsapp-community-marquee-input"
+                  value={
+                    formSettings.whatsappCommunityMarqueeText ??
+                    DEFAULT_WHATSAPP_COMMUNITY_MARQUEE_TEXT
+                  }
+                  onChange={(e) =>
                     setFormSettings({
                       ...formSettings,
-                      whatsappCommunityUrl: WHATSAPP_COMMUNITY_URL,
+                      whatsappCommunityMarqueeText: e.target.value,
                     })
                   }
-                  className="text-[11px] font-bold text-[#4975B9] hover:underline cursor-pointer"
-                >
-                  Reset Default
-                </button>
+                  placeholder={DEFAULT_WHATSAPP_COMMUNITY_MARQUEE_TEXT}
+                  className="w-full h-11 px-3.5 rounded-xl bg-white border border-[#ACC0ED] text-xs sm:text-sm text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                />
               </div>
-              <input
-                type="url"
-                data-testid="admin-whatsapp-community-url-input"
-                value={formSettings.whatsappCommunityUrl || ''}
-                onChange={(e) =>
-                  setFormSettings({ ...formSettings, whatsappCommunityUrl: e.target.value })
-                }
-                placeholder={WHATSAPP_COMMUNITY_URL}
-                className="w-full h-11 px-3.5 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-xs sm:text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
-              />
-              <p className="text-[11px] text-[#000000]/65">
-                Used by the green WhatsApp Community Join banner on the Home Screen and floating support widget.
-              </p>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-[#000000]">
+                    WhatsApp Community Group Invite Link
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormSettings({
+                        ...formSettings,
+                        whatsappCommunityUrl: WHATSAPP_COMMUNITY_URL,
+                      })
+                    }
+                    className="text-[11px] font-bold text-[#4975B9] hover:underline cursor-pointer"
+                  >
+                    Reset Default
+                  </button>
+                </div>
+                <input
+                  type="url"
+                  data-testid="admin-whatsapp-community-url-input"
+                  value={formSettings.whatsappCommunityUrl || ''}
+                  onChange={(e) =>
+                    setFormSettings({ ...formSettings, whatsappCommunityUrl: e.target.value })
+                  }
+                  placeholder={WHATSAPP_COMMUNITY_URL}
+                  className="w-full h-11 px-3.5 rounded-xl bg-white border border-[#ACC0ED] text-xs sm:text-sm text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                />
+              </div>
+
+              <div className="space-y-1.5 pt-1">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#4975B9]">
+                  Live Website Banner Preview
+                </p>
+                {formSettings.whatsappCommunityEnabled !== false ? (
+                  <div className="-mx-4 sm:-mx-6">
+                    <WhatsAppCommunitySection settings={formSettings} />
+                  </div>
+                ) : (
+                  <div className="rounded-xl bg-white border border-dashed border-[#ACC0ED] px-4 py-3 text-xs font-semibold text-[#000000]/65 text-center">
+                    WhatsApp Community Join Section is currently Disabled on the website.
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="pt-2 space-y-1">
@@ -1686,19 +1888,32 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
       {websiteSubTab === 'brand' && (
         <form onSubmit={handleSaveSettings} className="gd-card rounded-2xl p-5 sm:p-6 space-y-4 max-w-3xl">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="font-display font-bold text-xl text-[#000000]">
-              Website Text, Brand Info &amp; Menu Settings
-            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="font-display font-bold text-xl text-[#000000]">
+                Website Text, Brand Info &amp; Menu Settings
+              </h3>
+              {isFormDirty && (
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[11px] font-bold">
+                  Unsaved Changes
+                </span>
+              )}
+            </div>
             <button
               type="button"
               disabled={saving}
               onClick={async () => {
                 setSaving(true);
+                setMsg(null);
+                setErrorMsg(null);
                 try {
                   await withLoading(async () => {
                     await seedDefaultsIfNeeded(true);
                     setMsg('All 53 default services synced to Firestore.');
                   }, 'Syncing 53 default services...');
+                } catch (err) {
+                  setErrorMsg(
+                    formatFirestoreUiError(err, 'Failed to sync default services to Firestore.')
+                  );
                 } finally {
                   setSaving(false);
                 }
@@ -1777,19 +1992,63 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
                 className="w-full h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
               />
             </div>
-            <div className="sm:col-span-2 space-y-1 min-w-0">
-              <label className="text-xs font-semibold text-[#000000]">
-                WhatsApp Community Group Link
-              </label>
-              <input
-                type="url"
-                value={formSettings.whatsappCommunityUrl || ''}
-                onChange={(e) =>
-                  setFormSettings({ ...formSettings, whatsappCommunityUrl: e.target.value })
-                }
-                placeholder={WHATSAPP_COMMUNITY_URL}
-                className="w-full h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
-              />
+            <div className="sm:col-span-2 rounded-2xl bg-[#ACC0ED]/20 border border-[#41D181]/60 p-3.5 space-y-3 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#128A49]">
+                  WhatsApp Community Join Section (Home Page)
+                </span>
+                <label className="inline-flex items-center gap-2 cursor-pointer px-2.5 py-1 rounded-lg bg-white border border-[#ACC0ED]">
+                  <input
+                    type="checkbox"
+                    checked={formSettings.whatsappCommunityEnabled !== false}
+                    onChange={(e) =>
+                      setFormSettings({
+                        ...formSettings,
+                        whatsappCommunityEnabled: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 accent-[#16A34A] cursor-pointer"
+                  />
+                  <span className="text-xs font-bold text-[#000000]">
+                    {formSettings.whatsappCommunityEnabled !== false ? 'Enabled' : 'Disabled'}
+                  </span>
+                </label>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-[#000000]">
+                  WhatsApp Community Group Link
+                </label>
+                <input
+                  type="url"
+                  value={formSettings.whatsappCommunityUrl || ''}
+                  onChange={(e) =>
+                    setFormSettings({ ...formSettings, whatsappCommunityUrl: e.target.value })
+                  }
+                  placeholder={WHATSAPP_COMMUNITY_URL}
+                  className="w-full h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-[#000000]">
+                  Scrolling Marquee Text
+                </label>
+                <input
+                  type="text"
+                  maxLength={400}
+                  value={
+                    formSettings.whatsappCommunityMarqueeText ??
+                    DEFAULT_WHATSAPP_COMMUNITY_MARQUEE_TEXT
+                  }
+                  onChange={(e) =>
+                    setFormSettings({
+                      ...formSettings,
+                      whatsappCommunityMarqueeText: e.target.value,
+                    })
+                  }
+                  placeholder={DEFAULT_WHATSAPP_COMMUNITY_MARQUEE_TEXT}
+                  className="w-full h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                />
+              </div>
             </div>
           </div>
 
@@ -1957,6 +2216,11 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
             </div>
           </div>
 
+          {isFormDirty && !saving && (
+            <p className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-300 rounded-xl px-3 py-1.5 inline-block">
+              Unsaved Changes — click Save Website Settings to publish live.
+            </p>
+          )}
           {msg && <p className="text-xs font-semibold text-[#4975B9]">{msg}</p>}
           {errorMsg && (
             <p role="alert" className="text-xs font-semibold text-rose-600">

@@ -73,6 +73,9 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
   const categories = normalizeCategoryConfigList(settings?.categories);
   const resolvedCatId = resolveServiceCategoryId(service, categories);
   const categoryObj = categories.find((c) => c.id === resolvedCatId);
+  const isCatEnabled = categoryObj ? categoryObj.enabled !== false : true;
+  const isSvcEnabled = service.enabled !== false && service.isActive !== false;
+  const isDisabled = !isCatEnabled || !isSvcEnabled;
 
   const activePhotoUrl = allPhotos[activePhotoIdx] || allPhotos[0] || '';
   const displayedFeatures =
@@ -380,15 +383,24 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
             </button>
             <button
               type="button"
+              disabled={isDisabled}
               data-testid="service-detail-order-btn"
               onClick={() => {
-                onOrderNow(service);
+                if (!isDisabled) onOrderNow(service);
               }}
-              className="gd-glow-btn-royal min-h-[48px] flex-1 rounded-2xl font-bold text-base inline-flex items-center justify-center gap-2 cursor-pointer shadow-md"
+              className={`min-h-[48px] flex-1 rounded-2xl font-bold text-base inline-flex items-center justify-center gap-2 cursor-pointer shadow-md ${
+                isDisabled
+                  ? 'bg-slate-300 text-slate-600 cursor-not-allowed opacity-75'
+                  : 'gd-glow-btn-royal'
+              }`}
             >
               <ShoppingBag className="w-5 h-5 gd-svg-blink-glow" aria-hidden="true" />
               <span>
-                {hasPrice ? `Order Now — ${formatPriceINR(pricing.finalOfferPrice)}` : 'Order Now'}
+                {isDisabled
+                  ? 'Currently Unavailable (Disabled)'
+                  : hasPrice
+                    ? `Order Now — ${formatPriceINR(pricing.finalOfferPrice)}`
+                    : 'Order Now'}
               </span>
             </button>
           </div>

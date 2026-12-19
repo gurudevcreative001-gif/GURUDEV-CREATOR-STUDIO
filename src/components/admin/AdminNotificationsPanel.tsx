@@ -7,6 +7,7 @@ import {
   upsertNotification,
   deleteNotification,
 } from '../../services/firebaseService';
+import { formatFirestoreUiError } from '../../utils/firestoreUiError';
 
 export const AdminNotificationsPanel: React.FC = () => {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -30,7 +31,7 @@ export const AdminNotificationsPanel: React.FC = () => {
         setLoading(false);
       },
       (err) => {
-        console.error(err);
+        setErrorMsg(formatFirestoreUiError(err, 'Failed to load announcements from Firestore.'));
         setLoading(false);
       }
     );
@@ -82,12 +83,16 @@ export const AdminNotificationsPanel: React.FC = () => {
         date: formDate,
         enabled: formEnabled,
       });
-      setSuccessMsg(editingId ? 'Notification updated successfully!' : 'Notification published successfully!');
+      setSuccessMsg(
+        editingId
+          ? 'All Changes Saved Successfully — Notification updated live!'
+          : 'All Changes Saved Successfully — Notification published live!'
+      );
       setIsAdding(false);
       setEditingId(null);
       setTimeout(() => setSuccessMsg(''), 4000);
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to save notification.');
+      setErrorMsg(formatFirestoreUiError(err, 'Failed to save notification.'));
     } finally {
       setSaving(false);
     }
@@ -101,18 +106,19 @@ export const AdminNotificationsPanel: React.FC = () => {
       setSuccessMsg('Notification deleted successfully.');
       setTimeout(() => setSuccessMsg(''), 4000);
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to delete notification.');
+      setErrorMsg(formatFirestoreUiError(err, 'Failed to delete notification.'));
     }
   };
 
   const handleToggleStatus = async (item: NotificationItem) => {
+    setErrorMsg('');
     try {
       await upsertNotification({
         ...item,
         enabled: item.enabled === false ? true : false,
       });
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to update status.');
+      setErrorMsg(formatFirestoreUiError(err, 'Failed to update status.'));
     }
   };
 

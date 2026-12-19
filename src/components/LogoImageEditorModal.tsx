@@ -74,10 +74,10 @@ type EditorTabId = 'upload' | 'position' | 'size' | 'crop' | 'background';
 const SOLID_BG_SWATCHES = [
   '#FFFFFF',
   '#000000',
-  '#121B30',
-  '#4975B9',
-  '#ACC0ED',
-  '#41D181',
+  '#004D4D',
+  '#007E7A',
+  '#00B3A6',
+  '#34DCC7',
   '#F43F5E',
   '#F59E0B',
 ];
@@ -991,14 +991,14 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
       aria-modal="true"
       aria-labelledby="logo-editor-title"
       data-testid="logo-image-editor-modal"
-      className="fixed inset-0 z-50 bg-[#121B30]/80 backdrop-blur-sm flex items-center justify-center p-0 sm:p-3 lg:p-4"
+      className="fixed inset-0 z-50 bg-[#002B2B]/80 backdrop-blur-sm flex items-center justify-center p-0 sm:p-3 lg:p-4"
     >
-      <div className="w-full h-full sm:h-[94vh] max-w-7xl bg-[#F4F7FE] sm:rounded-3xl border border-[#4975B9]/40 shadow-2xl flex flex-col overflow-hidden text-[#000000]">
+      <div className="w-full h-full sm:h-[94vh] max-w-7xl bg-[#E8FFFB] sm:rounded-3xl border border-[#00B3A6]/45 shadow-2xl flex flex-col overflow-hidden text-[#002B2B]">
         {/* Top Studio Toolbar */}
-        <header className="bg-[#121B30] text-white px-3 sm:px-5 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2 shrink-0 border-b border-[#4975B9]/40">
+        <header className="bg-[#004D4D] text-white px-3 sm:px-5 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-2 shrink-0 border-b border-[#00B3A6]/40">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#4975B9] flex items-center justify-center shrink-0">
-              <Sparkles className="w-5 h-5 text-white" aria-hidden="true" />
+            <div className="w-9 h-9 rounded-xl bg-[#007E7A] border border-[#34DCC7]/40 flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5 text-[#A6F4EA]" aria-hidden="true" />
             </div>
             <div className="min-w-0">
               <h2
@@ -1007,7 +1007,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
               >
                 Logo &amp; Image Editor
               </h2>
-              <p className="text-[11px] text-[#ACC0ED] truncate">
+              <p className="text-[11px] text-[#A6F4EA] truncate">
                 {contextService
                   ? `${contextCategoryName ? `${contextCategoryName} · ` : ''}${contextService.name}`
                   : contextCategoryName
@@ -1060,7 +1060,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
               onClick={() => void handleDownloadExport('png')}
               disabled={exporting}
               data-testid="editor-download-png-btn"
-              className="hidden sm:inline-flex min-h-[40px] px-3 rounded-xl bg-[#41D181] hover:bg-[#34ba70] text-[#000000] items-center gap-1.5 text-xs font-extrabold cursor-pointer transition-colors"
+              className="hidden sm:inline-flex min-h-[40px] px-3 rounded-xl bg-[#34DCC7] hover:bg-[#22C9B5] text-[#002B2B] items-center gap-1.5 text-xs font-extrabold cursor-pointer transition-colors"
             >
               <Download className="w-4 h-4" aria-hidden="true" />
               <span>PNG</span>
@@ -1072,7 +1072,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                 onClick={() => void handleSaveAndApply()}
                 disabled={exporting}
                 data-testid="editor-save-apply-btn"
-                className="min-h-[40px] px-3.5 rounded-xl bg-[#4975B9] hover:bg-[#3A63A4] text-white border border-white/25 inline-flex items-center gap-1.5 text-xs font-extrabold cursor-pointer transition-colors shadow-sm"
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#007E7A] hover:bg-[#006663] text-white border border-[#34DCC7]/40 inline-flex items-center gap-1.5 text-xs font-extrabold cursor-pointer transition-colors shadow-sm"
               >
                 <ShoppingBag className="w-4 h-4" aria-hidden="true" />
                 <span>{applyButtonLabel || 'Save & Apply'}</span>
@@ -1098,8 +1098,8 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
               editorError
                 ? 'bg-rose-50 text-rose-700 border-rose-200'
                 : savedNotice
-                  ? 'bg-[#41D181]/20 text-[#121B30] border-[#41D181]'
-                  : 'bg-[#ACC0ED]/35 text-[#121B30] border-[#4975B9]/25'
+                  ? 'bg-[#34DCC7]/20 text-[#002B2B] border-[#00B3A6]'
+                  : 'bg-[#A6F4EA]/35 text-[#002B2B] border-[#00B3A6]/30'
             }`}
           >
             <span>{editorError || savedNotice || editorStatus}</span>
@@ -1121,9 +1121,9 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
         {/* Main Workspace: Responsive Split (Mobile Stage Top + Controls Bottom; Desktop Stage Left + Controls Right) */}
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
           {/* Interactive Canvas Stage */}
-          <div className="relative flex-none h-[44vh] min-h-[250px] lg:h-auto lg:flex-1 bg-[#DCE6FB] flex flex-col overflow-hidden border-b lg:border-b-0 lg:border-r border-[#4975B9]/25">
+          <div className="relative flex-none h-[44vh] min-h-[250px] lg:h-auto lg:flex-1 bg-[#D8FAF4] flex flex-col overflow-hidden border-b lg:border-b-0 lg:border-r border-[#00B3A6]/30">
             {/* Stage Mini Toolbar (Zoom + Canvas Presets + Active Layer Badge) */}
-            <div className="px-3 py-2 bg-white/85 backdrop-blur-xs border-b border-[#4975B9]/20 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="px-3 py-2 bg-white/90 backdrop-blur-xs border-b border-[#00B3A6]/25 flex flex-wrap items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
@@ -1131,16 +1131,16 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                   aria-label="Zoom out"
                   title="Zoom out"
                   data-testid="editor-zoom-out-btn"
-                  className="min-h-[36px] px-2.5 rounded-xl bg-white border border-[#4975B9]/30 hover:bg-[#ACC0ED]/35 inline-flex items-center justify-center gap-1 text-xs font-extrabold text-[#121B30] cursor-pointer"
+                  className="min-h-[36px] px-2.5 rounded-xl bg-white border border-[#00B3A6]/35 hover:bg-[#A6F4EA]/35 inline-flex items-center justify-center gap-1 text-xs font-extrabold text-[#002B2B] cursor-pointer"
                 >
-                  <ZoomOut className="w-3.5 h-3.5 text-[#4975B9]" aria-hidden="true" />
+                  <ZoomOut className="w-3.5 h-3.5 text-[#007E7A]" aria-hidden="true" />
                   <span>−</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setZoomScale(1)}
                   data-testid="editor-zoom-reset-btn"
-                  className="min-h-[36px] px-2.5 rounded-xl bg-white border border-[#4975B9]/30 text-xs font-mono-tabular font-bold text-[#121B30] hover:bg-[#ACC0ED]/35 cursor-pointer"
+                  className="min-h-[36px] px-2.5 rounded-xl bg-white border border-[#00B3A6]/35 text-xs font-mono-tabular font-bold text-[#002B2B] hover:bg-[#A6F4EA]/35 cursor-pointer"
                 >
                   {Math.round(zoomScale * 100)}%
                 </button>
@@ -1150,19 +1150,19 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                   aria-label="Zoom in"
                   title="Zoom in"
                   data-testid="editor-zoom-in-btn"
-                  className="min-h-[36px] px-2.5 rounded-xl bg-white border border-[#4975B9]/30 hover:bg-[#ACC0ED]/35 inline-flex items-center justify-center gap-1 text-xs font-extrabold text-[#121B30] cursor-pointer"
+                  className="min-h-[36px] px-2.5 rounded-xl bg-white border border-[#00B3A6]/35 hover:bg-[#A6F4EA]/35 inline-flex items-center justify-center gap-1 text-xs font-extrabold text-[#002B2B] cursor-pointer"
                 >
                   <span>+</span>
-                  <ZoomIn className="w-3.5 h-3.5 text-[#4975B9]" aria-hidden="true" />
+                  <ZoomIn className="w-3.5 h-3.5 text-[#007E7A]" aria-hidden="true" />
                 </button>
               </div>
 
-              <div className="flex items-center gap-2 text-[11px] font-bold text-[#121B30]">
-                <span className="px-2.5 py-1 rounded-lg bg-[#ACC0ED]/45 border border-[#4975B9]/25 font-mono-tabular">
+              <div className="flex items-center gap-2 text-[11px] font-bold text-[#002B2B]">
+                <span className="px-2.5 py-1 rounded-lg bg-[#A6F4EA]/55 border border-[#00B3A6]/30 font-mono-tabular">
                   {canvasWidth} × {canvasHeight}
                 </span>
                 {activeLayer && (
-                  <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#4975B9]/15 text-[#4975B9] truncate max-w-[180px]">
+                  <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#007E7A]/15 text-[#007E7A] truncate max-w-[180px]">
                     <Move className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">{activeLayer.name}</span>
                   </span>
@@ -1206,7 +1206,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                     : { backgroundColor: bgColor }),
                   touchAction: 'none',
                 }}
-                className="relative rounded-2xl border-2 border-[#4975B9]/45 shadow-[0_14px_34px_rgba(18,27,48,0.2)] overflow-hidden transition-transform duration-100"
+                className="relative rounded-2xl border-2 border-[#00B3A6]/50 shadow-[0_14px_34px_rgba(0,77,77,0.2)] overflow-hidden transition-transform duration-100"
               >
                 {/* Background Photo if bgMode === 'image' */}
                 {bgMode === 'image' && bgImageUrl && (
@@ -1220,10 +1220,10 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
 
                 {/* Snap Center Guide Lines when aligned */}
                 {isSnapCenterX && (
-                  <div className="absolute top-0 bottom-0 left-1/2 w-[1.5px] -translate-x-1/2 bg-[#41D181] pointer-events-none z-20 opacity-85" />
+                  <div className="absolute top-0 bottom-0 left-1/2 w-[1.5px] -translate-x-1/2 bg-[#34DCC7] pointer-events-none z-20 opacity-90" />
                 )}
                 {isSnapCenterY && (
-                  <div className="absolute left-0 right-0 top-1/2 h-[1.5px] -translate-y-1/2 bg-[#41D181] pointer-events-none z-20 opacity-85" />
+                  <div className="absolute left-0 right-0 top-1/2 h-[1.5px] -translate-y-1/2 bg-[#34DCC7] pointer-events-none z-20 opacity-90" />
                 )}
 
                 {/* Empty Canvas Upload Prompt */}
@@ -1235,10 +1235,10 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                         e.stopPropagation();
                         logoFileInputRef.current?.click();
                       }}
-                      className="px-4 py-3 rounded-2xl bg-white/90 hover:bg-white border-2 border-dashed border-[#4975B9] shadow-md flex flex-col items-center gap-1.5 cursor-pointer transition-transform active:scale-95"
+                      className="px-4 py-3 rounded-2xl bg-white/95 hover:bg-white border-2 border-dashed border-[#007E7A] shadow-md flex flex-col items-center gap-1.5 cursor-pointer transition-transform active:scale-95"
                     >
-                      <Upload className="w-6 h-6 text-[#4975B9]" aria-hidden="true" />
-                      <span className="text-xs sm:text-sm font-extrabold text-[#121B30]">
+                      <Upload className="w-6 h-6 text-[#007E7A]" aria-hidden="true" />
+                      <span className="text-xs sm:text-sm font-extrabold text-[#002B2B]">
                         Upload Your Logo(s)
                       </span>
                       <span className="text-[11px] text-slate-600">
@@ -1283,8 +1283,8 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                       }}
                       className={`absolute cursor-grab active:cursor-grabbing select-none ${
                         isActive
-                          ? 'ring-2 ring-[#4975B9] ring-offset-1 ring-offset-white/60 z-10'
-                          : 'hover:ring-1 hover:ring-[#4975B9]/60'
+                          ? 'ring-2 ring-[#007E7A] ring-offset-1 ring-offset-white/60 z-10'
+                          : 'hover:ring-1 hover:ring-[#00B3A6]/70'
                       }`}
                     >
                       {/* Cropped Logo Frame */}
@@ -1308,10 +1308,10 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                       {/* Selection Corner Indicators */}
                       {isActive && (
                         <>
-                          <span className="absolute -top-1.5 -left-1.5 w-3 h-3 rounded-full bg-white border-2 border-[#4975B9] pointer-events-none" />
-                          <span className="absolute -top-1.5 -right-1.5 w-3 h-3 rounded-full bg-white border-2 border-[#4975B9] pointer-events-none" />
-                          <span className="absolute -bottom-1.5 -left-1.5 w-3 h-3 rounded-full bg-white border-2 border-[#4975B9] pointer-events-none" />
-                          <span className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-full bg-white border-2 border-[#4975B9] pointer-events-none" />
+                          <span className="absolute -top-1.5 -left-1.5 w-3 h-3 rounded-full bg-white border-2 border-[#007E7A] pointer-events-none" />
+                          <span className="absolute -top-1.5 -right-1.5 w-3 h-3 rounded-full bg-white border-2 border-[#007E7A] pointer-events-none" />
+                          <span className="absolute -bottom-1.5 -left-1.5 w-3 h-3 rounded-full bg-white border-2 border-[#007E7A] pointer-events-none" />
+                          <span className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-full bg-white border-2 border-[#007E7A] pointer-events-none" />
                         </>
                       )}
                     </div>
@@ -1327,7 +1327,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
             <div
               role="tablist"
               aria-label="Editor controls"
-              className="px-2 py-2 bg-[#EEF3FC] border-b border-[#ACC0ED] grid grid-cols-5 gap-1 shrink-0"
+              className="px-2 py-2 bg-[#E8FFFB] border-b border-[#00B3A6]/35 grid grid-cols-5 gap-1 shrink-0"
             >
               {(
                 [
@@ -1357,8 +1357,8 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                     }}
                     className={`min-h-[40px] px-1 py-1.5 rounded-xl text-[11px] font-bold inline-flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center justify-center gap-0.5 sm:gap-1 cursor-pointer transition-colors duration-75 ${
                       selected
-                        ? 'bg-[#4975B9] text-white shadow-xs'
-                        : 'bg-white text-[#121B30] border border-[#ACC0ED] hover:border-[#4975B9]'
+                        ? 'bg-[#007E7A] text-white shadow-xs'
+                        : 'bg-white text-[#002B2B] border border-[#00B3A6]/35 hover:border-[#007E7A]'
                     }`}
                   >
                     {tab.icon}
@@ -1419,13 +1419,13 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                         onClick={() => void handleAddDefaultLogo()}
                         className="gd-glow-btn-blue min-h-[46px] px-3.5 py-2.5 rounded-2xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                       >
-                        <Sparkles className="w-4 h-4 text-[#4975B9]" />
+                        <Sparkles className="w-4 h-4 text-[#007E7A]" />
                         <span>Studio Default Logo</span>
                       </button>
                     )}
                   </div>
 
-                  <p className="text-[11px] text-slate-600">
+                  <p className="text-[11px] text-[#004D4D]/75">
                     Supports PNG, transparent PNG, JPG, JPEG, and WEBP.{' '}
                     {editorConfig.allowMultipleLogos
                       ? 'Upload multiple logos and drag to position them.'
@@ -1435,7 +1435,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                   {/* Layers List */}
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#4975B9]">
+                      <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#007E7A]">
                         Logo Layers ({layers.length})
                       </h3>
                       {layers.length > 0 && (
@@ -1450,7 +1450,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                     </div>
 
                     {layers.length === 0 ? (
-                      <div className="rounded-2xl bg-[#EEF3FC] border border-[#ACC0ED] p-4 text-center text-xs text-slate-600">
+                      <div className="rounded-2xl bg-[#E8FFFB] border border-[#00B3A6]/35 p-4 text-center text-xs text-[#004D4D]/80">
                         No logo uploaded yet. Tap &ldquo;Upload Logo(s)&rdquo; above to get started.
                       </div>
                     ) : (
@@ -1463,8 +1463,8 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                               key={layer.id}
                               className={`rounded-2xl p-2.5 border flex items-center justify-between gap-2 transition-colors ${
                                 selected
-                                  ? 'bg-[#EEF3FC] border-[#4975B9] shadow-xs'
-                                  : 'bg-white border-[#ACC0ED]/80 hover:border-[#4975B9]/50'
+                                  ? 'bg-[#E8FFFB] border-[#007E7A] shadow-xs'
+                                  : 'bg-white border-[#00B3A6]/30 hover:border-[#007E7A]/60'
                               }`}
                             >
                               <button
@@ -1474,7 +1474,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                               >
                                 <div
                                   style={CHECKERBOARD_BG_STYLE}
-                                  className="w-11 h-11 rounded-xl border border-[#ACC0ED] overflow-hidden shrink-0 flex items-center justify-center p-1"
+                                  className="w-11 h-11 rounded-xl border border-[#00B3A6]/35 overflow-hidden shrink-0 flex items-center justify-center p-1"
                                 >
                                   <img
                                     src={layer.src}
@@ -1483,10 +1483,10 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                                   />
                                 </div>
                                 <div className="min-w-0">
-                                  <p className="text-xs font-bold text-[#121B30] truncate">
+                                  <p className="text-xs font-bold text-[#002B2B] truncate">
                                     {layer.name}
                                   </p>
-                                  <p className="text-[11px] font-mono-tabular text-slate-500">
+                                  <p className="text-[11px] font-mono-tabular text-[#004D4D]/70">
                                     {layer.widthPx}×{layer.heightPx}px · {layer.rotation}°
                                   </p>
                                 </div>
@@ -1502,10 +1502,10 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                                     );
                                     commitSnapshot({ ...latestSnapshotRef.current, layers: nextLayers });
                                   }}
-                                  className="w-8 h-8 rounded-lg hover:bg-white border border-transparent hover:border-[#ACC0ED] flex items-center justify-center cursor-pointer"
+                                  className="w-8 h-8 rounded-lg hover:bg-white border border-transparent hover:border-[#00B3A6]/40 flex items-center justify-center cursor-pointer"
                                 >
                                   {layer.visible ? (
-                                    <Eye className="w-4 h-4 text-[#4975B9]" />
+                                    <Eye className="w-4 h-4 text-[#007E7A]" />
                                   ) : (
                                     <EyeOff className="w-4 h-4 text-slate-400" />
                                   )}
@@ -1518,9 +1518,9 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                                     const nextLayers = reorderLogoLayers(layers, layer.id, 'forward');
                                     commitSnapshot({ ...latestSnapshotRef.current, layers: nextLayers });
                                   }}
-                                  className="w-8 h-8 rounded-lg hover:bg-white disabled:opacity-30 border border-transparent hover:border-[#ACC0ED] flex items-center justify-center cursor-pointer"
+                                  className="w-8 h-8 rounded-lg hover:bg-white disabled:opacity-30 border border-transparent hover:border-[#00B3A6]/40 flex items-center justify-center cursor-pointer"
                                 >
-                                  <ArrowUp className="w-4 h-4 text-[#121B30]" />
+                                  <ArrowUp className="w-4 h-4 text-[#002B2B]" />
                                 </button>
                                 <button
                                   type="button"
@@ -1530,9 +1530,9 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                                     const nextLayers = reorderLogoLayers(layers, layer.id, 'backward');
                                     commitSnapshot({ ...latestSnapshotRef.current, layers: nextLayers });
                                   }}
-                                  className="w-8 h-8 rounded-lg hover:bg-white disabled:opacity-30 border border-transparent hover:border-[#ACC0ED] flex items-center justify-center cursor-pointer"
+                                  className="w-8 h-8 rounded-lg hover:bg-white disabled:opacity-30 border border-transparent hover:border-[#00B3A6]/40 flex items-center justify-center cursor-pointer"
                                 >
-                                  <ArrowDown className="w-4 h-4 text-[#121B30]" />
+                                  <ArrowDown className="w-4 h-4 text-[#002B2B]" />
                                 </button>
                                 <button
                                   type="button"
@@ -1567,14 +1567,14 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
               {activeTab === 'position' && (
                 <div className="space-y-4">
                   {!activeLayer ? (
-                    <div className="rounded-2xl bg-[#EEF3FC] border border-[#ACC0ED] p-4 text-center text-xs text-slate-600">
+                    <div className="rounded-2xl bg-[#E8FFFB] border border-[#00B3A6]/35 p-4 text-center text-xs text-[#004D4D]/80">
                       Select or upload a logo to adjust its position.
                     </div>
                   ) : (
                     <>
                       {/* Center Alignment */}
                       <div className="space-y-2">
-                        <p className="text-xs font-extrabold uppercase tracking-wider text-[#4975B9]">
+                        <p className="text-xs font-extrabold uppercase tracking-wider text-[#007E7A]">
                           Center Alignment
                         </p>
                         <div className="grid grid-cols-3 gap-2">
@@ -1582,7 +1582,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                             type="button"
                             data-testid="editor-center-h-btn"
                             onClick={() => mutateActiveLayer(alignLayerHorizontalCenter, true)}
-                            className="min-h-[44px] px-2.5 rounded-xl bg-[#EEF3FC] hover:bg-[#4975B9] hover:text-white border border-[#4975B9]/30 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                            className="min-h-[44px] px-2.5 rounded-xl bg-[#E8FFFB] hover:bg-[#007E7A] hover:text-white border border-[#00B3A6]/35 text-xs font-bold text-[#002B2B] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                           >
                             <AlignCenterHorizontal className="w-4 h-4" />
                             <span>Center H</span>
@@ -1591,7 +1591,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                             type="button"
                             data-testid="editor-center-v-btn"
                             onClick={() => mutateActiveLayer(alignLayerVerticalCenter, true)}
-                            className="min-h-[44px] px-2.5 rounded-xl bg-[#EEF3FC] hover:bg-[#4975B9] hover:text-white border border-[#4975B9]/30 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                            className="min-h-[44px] px-2.5 rounded-xl bg-[#E8FFFB] hover:bg-[#007E7A] hover:text-white border border-[#00B3A6]/35 text-xs font-bold text-[#002B2B] inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                           >
                             <AlignCenterVertical className="w-4 h-4" />
                             <span>Center V</span>
@@ -1600,7 +1600,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                             type="button"
                             data-testid="editor-center-both-btn"
                             onClick={() => handleApplyPositionPreset('center')}
-                            className="min-h-[44px] px-2.5 rounded-xl bg-[#4975B9] hover:bg-[#3A63A4] text-white text-xs font-bold cursor-pointer transition-colors"
+                            className="min-h-[44px] px-2.5 rounded-xl bg-[#007E7A] hover:bg-[#006663] text-white text-xs font-bold cursor-pointer transition-colors"
                           >
                             Center
                           </button>
@@ -1609,7 +1609,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
 
                       {/* Corner Placement */}
                       <div className="space-y-2">
-                        <p className="text-xs font-extrabold uppercase tracking-wider text-[#4975B9]">
+                        <p className="text-xs font-extrabold uppercase tracking-wider text-[#007E7A]">
                           Quick Corner Placement
                         </p>
                         <div className="grid grid-cols-2 gap-2">
@@ -1626,7 +1626,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                               type="button"
                               data-testid={`editor-corner-${corner.id}`}
                               onClick={() => handleApplyPositionPreset(corner.id)}
-                              className="min-h-[42px] px-3 rounded-xl bg-white hover:bg-[#EEF3FC] border border-[#ACC0ED] text-xs font-bold text-[#121B30] cursor-pointer transition-colors"
+                              className="min-h-[42px] px-3 rounded-xl bg-white hover:bg-[#E8FFFB] border border-[#00B3A6]/35 text-xs font-bold text-[#002B2B] cursor-pointer transition-colors"
                             >
                               {corner.label}
                             </button>
@@ -1637,10 +1637,10 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                       {/* Directional Nudge Controls (Left, Right, Up, Down) */}
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
-                          <p className="text-xs font-extrabold uppercase tracking-wider text-[#4975B9]">
+                          <p className="text-xs font-extrabold uppercase tracking-wider text-[#007E7A]">
                             Move Logo (Nudge)
                           </p>
-                          <span className="text-[11px] font-mono-tabular text-slate-500">
+                          <span className="text-[11px] font-mono-tabular text-[#004D4D]/75">
                             X: {activeLayer.xPercent.toFixed(1)}% · Y: {activeLayer.yPercent.toFixed(1)}%
                           </span>
                         </div>
@@ -1649,7 +1649,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                             type="button"
                             data-testid="editor-nudge-left"
                             onClick={() => mutateActiveLayer((l) => nudgeLayerPosition(l, -3, 0), true)}
-                            className="min-h-[46px] rounded-xl bg-[#EEF3FC] hover:bg-[#4975B9] hover:text-white border border-[#4975B9]/30 flex flex-col items-center justify-center text-[10px] font-bold cursor-pointer transition-colors"
+                            className="min-h-[46px] rounded-xl bg-[#E8FFFB] hover:bg-[#007E7A] hover:text-white border border-[#00B3A6]/35 text-[#002B2B] flex flex-col items-center justify-center text-[10px] font-bold cursor-pointer transition-colors"
                           >
                             <ArrowLeft className="w-4 h-4" />
                             <span>Left</span>
@@ -1658,7 +1658,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                             type="button"
                             data-testid="editor-nudge-right"
                             onClick={() => mutateActiveLayer((l) => nudgeLayerPosition(l, 3, 0), true)}
-                            className="min-h-[46px] rounded-xl bg-[#EEF3FC] hover:bg-[#4975B9] hover:text-white border border-[#4975B9]/30 flex flex-col items-center justify-center text-[10px] font-bold cursor-pointer transition-colors"
+                            className="min-h-[46px] rounded-xl bg-[#E8FFFB] hover:bg-[#007E7A] hover:text-white border border-[#00B3A6]/35 text-[#002B2B] flex flex-col items-center justify-center text-[10px] font-bold cursor-pointer transition-colors"
                           >
                             <ArrowRight className="w-4 h-4" />
                             <span>Right</span>
@@ -1667,7 +1667,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                             type="button"
                             data-testid="editor-nudge-up"
                             onClick={() => mutateActiveLayer((l) => nudgeLayerPosition(l, 0, -3), true)}
-                            className="min-h-[46px] rounded-xl bg-[#EEF3FC] hover:bg-[#4975B9] hover:text-white border border-[#4975B9]/30 flex flex-col items-center justify-center text-[10px] font-bold cursor-pointer transition-colors"
+                            className="min-h-[46px] rounded-xl bg-[#E8FFFB] hover:bg-[#007E7A] hover:text-white border border-[#00B3A6]/35 text-[#002B2B] flex flex-col items-center justify-center text-[10px] font-bold cursor-pointer transition-colors"
                           >
                             <ArrowUp className="w-4 h-4" />
                             <span>Up</span>
@@ -1676,7 +1676,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                             type="button"
                             data-testid="editor-nudge-down"
                             onClick={() => mutateActiveLayer((l) => nudgeLayerPosition(l, 0, 3), true)}
-                            className="min-h-[46px] rounded-xl bg-[#EEF3FC] hover:bg-[#4975B9] hover:text-white border border-[#4975B9]/30 flex flex-col items-center justify-center text-[10px] font-bold cursor-pointer transition-colors"
+                            className="min-h-[46px] rounded-xl bg-[#E8FFFB] hover:bg-[#007E7A] hover:text-white border border-[#00B3A6]/35 text-[#002B2B] flex flex-col items-center justify-center text-[10px] font-bold cursor-pointer transition-colors"
                           >
                             <ArrowDown className="w-4 h-4" />
                             <span>Down</span>
@@ -1692,7 +1692,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
               {activeTab === 'size' && (
                 <div className="space-y-4">
                   {!activeLayer ? (
-                    <div className="rounded-2xl bg-[#EEF3FC] border border-[#ACC0ED] p-4 text-center text-xs text-slate-600">
+                    <div className="rounded-2xl bg-[#E8FFFB] border border-[#00B3A6]/35 p-4 text-center text-xs text-[#004D4D]/80">
                       Select or upload a logo to adjust its size and rotation.
                     </div>
                   ) : (
@@ -1700,8 +1700,8 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                       {/* Size Slider */}
                       <div className="space-y-2">
                         <div className="flex items-center justify-between text-xs font-bold">
-                          <span className="text-[#4975B9] uppercase tracking-wider">Logo Size</span>
-                          <span className="font-mono-tabular text-[#121B30]">{activeSizePercent}%</span>
+                          <span className="text-[#007E7A] uppercase tracking-wider">Logo Size</span>
+                          <span className="font-mono-tabular text-[#002B2B]">{activeSizePercent}%</span>
                         </div>
                         <div className="flex items-center gap-2">
                           <button
@@ -1718,7 +1718,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                                 true
                               )
                             }
-                            className="w-10 h-10 rounded-xl bg-[#EEF3FC] border border-[#ACC0ED] font-extrabold text-base cursor-pointer shrink-0"
+                            className="w-10 h-10 rounded-xl bg-[#E8FFFB] border border-[#00B3A6]/35 text-[#002B2B] font-extrabold text-base cursor-pointer shrink-0"
                           >
                             −
                           </button>
@@ -1741,7 +1741,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                               );
                             }}
                             onPointerUp={() => commitSnapshot(latestSnapshotRef.current)}
-                            className="flex-1 accent-[#4975B9] cursor-pointer"
+                            className="flex-1 accent-[#007E7A] cursor-pointer"
                           />
                           <button
                             type="button"
@@ -1757,7 +1757,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                                 true
                               )
                             }
-                            className="w-10 h-10 rounded-xl bg-[#EEF3FC] border border-[#ACC0ED] font-extrabold text-base cursor-pointer shrink-0"
+                            className="w-10 h-10 rounded-xl bg-[#E8FFFB] border border-[#00B3A6]/35 text-[#002B2B] font-extrabold text-base cursor-pointer shrink-0"
                           >
                             +
                           </button>
@@ -1767,7 +1767,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                       {/* Width & Height + Aspect Ratio Lock */}
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
-                          <span className="text-xs font-extrabold uppercase tracking-wider text-[#4975B9]">
+                          <span className="text-xs font-extrabold uppercase tracking-wider text-[#007E7A]">
                             Width &amp; Height (px)
                           </span>
                           <button
@@ -1781,8 +1781,8 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                             }
                             className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 border cursor-pointer ${
                               activeLayer.aspectLocked
-                                ? 'bg-[#4975B9] text-white border-[#4975B9]'
-                                : 'bg-white text-slate-600 border-[#ACC0ED]'
+                                ? 'bg-[#007E7A] text-white border-[#007E7A]'
+                                : 'bg-white text-[#004D4D] border-[#00B3A6]/35'
                             }`}
                           >
                             {activeLayer.aspectLocked ? (
@@ -1800,7 +1800,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                         </div>
 
                         <div className="grid grid-cols-2 gap-2.5">
-                          <label className="space-y-1 text-[11px] font-bold text-slate-600">
+                          <label className="space-y-1 text-[11px] font-bold text-[#004D4D]/80">
                             <span>Width (px)</span>
                             <input
                               type="number"
@@ -1821,10 +1821,10 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                                   true
                                 );
                               }}
-                              className="w-full h-10 px-3 rounded-xl bg-[#EEF3FC] border border-[#ACC0ED] text-sm font-mono-tabular font-bold text-[#121B30]"
+                              className="w-full h-10 px-3 rounded-xl bg-[#E8FFFB] border border-[#00B3A6]/35 text-sm font-mono-tabular font-bold text-[#002B2B]"
                             />
                           </label>
-                          <label className="space-y-1 text-[11px] font-bold text-slate-600">
+                          <label className="space-y-1 text-[11px] font-bold text-[#004D4D]/80">
                             <span>Height (px)</span>
                             <input
                               type="number"
@@ -1845,7 +1845,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                                   true
                                 );
                               }}
-                              className="w-full h-10 px-3 rounded-xl bg-[#EEF3FC] border border-[#ACC0ED] text-sm font-mono-tabular font-bold text-[#121B30]"
+                              className="w-full h-10 px-3 rounded-xl bg-[#E8FFFB] border border-[#00B3A6]/35 text-sm font-mono-tabular font-bold text-[#002B2B]"
                             />
                           </label>
                         </div>
@@ -1854,8 +1854,8 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                       {/* Rotation */}
                       <div className="space-y-2">
                         <div className="flex items-center justify-between text-xs font-bold">
-                          <span className="text-[#4975B9] uppercase tracking-wider">Rotation</span>
-                          <span className="font-mono-tabular text-[#121B30]">{activeLayer.rotation}°</span>
+                          <span className="text-[#007E7A] uppercase tracking-wider">Rotation</span>
+                          <span className="font-mono-tabular text-[#002B2B]">{activeLayer.rotation}°</span>
                         </div>
                         <div className="flex items-center gap-2">
                           <button
@@ -1867,9 +1867,9 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                                 true
                               )
                             }
-                            className="w-10 h-10 rounded-xl bg-[#EEF3FC] border border-[#ACC0ED] flex items-center justify-center cursor-pointer shrink-0"
+                            className="w-10 h-10 rounded-xl bg-[#E8FFFB] border border-[#00B3A6]/35 flex items-center justify-center cursor-pointer shrink-0"
                           >
-                            <RotateCcw className="w-4 h-4 text-[#121B30]" />
+                            <RotateCcw className="w-4 h-4 text-[#002B2B]" />
                           </button>
                           <input
                             type="range"
@@ -1882,7 +1882,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                               mutateActiveLayer((l) => ({ ...l, rotation: deg }), false);
                             }}
                             onPointerUp={() => commitSnapshot(latestSnapshotRef.current)}
-                            className="flex-1 accent-[#4975B9] cursor-pointer"
+                            className="flex-1 accent-[#007E7A] cursor-pointer"
                           />
                           <button
                             type="button"
@@ -1894,9 +1894,9 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                                 true
                               )
                             }
-                            className="w-10 h-10 rounded-xl bg-[#EEF3FC] border border-[#ACC0ED] flex items-center justify-center cursor-pointer shrink-0"
+                            className="w-10 h-10 rounded-xl bg-[#E8FFFB] border border-[#00B3A6]/35 flex items-center justify-center cursor-pointer shrink-0"
                           >
-                            <RotateCw className="w-4 h-4 text-[#121B30]" />
+                            <RotateCw className="w-4 h-4 text-[#002B2B]" />
                           </button>
                         </div>
                       </div>
@@ -1904,8 +1904,8 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                       {/* Opacity */}
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-xs font-bold">
-                          <span className="text-[#4975B9] uppercase tracking-wider">Opacity</span>
-                          <span className="font-mono-tabular text-[#121B30]">
+                          <span className="text-[#007E7A] uppercase tracking-wider">Opacity</span>
+                          <span className="font-mono-tabular text-[#002B2B]">
                             {Math.round(activeLayer.opacity * 100)}%
                           </span>
                         </div>
@@ -1919,7 +1919,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                             mutateActiveLayer((l) => ({ ...l, opacity }), false);
                           }}
                           onPointerUp={() => commitSnapshot(latestSnapshotRef.current)}
-                          className="w-full accent-[#4975B9] cursor-pointer"
+                          className="w-full accent-[#007E7A] cursor-pointer"
                         />
                       </div>
 
@@ -1927,16 +1927,16 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                         <button
                           type="button"
                           onClick={handleOpenCropMode}
-                          className="flex-1 min-h-[42px] rounded-xl bg-[#EEF3FC] hover:bg-[#ACC0ED]/45 border border-[#4975B9]/35 text-xs font-bold text-[#121B30] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="flex-1 min-h-[42px] rounded-xl bg-[#E8FFFB] hover:bg-[#A6F4EA]/45 border border-[#00B3A6]/40 text-xs font-bold text-[#002B2B] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                         >
-                          <Crop className="w-4 h-4 text-[#4975B9]" />
+                          <Crop className="w-4 h-4 text-[#007E7A]" />
                           <span>Crop Logo</span>
                         </button>
                         <button
                           type="button"
                           data-testid="editor-reset-layer-btn"
                           onClick={handleResetActiveLayer}
-                          className="flex-1 min-h-[42px] rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-xs font-bold text-slate-700 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="flex-1 min-h-[42px] rounded-xl bg-white hover:bg-[#E8FFFB] border border-[#00B3A6]/35 text-xs font-bold text-[#004D4D] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <RotateCcw className="w-4 h-4" />
                           <span>Reset Logo</span>
@@ -1951,19 +1951,19 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
               {activeTab === 'crop' && (
                 <div className="space-y-4">
                   {!activeLayer ? (
-                    <div className="rounded-2xl bg-[#EEF3FC] border border-[#ACC0ED] p-4 text-center text-xs text-slate-600">
+                    <div className="rounded-2xl bg-[#E8FFFB] border border-[#00B3A6]/35 p-4 text-center text-xs text-[#004D4D]/80">
                       Select or upload a logo first to crop it.
                     </div>
                   ) : (
                     <>
                       {/* Visual Crop Preview */}
                       <div className="space-y-1.5">
-                        <p className="text-xs font-extrabold uppercase tracking-wider text-[#4975B9]">
+                        <p className="text-xs font-extrabold uppercase tracking-wider text-[#007E7A]">
                           Crop Preview (Transparent PNG Safe)
                         </p>
                         <div
                           style={CHECKERBOARD_BG_STYLE}
-                          className="relative rounded-2xl border border-[#4975B9]/35 h-44 flex items-center justify-center overflow-hidden p-3"
+                          className="relative rounded-2xl border border-[#00B3A6]/40 h-44 flex items-center justify-center overflow-hidden p-3"
                         >
                           <div
                             style={{
@@ -1983,7 +1983,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                                 width: `${draftCrop.width * 100}%`,
                                 height: `${draftCrop.height * 100}%`,
                               }}
-                              className="absolute border-2 border-[#4975B9] bg-transparent shadow-[0_0_0_9999px_rgba(18,27,48,0.4)] overflow-hidden"
+                              className="absolute border-2 border-[#007E7A] bg-transparent shadow-[0_0_0_9999px_rgba(0,43,43,0.45)] overflow-hidden"
                             >
                               <img
                                 src={activeLayer.src}
@@ -2007,7 +2007,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                         <button
                           type="button"
                           onClick={() => setDraftCrop({ ...FULL_CROP_RECT })}
-                          className="px-2.5 py-1.5 rounded-lg bg-[#EEF3FC] border border-[#ACC0ED] text-[11px] font-bold cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#E8FFFB] border border-[#00B3A6]/35 text-[11px] font-bold text-[#002B2B] cursor-pointer"
                         >
                           Full Image
                         </button>
@@ -2027,7 +2027,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                               setDraftCrop(clampCropRect({ x: 0, y: (1 - h) / 2, width: 1, height: h }));
                             }
                           }}
-                          className="px-2.5 py-1.5 rounded-lg bg-[#EEF3FC] border border-[#ACC0ED] text-[11px] font-bold cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#E8FFFB] border border-[#00B3A6]/35 text-[11px] font-bold text-[#002B2B] cursor-pointer"
                         >
                           1:1 Square
                         </button>
@@ -2038,7 +2038,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                               clampCropRect({ x: 0.1, y: 0.1, width: 0.8, height: 0.8 })
                             )
                           }
-                          className="px-2.5 py-1.5 rounded-lg bg-[#EEF3FC] border border-[#ACC0ED] text-[11px] font-bold cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#E8FFFB] border border-[#00B3A6]/35 text-[11px] font-bold text-[#002B2B] cursor-pointer"
                         >
                           Center 80%
                         </button>
@@ -2047,7 +2047,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                       {/* Precision Crop Sliders */}
                       <div className="space-y-2.5 text-xs">
                         <label className="block space-y-1">
-                          <div className="flex justify-between font-bold text-slate-700">
+                          <div className="flex justify-between font-bold text-[#004D4D]">
                             <span>Left Offset</span>
                             <span className="font-mono-tabular">{Math.round(draftCrop.x * 100)}%</span>
                           </div>
@@ -2061,11 +2061,11 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                               const x = Number(e.target.value) / 100;
                               setDraftCrop((c) => clampCropRect({ ...c, x }));
                             }}
-                            className="w-full accent-[#4975B9] cursor-pointer"
+                            className="w-full accent-[#007E7A] cursor-pointer"
                           />
                         </label>
                         <label className="block space-y-1">
-                          <div className="flex justify-between font-bold text-slate-700">
+                          <div className="flex justify-between font-bold text-[#004D4D]">
                             <span>Top Offset</span>
                             <span className="font-mono-tabular">{Math.round(draftCrop.y * 100)}%</span>
                           </div>
@@ -2079,11 +2079,11 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                               const y = Number(e.target.value) / 100;
                               setDraftCrop((c) => clampCropRect({ ...c, y }));
                             }}
-                            className="w-full accent-[#4975B9] cursor-pointer"
+                            className="w-full accent-[#007E7A] cursor-pointer"
                           />
                         </label>
                         <label className="block space-y-1">
-                          <div className="flex justify-between font-bold text-slate-700">
+                          <div className="flex justify-between font-bold text-[#004D4D]">
                             <span>Crop Width</span>
                             <span className="font-mono-tabular">{Math.round(draftCrop.width * 100)}%</span>
                           </div>
@@ -2097,11 +2097,11 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                               const width = Number(e.target.value) / 100;
                               setDraftCrop((c) => clampCropRect({ ...c, width }));
                             }}
-                            className="w-full accent-[#4975B9] cursor-pointer"
+                            className="w-full accent-[#007E7A] cursor-pointer"
                           />
                         </label>
                         <label className="block space-y-1">
-                          <div className="flex justify-between font-bold text-slate-700">
+                          <div className="flex justify-between font-bold text-[#004D4D]">
                             <span>Crop Height</span>
                             <span className="font-mono-tabular">{Math.round(draftCrop.height * 100)}%</span>
                           </div>
@@ -2115,7 +2115,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                               const height = Number(e.target.value) / 100;
                               setDraftCrop((c) => clampCropRect({ ...c, height }));
                             }}
-                            className="w-full accent-[#4975B9] cursor-pointer"
+                            className="w-full accent-[#007E7A] cursor-pointer"
                           />
                         </label>
                       </div>
@@ -2127,7 +2127,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                             setIsCropMode(false);
                             setDraftCrop({ ...activeLayer.crop });
                           }}
-                          className="flex-1 min-h-[44px] rounded-xl border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer"
+                          className="flex-1 min-h-[44px] rounded-xl border border-[#00B3A6]/40 text-xs font-bold text-[#004D4D] cursor-pointer"
                         >
                           Cancel
                         </button>
@@ -2135,7 +2135,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                           type="button"
                           data-testid="editor-apply-crop-btn"
                           onClick={handleApplyCrop}
-                          className="flex-1 min-h-[44px] rounded-xl bg-[#4975B9] hover:bg-[#3A63A4] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="flex-1 min-h-[44px] rounded-xl bg-[#007E7A] hover:bg-[#006663] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <Check className="w-4 h-4" />
                           <span>Apply Crop</span>
@@ -2151,7 +2151,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                 <div className="space-y-4">
                   {/* Background Mode */}
                   <div className="space-y-2">
-                    <p className="text-xs font-extrabold uppercase tracking-wider text-[#4975B9]">
+                    <p className="text-xs font-extrabold uppercase tracking-wider text-[#007E7A]">
                       Background Type
                     </p>
                     <div className="grid grid-cols-3 gap-2">
@@ -2174,8 +2174,8 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                           }}
                           className={`min-h-[42px] px-2 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
                             bgMode === mode.id
-                              ? 'bg-[#4975B9] text-white border-[#4975B9]'
-                              : 'bg-white text-[#121B30] border-[#ACC0ED]'
+                              ? 'bg-[#007E7A] text-white border-[#007E7A]'
+                              : 'bg-white text-[#002B2B] border-[#00B3A6]/35'
                           }`}
                         >
                           {mode.label}
@@ -2187,7 +2187,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                   {/* Solid Color Picker */}
                   {bgMode === 'solid' && (
                     <div className="space-y-2">
-                      <p className="text-xs font-bold text-slate-700">Pick Background Color</p>
+                      <p className="text-xs font-bold text-[#004D4D]">Pick Background Color</p>
                       <div className="flex flex-wrap items-center gap-2">
                         {SOLID_BG_SWATCHES.map((swatch) => (
                           <button
@@ -2199,7 +2199,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                             }
                             style={{ backgroundColor: swatch }}
                             className={`w-8 h-8 rounded-lg border-2 cursor-pointer ${
-                              bgColor.toUpperCase() === swatch ? 'border-[#4975B9] scale-110' : 'border-slate-300'
+                              bgColor.toUpperCase() === swatch ? 'border-[#007E7A] scale-110' : 'border-slate-300'
                             }`}
                           />
                         ))}
@@ -2222,9 +2222,9 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                       <button
                         type="button"
                         onClick={() => bgFileInputRef.current?.click()}
-                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#EEF3FC] hover:bg-[#ACC0ED]/45 border border-[#4975B9]/35 text-xs font-bold text-[#121B30] inline-flex items-center justify-center gap-2 cursor-pointer"
+                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#E8FFFB] hover:bg-[#A6F4EA]/45 border border-[#00B3A6]/40 text-xs font-bold text-[#002B2B] inline-flex items-center justify-center gap-2 cursor-pointer"
                       >
-                        <Upload className="w-4 h-4 text-[#4975B9]" />
+                        <Upload className="w-4 h-4 text-[#007E7A]" />
                         <span>{bgImageUrl ? 'Change Base Design Photo' : 'Upload Base Photo'}</span>
                       </button>
                       {bgImageNaturalSize && (
@@ -2237,7 +2237,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                               canvasHeight: bgImageNaturalSize.height,
                             })
                           }
-                          className="w-full min-h-[38px] rounded-xl bg-white border border-[#ACC0ED] text-[11px] font-bold text-[#4975B9] cursor-pointer"
+                          className="w-full min-h-[38px] rounded-xl bg-white border border-[#00B3A6]/35 text-[11px] font-bold text-[#007E7A] cursor-pointer"
                         >
                           Match Original Photo Size ({bgImageNaturalSize.width} × {bgImageNaturalSize.height}px)
                         </button>
@@ -2247,7 +2247,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
 
                   {/* Output Canvas Size */}
                   <div className="space-y-2">
-                    <p className="text-xs font-extrabold uppercase tracking-wider text-[#4975B9]">
+                    <p className="text-xs font-extrabold uppercase tracking-wider text-[#007E7A]">
                       Output Resolution
                     </p>
                     <div className="grid grid-cols-1 gap-1.5">
@@ -2267,8 +2267,8 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                             }
                             className={`min-h-[40px] px-3 rounded-xl border text-left text-xs font-bold flex items-center justify-between cursor-pointer ${
                               active
-                                ? 'bg-[#EEF3FC] border-[#4975B9] text-[#4975B9]'
-                                : 'bg-white border-[#ACC0ED]/80 text-[#121B30]'
+                                ? 'bg-[#E8FFFB] border-[#007E7A] text-[#007E7A]'
+                                : 'bg-white border-[#00B3A6]/30 text-[#002B2B]'
                             }`}
                           >
                             <span>{preset.label}</span>
@@ -2280,8 +2280,8 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                   </div>
 
                   {/* High-Quality Save & Download Controls */}
-                  <div className="pt-2 border-t border-[#ACC0ED] space-y-2.5">
-                    <p className="text-xs font-extrabold uppercase tracking-wider text-[#4975B9]">
+                  <div className="pt-2 border-t border-[#00B3A6]/30 space-y-2.5">
+                    <p className="text-xs font-extrabold uppercase tracking-wider text-[#007E7A]">
                       Save &amp; Download High Quality
                     </p>
                     <div className="grid grid-cols-2 gap-2">
@@ -2289,7 +2289,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                         type="button"
                         disabled={exporting}
                         onClick={() => void handleDownloadExport('png')}
-                        className="min-h-[46px] px-3 rounded-xl bg-[#41D181] hover:bg-[#34ba70] text-[#000000] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="min-h-[46px] px-3 rounded-xl bg-[#34DCC7] hover:bg-[#22C9B5] text-[#002B2B] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <Download className="w-4 h-4" />
                         <span>Download PNG</span>
@@ -2299,9 +2299,9 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                         disabled={exporting}
                         data-testid="editor-download-jpg-btn"
                         onClick={() => void handleDownloadExport('jpg')}
-                        className="min-h-[46px] px-3 rounded-xl bg-white hover:bg-[#EEF3FC] border border-[#4975B9] text-[#121B30] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="min-h-[46px] px-3 rounded-xl bg-white hover:bg-[#E8FFFB] border border-[#00B3A6] text-[#002B2B] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                       >
-                        <Download className="w-4 h-4 text-[#4975B9]" />
+                        <Download className="w-4 h-4 text-[#007E7A]" />
                         <span>Download JPG</span>
                       </button>
                     </div>
@@ -2331,18 +2331,18 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
           aria-modal="true"
           aria-labelledby="editor-preview-title"
           data-testid="editor-preview-modal"
-          className="fixed inset-0 z-[70] bg-[#121B30]/85 backdrop-blur-md flex items-center justify-center p-4"
+          className="fixed inset-0 z-[70] bg-[#002B2B]/85 backdrop-blur-md flex items-center justify-center p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget) setPreviewState(null);
           }}
         >
-          <div className="w-full max-w-xl bg-white rounded-3xl border border-[#4975B9]/40 shadow-2xl overflow-hidden text-[#000000]">
-            <div className="px-5 py-3.5 bg-[#121B30] text-white flex items-center justify-between">
+          <div className="w-full max-w-xl bg-white rounded-3xl border border-[#00B3A6]/45 shadow-2xl overflow-hidden text-[#002B2B]">
+            <div className="px-5 py-3.5 bg-[#004D4D] text-white flex items-center justify-between">
               <div>
                 <h3 id="editor-preview-title" className="font-display font-extrabold text-base">
                   Final Design Preview
                 </h3>
-                <p className="text-[11px] text-[#ACC0ED]">
+                <p className="text-[11px] text-[#A6F4EA]">
                   {previewState.width} × {previewState.height}px ·{' '}
                   {bgMode === 'transparent' ? 'Transparent PNG Ready' : 'Full Resolution PNG'}
                 </p>
@@ -2360,7 +2360,7 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
             <div className="p-5 space-y-4">
               <div
                 style={CHECKERBOARD_BG_STYLE}
-                className="rounded-2xl border border-[#ACC0ED] max-h-[55vh] flex items-center justify-center p-3 overflow-hidden"
+                className="rounded-2xl border border-[#00B3A6]/40 max-h-[55vh] flex items-center justify-center p-3 overflow-hidden"
               >
                 <img
                   src={previewState.dataUrl}
@@ -2373,14 +2373,14 @@ export const LogoImageEditorModal: React.FC<LogoImageEditorModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setPreviewState(null)}
-                  className="min-h-[44px] rounded-xl border border-slate-300 text-xs font-bold text-slate-700 cursor-pointer"
+                  className="min-h-[44px] rounded-xl border border-[#00B3A6]/40 text-xs font-bold text-[#004D4D] cursor-pointer"
                 >
                   Keep Editing
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleDownloadExport('png')}
-                  className="min-h-[44px] rounded-xl bg-[#41D181] hover:bg-[#34ba70] text-[#000000] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="min-h-[44px] rounded-xl bg-[#34DCC7] hover:bg-[#22C9B5] text-[#002B2B] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
                   <span>Download PNG</span>

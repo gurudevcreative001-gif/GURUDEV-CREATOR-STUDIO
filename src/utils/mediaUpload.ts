@@ -13,7 +13,10 @@ export type AdminMediaFolder =
   | 'sections'
   | 'categories'
   | 'owner'
-  | 'services';
+  | 'services'
+  | 'service-logos'
+  | 'menu-icons'
+  | 'offers';
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
@@ -137,7 +140,14 @@ export function validateVideoFileForUpload(file: File): string | null {
 }
 
 export function getDefaultMaxWidthForFolder(folder: AdminMediaFolder): number {
-  if (folder === 'brand' || folder === 'categories' || folder === 'services' || folder === 'qr') {
+  if (
+    folder === 'brand' ||
+    folder === 'categories' ||
+    folder === 'services' ||
+    folder === 'service-logos' ||
+    folder === 'menu-icons' ||
+    folder === 'qr'
+  ) {
     return 900;
   }
   if (folder === 'owner') {
@@ -299,12 +309,18 @@ async function decodeImageForCanvas(file: File): Promise<{
 export async function compressAndOptimizeImage(
   file: File,
   maxWidth = 1600,
-  quality = 0.84
+  quality = 0.84,
+  preserveTransparentPng = false
 ): Promise<File> {
   if (!file || file.type === 'image/gif' || file.type === 'video/mp4') {
     return file;
   }
   if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return file;
+  }
+  const isPngOrWebp =
+    file.type === 'image/png' || file.type === 'image/x-png' || file.type === 'image/webp';
+  if (preserveTransparentPng && isPngOrWebp && file.size > 0 && file.size <= 1200 * 1024) {
     return file;
   }
   // Skip tiny already-compressed files (<45 KB) unless non-web format
@@ -650,7 +666,7 @@ export async function uploadAdminWebsiteMedia(params: {
 
   const validationError = isVideo
     ? validateVideoFileForUpload(file)
-    : folder === 'categories'
+    : folder === 'categories' || folder === 'service-logos' || folder === 'menu-icons'
       ? validateCategoryLogoFile(file)
       : validateImageFileForUpload(file);
   if (validationError) {
@@ -670,7 +686,12 @@ export async function uploadAdminWebsiteMedia(params: {
   onProgress?.(12);
   const processedFile = isVideo
     ? file
-    : await compressAndOptimizeImage(file, targetWidth, 0.84);
+    : await compressAndOptimizeImage(
+        file,
+        targetWidth,
+        0.88,
+        folder === 'service-logos' || folder === 'menu-icons'
+      );
   onProgress?.(20);
 
   const bucketReady = await checkFirebaseStorageBucketAvailable();

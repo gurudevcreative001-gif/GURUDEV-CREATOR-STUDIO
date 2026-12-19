@@ -54,12 +54,27 @@ import { formatPriceINR } from '../../utils/orderUtils';
 import {
   calculateServicePricing,
   normalizeServiceDiscountFields,
+  resolveStorewideOfferStatus,
   validateServicePricingInput,
 } from '../../utils/pricing';
 import {
   getServiceGalleryPhotos,
   syncServicePhotosAndCover,
 } from '../../utils/serviceDetailsUtils';
+import {
+  type BulkPriceDraft,
+  type StorewideDealDraft,
+  createServicePriceBaselineMap,
+  detectModifiedBulkServices,
+  hasServicePriceOrOfferChanged,
+  hasStorewideDealChanged,
+  markBulkServicesSaved,
+  normalizeStorewideDealValues,
+  reconcileBulkPricingSnapshots,
+  serviceToBulkPriceDraft,
+  settingsToStorewideDealDraft,
+} from '../../utils/bulkPricingChanges';
+import { formatFirestoreUiError } from '../../utils/firestoreUiError';
 import { CategoryLogo } from '../CategoryLogo';
 import { BouncingDots } from '../Loaders';
 import { inferServiceIconKey, SERVICE_ICON_OPTIONS, ServiceIcon } from '../ServiceIcon';
@@ -70,16 +85,6 @@ interface AdminServicesPanelProps {
   services: ServiceItem[];
   settings?: SiteSettings;
   mode: 'services' | 'prices' | 'deals';
-}
-
-interface BulkPriceDraft {
-  price: string;
-  offerEnabled: boolean;
-  discountType: ServiceDiscountType;
-  discountValue: string;
-  customOfferPrice: string;
-  offerStartDate: string;
-  offerEndDate: string;
 }
 
 function getOfferStatusBadgeClass(status: OfferStatus): string {
@@ -133,19 +138,49 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
   const [singlePhotoPreview, setSinglePhotoPreview] = useState<SinglePhotoPreviewState | null>(null);
   const [servicePreviewOpen, setServicePreviewOpen] = useState(false);
 
-  // Storewide deals state (used in mode === 'deals')
-  const [discountPercent, setDiscountPercent] = useState<number>(settings?.discountPercent ?? 0);
-  const [discountFlat, setDiscountFlat] = useState<number>(settings?.discountFlat ?? 0);
-  const [discountLabel, setDiscountLabel] = useState<string>(settings?.discountLabel || '');
+  // Storewide deals state + baseline snapshot (used in mode === 'deals')
+  const [storewideBaseline, setStorewideBaseline] = useState<StorewideDealDraft>(() =>
+    settingsToStorewideDealDraft(settings)
+  );
+  const [storewideDraft, setStorewideDraft] = useState<StorewideDealDraft>(() =>
+    settingsToStorewideDealDraft(settings)
+  );
 
   useEffect(() => {
-    setDiscountPercent(settings?.discountPercent ?? 0);
-    setDiscountFlat(settings?.discountFlat ?? 0);
-    setDiscountLabel(settings?.discountLabel || '');
-  }, [settings?.discountPercent, settings?.discountFlat, settings?.discountLabel]);
+    const nextRemote = settingsToStorewideDealDraft(settings);
+    setStorewideBaseline((prevBase) => {
+      setStorewideDraft((prevDraft) =>
+        hasStorewideDealChanged(prevDraft, prevBase) ? prevDraft : nextRemote
+      );
+      return nextRemote;
+    });
+  }, [
+    settings?.discountPercent,
+    settings?.discountFlat,
+    settings?.discountLabel,
+    settings?.discountStartDate,
+    settings?.discountEndDate,
+  ]);
 
-  // Bulk Price & Discount editor local state
-  const [bulkEdits, setBulkEdits] = useState<Record<string, BulkPriceDraft>>({});
+  // Bulk Price & Discount baseline snapshot + draft state synced cleanly from Firebase
+  const [baselineServicesById, setBaselineServicesById] = useState<Record<string, BulkPriceDraft>>(
+    () => createServicePriceBaselineMap(services)
+  );
+  const [bulkEdits, setBulkEdits] = useState<Record<string, BulkPriceDraft>>(() =>
+    createServicePriceBaselineMap(services)
+  );
+
+  useEffect(() => {
+    setBaselineServicesById((prevBase) => {
+      let nextBase = prevBase;
+      setBulkEdits((prevDrafts) => {
+        const reconciled = reconcileBulkPricingSnapshots(services, prevBase, prevDrafts);
+        nextBase = reconciled.baselineById;
+        return reconciled.draftsById;
+      });
+      return nextBase;
+    });
+  }, [services]);
 
   const liveCategories = useMemo(
     () => normalizeCategoryConfigList(settings?.categories),
@@ -189,29 +224,42 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
     [liveCategories]
   );
 
+  const modifiedServiceIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const svc of services) {
+      const base = baselineServicesById[svc.id] || serviceToBulkPriceDraft(svc);
+      const draft = bulkEdits[svc.id] || base;
+      if (hasServicePriceOrOfferChanged(draft, base)) {
+        set.add(svc.id);
+      }
+    }
+    return set;
+  }, [services, bulkEdits, baselineServicesById]);
+
+  const storewideModified = useMemo(
+    () =>
+      mode === 'deals' && Boolean(settings) && hasStorewideDealChanged(storewideDraft, storewideBaseline),
+    [mode, settings, storewideDraft, storewideBaseline]
+  );
+
+  const hasUnsavedBulkChanges = modifiedServiceIds.size > 0 || storewideModified;
+
   const getDraftForService = (svc: ServiceItem): BulkPriceDraft => {
-    const existing = bulkEdits[svc.id];
-    if (existing) return existing;
-    const norm = normalizeServiceDiscountFields(svc);
-    return {
-      price: String(norm.price),
-      offerEnabled: norm.offerEnabled,
-      discountType: norm.discountType,
-      discountValue: String(norm.discountValue),
-      customOfferPrice: norm.customOfferPrice === null ? '' : String(norm.customOfferPrice),
-      offerStartDate: norm.offerStartDate,
-      offerEndDate: norm.offerEndDate,
-    };
+    return bulkEdits[svc.id] || baselineServicesById[svc.id] || serviceToBulkPriceDraft(svc);
   };
 
   const updateBulkDraft = (svc: ServiceItem, patch: Partial<BulkPriceDraft>) => {
-    setBulkEdits((prev) => ({
-      ...prev,
-      [svc.id]: {
-        ...(prev[svc.id] || getDraftForService(svc)),
-        ...patch,
-      },
-    }));
+    setFeedback(null);
+    setBulkEdits((prev) => {
+      const fallback = baselineServicesById[svc.id] || serviceToBulkPriceDraft(svc);
+      return {
+        ...prev,
+        [svc.id]: {
+          ...(prev[svc.id] || fallback),
+          ...patch,
+        },
+      };
+    });
   };
 
   const openNewService = () => {
@@ -383,8 +431,11 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
           text: 'Product / service saved and synchronized live across website.',
         });
       }, 'Saving product/service...');
-    } catch {
-      setFeedback({ type: 'error', text: 'Failed to save service.' });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: formatFirestoreUiError(err, 'Failed to save service.'),
+      });
     } finally {
       setSaving(false);
     }
@@ -422,8 +473,11 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
         type: 'success',
         text: `"${svc.name}" is now ${nextEnabled ? 'Active' : 'Inactive'}.`,
       });
-    } catch {
-      setFeedback({ type: 'error', text: `Failed to update status for "${svc.name}".` });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: formatFirestoreUiError(err, `Failed to update status for "${svc.name}".`),
+      });
     }
   };
 
@@ -447,8 +501,11 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
             : 'Video Editing Services card is now HIDDEN from the Home Screen.',
         });
       }, 'Updating visibility...');
-    } catch {
-      setFeedback({ type: 'error', text: 'Failed to update Home Screen visibility.' });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: formatFirestoreUiError(err, 'Failed to update Home Screen visibility.'),
+      });
     } finally {
       setSaving(false);
     }
@@ -474,8 +531,11 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
         type: 'success',
         text: `Moved "${moved.name}" to position #${targetIdx + 1}.`,
       });
-    } catch {
-      setFeedback({ type: 'error', text: 'Could not reorder services right now.' });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: formatFirestoreUiError(err, 'Could not reorder services right now.'),
+      });
     } finally {
       setReordering(false);
     }
@@ -543,13 +603,15 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
         }
       }
       setDeleteTarget(null);
-    } catch {
+    } catch (err) {
       setFeedback({
         type: 'error',
-        text:
+        text: formatFirestoreUiError(
+          err,
           deleteTarget.kind === 'service'
             ? `Failed to delete "${deleteTarget.svc.name}".`
-            : 'Failed to delete gallery photo.',
+            : 'Failed to delete gallery photo.'
+        ),
       });
     } finally {
       setDeletingTarget(false);
@@ -609,7 +671,7 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
       }
       setSinglePhotoPreview(null);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to upload gallery photo.';
+      const msg = formatFirestoreUiError(err, 'Failed to upload gallery photo.');
       setSinglePhotoPreview((prev) =>
         prev ? { ...prev, uploading: false, percent: 0, error: msg } : null
       );
@@ -622,89 +684,134 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
   const handleSaveStorewideOffer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!settings) return;
+    const normalizedStore = normalizeStorewideDealValues(storewideDraft);
+    if (!normalizedStore.valid) {
+      setFeedback({
+        type: 'error',
+        text: normalizedStore.error || 'Please enter valid storewide deal values.',
+      });
+      return;
+    }
+    if (!hasStorewideDealChanged(storewideDraft, storewideBaseline)) {
+      setFeedback({ type: 'success', text: 'All discounts and offers are up to date in Firebase.' });
+      return;
+    }
     setSaving(true);
     setFeedback(null);
     try {
       await withLoading(async () => {
         await updateSiteSettings({
           ...settings,
-          discountPercent: Math.max(0, Math.min(90, Math.round(Number(discountPercent) || 0))),
-          discountFlat: Math.max(0, Math.min(100000, Math.round(Number(discountFlat) || 0))),
-          discountLabel: discountLabel.trim().slice(0, 80),
+          discountPercent: normalizedStore.discountPercent,
+          discountFlat: normalizedStore.discountFlat,
+          discountLabel: normalizedStore.discountLabel,
+          discountStartDate: normalizedStore.discountStartDate,
+          discountEndDate: normalizedStore.discountEndDate,
         });
+        const nextSavedDraft = settingsToStorewideDealDraft({
+          discountPercent: normalizedStore.discountPercent,
+          discountFlat: normalizedStore.discountFlat,
+          discountLabel: normalizedStore.discountLabel,
+          discountStartDate: normalizedStore.discountStartDate,
+          discountEndDate: normalizedStore.discountEndDate,
+        });
+        setStorewideBaseline(nextSavedDraft);
+        setStorewideDraft(nextSavedDraft);
         setFeedback({
           type: 'success',
-          text: 'Storewide promotional deal saved and synced across the website.',
+          text: 'Storewide / Festival Offer Saved Successfully',
         });
       }, 'Saving promotional offer...');
-    } catch {
-      setFeedback({ type: 'error', text: 'Failed to update promotional offer.' });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: formatFirestoreUiError(err, 'Failed to update promotional offer.'),
+      });
     } finally {
       setSaving(false);
     }
   };
 
   const handleSaveAllPricesOrDeals = async () => {
-    const changedServices: ServiceItem[] = [];
-    for (const svc of sortedServices) {
-      const draft = bulkEdits[svc.id];
-      if (!draft) continue;
-
-      const validation = validateServicePricingInput({
-        serviceName: svc.name,
-        price: draft.price,
-        offerEnabled: draft.offerEnabled,
-        discountType: draft.discountType,
-        discountValue: draft.discountValue,
-        customOfferPrice: draft.customOfferPrice === '' ? null : draft.customOfferPrice,
-        offerStartDate: draft.offerStartDate,
-        offerEndDate: draft.offerEndDate,
+    const detected = detectModifiedBulkServices(services, bulkEdits, baselineServicesById);
+    if (detected.validationError) {
+      setFeedback({
+        type: 'error',
+        text: detected.validationError,
       });
-      if (!validation.valid) {
-        setFeedback({
-          type: 'error',
-          text: validation.firstError || `Invalid pricing on "${svc.name}".`,
-        });
-        return;
-      }
-
-      const nextNorm = normalizeServiceDiscountFields({
-        price: Number(draft.price),
-        offerEnabled: draft.offerEnabled,
-        discountType: draft.discountType,
-        discountValue: Number(draft.discountValue) || 0,
-        customOfferPrice:
-          draft.customOfferPrice === '' ? null : Number(draft.customOfferPrice),
-        offerStartDate: draft.offerStartDate,
-        offerEndDate: draft.offerEndDate,
-      });
-      const prevNorm = normalizeServiceDiscountFields(svc);
-      if (JSON.stringify(nextNorm) !== JSON.stringify(prevNorm)) {
-        changedServices.push({
-          ...svc,
-          ...nextNorm,
-          originalPrice: nextNorm.price,
-        });
-      }
-    }
-
-    if (changedServices.length === 0) {
-      setFeedback({ type: 'error', text: 'No price or offer changes detected.' });
       return;
     }
 
+    const storeChanged =
+      mode === 'deals' &&
+      Boolean(settings) &&
+      hasStorewideDealChanged(storewideDraft, storewideBaseline);
+
+    if (detected.changedServices.length === 0 && !storeChanged) {
+      setFeedback({
+        type: 'success',
+        text: 'All prices and discounts are up to date in Firebase.',
+      });
+      return;
+    }
+
+    let normalizedStore: ReturnType<typeof normalizeStorewideDealValues> | null = null;
+    if (storeChanged) {
+      normalizedStore = normalizeStorewideDealValues(storewideDraft);
+      if (!normalizedStore.valid) {
+        setFeedback({
+          type: 'error',
+          text: normalizedStore.error || 'Please enter valid storewide deal values.',
+        });
+        return;
+      }
+    }
+
     setSaving(true);
+    setFeedback(null);
     try {
       await withLoading(async () => {
-        await batchUpdateServiceOffers(changedServices, liveCategories);
-        setBulkEdits({});
+        if (detected.changedServices.length > 0) {
+          await batchUpdateServiceOffers(detected.changedServices, liveCategories);
+          const updated = markBulkServicesSaved(
+            detected.changedServices,
+            baselineServicesById,
+            bulkEdits
+          );
+          setBaselineServicesById(updated.baselineById);
+          setBulkEdits(updated.draftsById);
+        }
+
+        if (storeChanged && settings && normalizedStore) {
+          await updateSiteSettings({
+            ...settings,
+            discountPercent: normalizedStore.discountPercent,
+            discountFlat: normalizedStore.discountFlat,
+            discountLabel: normalizedStore.discountLabel,
+            discountStartDate: normalizedStore.discountStartDate,
+            discountEndDate: normalizedStore.discountEndDate,
+          });
+          const nextSavedStore = settingsToStorewideDealDraft({
+            discountPercent: normalizedStore.discountPercent,
+            discountFlat: normalizedStore.discountFlat,
+            discountLabel: normalizedStore.discountLabel,
+            discountStartDate: normalizedStore.discountStartDate,
+            discountEndDate: normalizedStore.discountEndDate,
+          });
+          setStorewideBaseline(nextSavedStore);
+          setStorewideDraft(nextSavedStore);
+        }
+
         setFeedback({
           type: 'success',
-          text: `Synchronized ${changedServices.length} updates across the entire website.`,
+          text: `All Changes Saved Successfully (${detected.changedServices.length}${storeChanged ? ' + storewide deal' : ''} updated in Firebase).`,
         });
-      }, 'Syncing prices & offers...');
-    } catch {
-      setFeedback({ type: 'error', text: 'Failed to save price & offer changes.' });
+      }, 'Saving...');
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: formatFirestoreUiError(err, 'Failed to save price & offer changes to Firebase.'),
+      });
     } finally {
       setSaving(false);
     }
@@ -715,15 +822,25 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
     try {
       await withLoading(async () => {
         const count = await resetCatalogToDefaultPrices(services);
-        setBulkEdits({});
+        const resetMap = createServicePriceBaselineMap(
+          services.map((svc) => {
+            const seedMatch = SEED_SERVICES.find((s) => s.id === svc.id);
+            return seedMatch ? { ...svc, price: seedMatch.price, originalPrice: seedMatch.price } : svc;
+          })
+        );
+        setBaselineServicesById(resetMap);
+        setBulkEdits(resetMap);
         setResetConfirmOpen(false);
         setFeedback({
           type: 'success',
           text: `Reset ${count} catalog services to default ₹150–₹800 prices in Firestore.`,
         });
       }, 'Resetting default prices...');
-    } catch {
-      setFeedback({ type: 'error', text: 'Failed to reset catalog prices.' });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: formatFirestoreUiError(err, 'Failed to reset catalog prices.'),
+      });
     } finally {
       setSaving(false);
     }
@@ -742,6 +859,17 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
       )
     : null;
 
+  const storewideOfferStatus = useMemo(
+    () =>
+      resolveStorewideOfferStatus({
+        discountPercent: Number(storewideDraft.discountPercent) || 0,
+        discountFlat: Number(storewideDraft.discountFlat) || 0,
+        discountStartDate: storewideDraft.discountStartDate,
+        discountEndDate: storewideDraft.discountEndDate,
+      }),
+    [storewideDraft]
+  );
+
   // ==========================================================
   // MODE: MANAGE PRICES OR MANAGE DEALS / OFFERS
   // ==========================================================
@@ -753,20 +881,31 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
           <form onSubmit={handleSaveStorewideOffer} className="bg-white border border-[#ACC0ED] rounded-2xl p-5 space-y-4 shadow-[0_4px_20px_rgba(18,27,48,0.08)]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div className="flex items-center gap-2 text-[#4975B9] text-xs font-bold uppercase tracking-wider mb-1">
-                  <Percent className="w-4 h-4" aria-hidden="true" />
-                  <span>Storewide Promotional Deal</span>
+                <div className="flex flex-wrap items-center gap-2 mb-1">
+                  <span className="flex items-center gap-1.5 text-[#4975B9] text-xs font-bold uppercase tracking-wider">
+                    <Percent className="w-4 h-4" aria-hidden="true" />
+                    <span>Storewide, Festival &amp; Special Offer</span>
+                  </span>
+                  <span
+                    data-testid="storewide-offer-status-badge"
+                    className={`px-2 py-0.5 rounded border text-[10px] font-extrabold uppercase ${getOfferStatusBadgeClass(
+                      storewideOfferStatus
+                    )}`}
+                  >
+                    {storewideOfferStatus}
+                  </span>
                 </div>
                 <h3 className="font-display font-bold text-xl text-[#000000]">
                   Manage Deals &amp; Promotional Offers
                 </h3>
                 <p className="text-xs text-[#000000]/70 mt-0.5">
-                  Configure an active festival or storewide offer applied automatically when a service does not have an individual custom offer.
+                  Configure a festival, special, or storewide discount (0–100% or any flat ₹ amount, blank defaults to 0) applied across services without an individual offer.
                 </p>
               </div>
               <button
                 type="submit"
                 disabled={saving}
+                data-testid="save-storewide-deal-btn"
                 className="gd-glow-btn-royal px-5 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 shadow-sm"
               >
                 {saving ? (
@@ -780,51 +919,163 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
               <div className="space-y-1 min-w-0">
-                <label className="text-xs font-semibold text-[#000000]/75">Storewide Discount % (0–90)</label>
+                <label className="text-xs font-semibold text-[#000000]/75">
+                  Storewide Discount % (0–100)
+                </label>
                 <input
                   type="number"
                   min={0}
-                  max={90}
-                  value={discountPercent}
-                  onChange={(e) => setDiscountPercent(Number(e.target.value) || 0)}
+                  max={100}
+                  placeholder="0"
+                  data-testid="storewide-discount-percent-input"
+                  value={storewideDraft.discountPercent}
+                  onChange={(e) => {
+                    setFeedback(null);
+                    setStorewideDraft((prev) => ({ ...prev, discountPercent: e.target.value }));
+                  }}
                   className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm font-mono-tabular text-[#000000] focus:outline-none focus:border-[#4975B9]"
                 />
               </div>
               <div className="space-y-1 min-w-0">
-                <label className="text-xs font-semibold text-[#000000]/75">Flat Discount (₹)</label>
+                <label className="text-xs font-semibold text-[#000000]/75">
+                  Flat Discount (₹)
+                </label>
                 <input
                   type="number"
                   min={0}
-                  max={100000}
-                  value={discountFlat}
-                  onChange={(e) => setDiscountFlat(Number(e.target.value) || 0)}
+                  placeholder="0"
+                  data-testid="storewide-discount-flat-input"
+                  value={storewideDraft.discountFlat}
+                  onChange={(e) => {
+                    setFeedback(null);
+                    setStorewideDraft((prev) => ({ ...prev, discountFlat: e.target.value }));
+                  }}
                   className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm font-mono-tabular text-[#000000] focus:outline-none focus:border-[#4975B9]"
                 />
               </div>
               <div className="space-y-1 min-w-0">
-                <label className="text-xs font-semibold text-[#000000]/75">Promo Label</label>
+                <label className="text-xs font-semibold text-[#000000]/75">
+                  Festival / Offer Title
+                </label>
                 <input
                   type="text"
                   maxLength={80}
-                  value={discountLabel}
-                  onChange={(e) => setDiscountLabel(e.target.value)}
-                  placeholder="e.g. Festive Studio Offer"
+                  data-testid="storewide-discount-label-input"
+                  value={storewideDraft.discountLabel}
+                  onChange={(e) => {
+                    setFeedback(null);
+                    setStorewideDraft((prev) => ({ ...prev, discountLabel: e.target.value }));
+                  }}
+                  placeholder="e.g. Diwali Festival Offer"
                   className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9]"
                 />
               </div>
+              <div className="space-y-1 min-w-0">
+                <label className="text-xs font-semibold text-[#000000]/75">
+                  Offer Start Date (Optional)
+                </label>
+                <input
+                  type="date"
+                  data-testid="storewide-discount-start-input"
+                  value={storewideDraft.discountStartDate}
+                  onChange={(e) => {
+                    setFeedback(null);
+                    setStorewideDraft((prev) => ({ ...prev, discountStartDate: e.target.value }));
+                  }}
+                  className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-xs text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <label className="text-xs font-semibold text-[#000000]/75">
+                  Offer End Date (Optional)
+                </label>
+                <input
+                  type="date"
+                  data-testid="storewide-discount-end-input"
+                  value={storewideDraft.discountEndDate}
+                  onChange={(e) => {
+                    setFeedback(null);
+                    setStorewideDraft((prev) => ({ ...prev, discountEndDate: e.target.value }));
+                  }}
+                  className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-xs text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                />
+              </div>
+            </div>
+
+            {/* Quick Festival & Special Offer Presets */}
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#ACC0ED]/60">
+              <span className="text-[11px] font-bold text-[#000000]/65 mr-1">
+                Quick Offer Templates:
+              </span>
+              {[
+                { label: 'Diwali Festival Offer', pct: '20', flat: '0' },
+                { label: 'Navratri Special Offer', pct: '15', flat: '0' },
+                { label: 'New Year Special Offer', pct: '25', flat: '0' },
+                { label: 'Special Studio Offer', pct: '0', flat: '50' },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => {
+                    setFeedback(null);
+                    setStorewideDraft((prev) => ({
+                      ...prev,
+                      discountLabel: preset.label,
+                      discountPercent: preset.pct,
+                      discountFlat: preset.flat,
+                    }));
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-[#ACC0ED]/30 hover:bg-[#4975B9] hover:text-white border border-[#4975B9]/30 text-[11px] font-bold text-[#121B30] transition-colors cursor-pointer"
+                >
+                  {preset.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setFeedback(null);
+                  setStorewideDraft({
+                    discountPercent: '0',
+                    discountFlat: '0',
+                    discountLabel: '',
+                    discountStartDate: '',
+                    discountEndDate: '',
+                  });
+                }}
+                className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-600 hover:text-white border border-rose-200 text-[11px] font-bold text-rose-700 transition-colors cursor-pointer"
+              >
+                Clear Storewide Offer
+              </button>
             </div>
           </form>
         )}
 
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
-            <h3 className="font-display font-bold text-xl text-[#000000]">
-              {isDealsMode
-                ? `Per-Service Offers & Scheduled Deals (${sortedServices.length})`
-                : `Manage Catalog Prices (${sortedServices.length})`}
-            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="font-display font-bold text-xl text-[#000000]">
+                {isDealsMode
+                  ? `Per-Service Offers & Scheduled Deals (${sortedServices.length})`
+                  : `Manage Catalog Prices (${sortedServices.length})`}
+              </h3>
+              {saving ? (
+                <span
+                  data-testid="bulk-status-badge"
+                  className="px-2.5 py-0.5 rounded-lg bg-[#4975B9]/15 border border-[#4975B9]/40 text-[#121B30] text-xs font-bold"
+                >
+                  Saving...
+                </span>
+              ) : hasUnsavedBulkChanges ? (
+                <span
+                  data-testid="bulk-status-badge"
+                  className="px-2.5 py-0.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-900 text-xs font-extrabold"
+                >
+                  Unsaved Changes ({modifiedServiceIds.size + (storewideModified ? 1 : 0)})
+                </span>
+              ) : null}
+            </div>
             <p className="text-xs sm:text-sm text-[#000000]/75">
               {isDealsMode
                 ? 'Toggle individual service offers, select Fixed (₹), Percentage (%), or Custom Price, set schedule dates, and click Save All Deal Changes.'
@@ -899,7 +1150,8 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
 
         {feedback && (
           <p
-            role={feedback.type === 'error' ? 'alert' : undefined}
+            role={feedback.type === 'error' ? 'alert' : 'status'}
+            data-testid="bulk-pricing-feedback"
             className={`text-xs font-semibold px-3 py-2 rounded-xl border ${
               feedback.type === 'error'
                 ? 'bg-rose-50 border-rose-200 text-rose-700'
@@ -914,6 +1166,7 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
         <div className="md:hidden space-y-3">
           {sortedServices.map((svc) => {
             const draft = getDraftForService(svc);
+            const isModified = modifiedServiceIds.has(svc.id);
             const previewSvc: ServiceItem = {
               ...svc,
               price: Number(draft.price) || 0,
@@ -933,14 +1186,23 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
             return (
               <div
                 key={`mobile-price-${svc.id}`}
-                className="bg-white border border-[#ACC0ED] rounded-2xl p-4 space-y-3 shadow-[0_4px_14px_rgba(18,27,48,0.06)]"
+                className={`bg-white border rounded-2xl p-4 space-y-3 shadow-[0_4px_14px_rgba(18,27,48,0.06)] ${
+                  isModified ? 'border-amber-400 bg-amber-50/25' : 'border-[#ACC0ED]'
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-[11px] font-semibold text-[#4975B9] truncate">
                       #{svc.displayOrder} · {categoryLabel}
                     </p>
-                    <h4 className="font-bold text-sm text-[#000000]">{svc.name}</h4>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h4 className="font-bold text-sm text-[#000000]">{svc.name}</h4>
+                      {isModified && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-bold">
+                          Modified
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="text-right shrink-0">
                     <p className="font-mono-tabular font-extrabold text-base text-[#000000]">
@@ -1088,6 +1350,7 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
               <tbody className="divide-y divide-[#ACC0ED]/60">
                 {sortedServices.map((svc) => {
                   const draft = getDraftForService(svc);
+                  const isModified = modifiedServiceIds.has(svc.id);
                   const previewSvc: ServiceItem = {
                     ...svc,
                     price: Number(draft.price) || 0,
@@ -1102,12 +1365,24 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
                   const preview = calculateServicePricing(previewSvc, settings);
 
                   return (
-                    <tr key={svc.id} className="hover:bg-[#ACC0ED]/15 align-top transition-colors">
+                    <tr
+                      key={svc.id}
+                      className={`hover:bg-[#ACC0ED]/15 align-top transition-colors ${
+                        isModified ? 'bg-amber-50/40' : ''
+                      }`}
+                    >
                       <td className="px-3 py-3 font-mono-tabular text-xs text-[#000000]/55">
                         {svc.displayOrder}
                       </td>
                       <td className="px-3 py-3 min-w-[160px]">
-                        <p className="font-semibold text-[#000000]">{svc.name}</p>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="font-semibold text-[#000000]">{svc.name}</p>
+                          {isModified && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-bold">
+                              Modified
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[11px] text-[#4975B9] font-semibold">
                           {liveCategories.find(
                             (c) => c.id === resolveServiceCategoryId(svc, liveCategories)
@@ -1707,7 +1982,7 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
                     <input
                       id="edit-service-custom-offer"
                       type="number"
-                      min={1}
+                      min={0}
                       value={modalCustomOfferInput}
                       onChange={(e) => setModalCustomOfferInput(e.target.value)}
                       placeholder="e.g. 120"

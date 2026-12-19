@@ -5,6 +5,7 @@ export type OverlayKey =
   | 'logoEditor'
   | 'drawer'
   | 'serviceDetail'
+  | 'offersModal'
   | 'notifications'
   | 'whatsappPanel';
 
@@ -13,6 +14,7 @@ export interface OverlayVisibilityState {
   logoEditorOpen?: boolean;
   drawerOpen?: boolean;
   serviceDetailOpen?: boolean;
+  offersModalOpen?: boolean;
   notificationsOpen?: boolean;
   whatsappPanelOpen?: boolean;
 }
@@ -89,6 +91,7 @@ export function resolveTopOverlayToClose(state: OverlayVisibilityState): Overlay
   if (state.logoEditorOpen) return 'logoEditor';
   if (state.drawerOpen) return 'drawer';
   if (state.serviceDetailOpen) return 'serviceDetail';
+  if (state.offersModalOpen) return 'offersModal';
   if (state.notificationsOpen) return 'notifications';
   if (state.whatsappPanelOpen) return 'whatsappPanel';
   return null;
@@ -208,9 +211,17 @@ export interface StorageLike {
   removeItem: (key: string) => void;
 }
 
-export function buildRootHomeUrl(search = ''): string {
+export function normalizeAppBasePath(basePath?: string): string {
+  const raw = String(basePath || '').trim();
+  if (!raw || !raw.startsWith('/')) return '/';
+  const collapsed = `/${raw.replace(/^\/+|\/+$/g, '')}`;
+  return collapsed === '/' ? '/' : `${collapsed}/`;
+}
+
+export function buildRootHomeUrl(search = '', basePath = '/'): string {
   const cleanSearch = typeof search === 'string' && search.startsWith('?') ? search : '';
-  return `/${cleanSearch}`;
+  const rootPath = normalizeAppBasePath(basePath);
+  return `${rootPath}${cleanSearch}`;
 }
 
 export function markPendingOAuthReturnView(
@@ -273,6 +284,7 @@ export function resolveInitialBootView(options: {
   pathname?: string;
   hash?: string;
   search?: string;
+  basePath?: string;
   storage?: StorageLike | null;
   now?: number;
 }): {
@@ -283,21 +295,59 @@ export function resolveInitialBootView(options: {
   const pathname = String(options.pathname || '/');
   const hash = String(options.hash || '');
   const search = String(options.search || '');
-  const rootHomeUrl = buildRootHomeUrl(search);
+  const normalizedBase = normalizeAppBasePath(options.basePath);
+  const rootHomeUrl = buildRootHomeUrl(search, normalizedBase);
 
   const oauthReturnView = consumePendingOAuthReturnView(options.storage, options.now);
   if (oauthReturnView) {
     const oauthHash = getHashForAppView(oauthReturnView);
     return {
       initialView: oauthReturnView,
-      shouldNormalizeUrl: pathname !== '/' || hash !== oauthHash,
+      shouldNormalizeUrl: pathname !== normalizedBase || hash !== oauthHash,
       targetUrl: `${rootHomeUrl}${oauthHash}`,
     };
   }
 
   return {
     initialView: 'home',
-    shouldNormalizeUrl: pathname !== '/' || hash.length > 0,
+    shouldNormalizeUrl: pathname !== normalizedBase || hash.length > 0,
     targetUrl: rootHomeUrl,
   };
 }
+
+/**
+ * Prevents old Order Confirmation or previously submitted Order Form / Payment pages
+ * from reopening via browser Back / Forward or hashchange navigation.
+ */
+export function resolveSafeHistoryView(options: {
+  targetView: AppView;
+  stateOrderEpoch?: unknown;
+  currentOrderEpoch: number;
+}): AppView {
+  const { targetView, stateOrderEpoch, currentOrderEpoch } = options;
+  if (targetView === 'confirm') {
+    return 'home';
+  }
+  if (targetView === 'order-form' || targetView === 'payment') {
+    const entryEpoch =
+      typeof stateOrderEpoch === 'number' && Number.isFinite(stateOrderEpoch)
+        ? stateOrderEpoch
+        : 0;
+    if (entryEpoch < currentOrderEpoch) {
+      return 'home';
+    }
+  }
+  return targetView;
+}
+
+/**
+ * When a browser tab or WebView is restored from bfcache (pageshow.persisted),
+ * reopen on Home Screen instead of a stale customer form, payment, or confirmation page.
+ */
+export function resolveReopenResetView(currentView: AppView): AppView {
+  if (currentView === 'admin') {
+    return 'admin';
+  }
+  return 'home';
+}
+

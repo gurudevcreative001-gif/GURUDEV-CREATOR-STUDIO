@@ -8,12 +8,15 @@ import {
   getParentBackView,
   isInAppHistoryState,
   markPendingOAuthReturnView,
+  normalizeAppBasePath,
   parseAppViewFromLocation,
   pushViewHistoryStack,
   readInAppHistoryDepth,
   resolveInitialBootView,
   resolveNavigationHistoryTransition,
   resolvePoppedAppView,
+  resolveReopenResetView,
+  resolveSafeHistoryView,
   resolveTopOverlayToClose,
   shouldSkipSplashAnimation,
   type StorageLike,
@@ -192,6 +195,45 @@ test('buildRootHomeUrl resets path and hash while preserving query params', () =
   assert.equal(buildRootHomeUrl(''), '/');
   assert.equal(buildRootHomeUrl('?autostart=1'), '/?autostart=1');
   assert.equal(buildRootHomeUrl('invalid'), '/');
+  assert.equal(normalizeAppBasePath('./'), '/');
+  assert.equal(normalizeAppBasePath('/GURUDEV-CREATOR-STUDIO/'), '/GURUDEV-CREATOR-STUDIO/');
+  assert.equal(normalizeAppBasePath('/GURUDEV-CREATOR-STUDIO'), '/GURUDEV-CREATOR-STUDIO/');
+  assert.equal(
+    buildRootHomeUrl('?autostart=1', '/GURUDEV-CREATOR-STUDIO/'),
+    '/GURUDEV-CREATOR-STUDIO/?autostart=1'
+  );
+});
+
+test('resolveInitialBootView preserves GitHub Pages basePath on load and refresh', () => {
+  const storage = createMemoryStorage();
+  assert.deepEqual(
+    resolveInitialBootView({
+      pathname: '/GURUDEV-CREATOR-STUDIO/',
+      hash: '',
+      search: '',
+      basePath: '/GURUDEV-CREATOR-STUDIO/',
+      storage,
+    }),
+    {
+      initialView: 'home',
+      shouldNormalizeUrl: false,
+      targetUrl: '/GURUDEV-CREATOR-STUDIO/',
+    }
+  );
+  assert.deepEqual(
+    resolveInitialBootView({
+      pathname: '/GURUDEV-CREATOR-STUDIO/',
+      hash: '#confirm',
+      search: '',
+      basePath: '/GURUDEV-CREATOR-STUDIO/',
+      storage,
+    }),
+    {
+      initialView: 'home',
+      shouldNormalizeUrl: true,
+      targetUrl: '/GURUDEV-CREATOR-STUDIO/',
+    }
+  );
 });
 
 test('resolveInitialBootView always lands on home (/) for direct internal URLs and page refreshes', () => {
@@ -267,4 +309,37 @@ test('isInAppHistoryState validates gdApp history entries accurately', () => {
   assert.equal(isInAppHistoryState({ gdApp: false }), false);
   assert.equal(isInAppHistoryState({ gdApp: true, gdDepth: 0, gdView: 'home' }), true);
 });
+
+test('resolveSafeHistoryView blocks confirm and stale post-submission order/payment pages', () => {
+  assert.equal(
+    resolveSafeHistoryView({ targetView: 'confirm', stateOrderEpoch: 1, currentOrderEpoch: 1 }),
+    'home'
+  );
+  assert.equal(
+    resolveSafeHistoryView({ targetView: 'order-form', stateOrderEpoch: 0, currentOrderEpoch: 1 }),
+    'home'
+  );
+  assert.equal(
+    resolveSafeHistoryView({ targetView: 'payment', stateOrderEpoch: 0, currentOrderEpoch: 1 }),
+    'home'
+  );
+  assert.equal(
+    resolveSafeHistoryView({ targetView: 'order-form', stateOrderEpoch: 1, currentOrderEpoch: 1 }),
+    'order-form'
+  );
+  assert.equal(
+    resolveSafeHistoryView({ targetView: 'my-orders', stateOrderEpoch: 0, currentOrderEpoch: 2 }),
+    'my-orders'
+  );
+});
+
+test('resolveReopenResetView always returns home for customer views and preserves admin', () => {
+  assert.equal(resolveReopenResetView('confirm'), 'home');
+  assert.equal(resolveReopenResetView('order-form'), 'home');
+  assert.equal(resolveReopenResetView('payment'), 'home');
+  assert.equal(resolveReopenResetView('services'), 'home');
+  assert.equal(resolveReopenResetView('my-orders'), 'home');
+  assert.equal(resolveReopenResetView('admin'), 'admin');
+});
+
 

@@ -1,16 +1,23 @@
-import type { ServiceItem, SiteSettings } from '../types/design.ts';
+import type {
+  DynamicMenuItem,
+  ServiceItem,
+  ServiceLogoRecord,
+  SiteSettings,
+} from '../types/design.ts';
 import { isImageUrlReferencedInSettings } from './galleryUtils.ts';
 import { getServiceGalleryPhotos } from './serviceDetailsUtils.ts';
 
 /**
  * Checks whether a stored media URL is still referenced by ANY remaining slot
- * in SiteSettings (including owner photo & logo editor default logo) or ANY remaining service.
- * Prevents accidentally deleting a shared Storage object when deleting one item.
+ * in SiteSettings (including owner photo & logo editor default logo), ANY remaining service,
+ * ANY active ServiceLogoRecord, or ANY DynamicMenuItem.
  */
 export function isMediaUrlStillReferenced(
   url: string,
   settings: SiteSettings,
-  services: ServiceItem[]
+  services: ServiceItem[],
+  serviceLogos?: Record<string, ServiceLogoRecord>,
+  dynamicMenuItems?: DynamicMenuItem[]
 ): boolean {
   const trimmed = String(url || '').trim();
   if (!trimmed) return false;
@@ -31,6 +38,18 @@ export function isMediaUrlStillReferenced(
     if (photos.some((p) => p.trim() === trimmed)) return true;
   }
 
+  if (serviceLogos) {
+    for (const logo of Object.values(serviceLogos)) {
+      if ((logo?.logoUrl || '').trim() === trimmed) return true;
+    }
+  }
+
+  if (dynamicMenuItems) {
+    for (const item of dynamicMenuItems) {
+      if ((item?.customIconUrl || '').trim() === trimmed) return true;
+    }
+  }
+
   return false;
 }
 
@@ -42,7 +61,9 @@ export function isMediaUrlStillReferenced(
 export function shouldDeleteStorageMediaUrl(
   url: string,
   nextSettings: SiteSettings,
-  remainingServices: ServiceItem[]
+  remainingServices: ServiceItem[],
+  serviceLogos?: Record<string, ServiceLogoRecord>,
+  dynamicMenuItems?: DynamicMenuItem[]
 ): boolean {
   const trimmed = String(url || '').trim();
   if (!trimmed) return false;
@@ -66,7 +87,13 @@ export function shouldDeleteStorageMediaUrl(
     return false;
   }
 
-  return !isMediaUrlStillReferenced(trimmed, nextSettings, remainingServices);
+  return !isMediaUrlStillReferenced(
+    trimmed,
+    nextSettings,
+    remainingServices,
+    serviceLogos,
+    dynamicMenuItems
+  );
 }
 
 /**

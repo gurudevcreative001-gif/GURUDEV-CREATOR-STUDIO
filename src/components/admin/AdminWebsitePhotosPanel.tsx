@@ -47,6 +47,7 @@ import {
   type BatchUploadItemState,
   type MediaStorageStatus,
 } from '../../utils/mediaUpload';
+import { formatFirestoreUiError } from '../../utils/firestoreUiError';
 import {
   applySlotUrlWithBackup,
   getPersistedSlotUrl,
@@ -296,7 +297,7 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
         }
         return true;
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : 'Failed to save photo URL to Firestore.');
+        setErrorMsg(formatFirestoreUiError(err, 'Failed to save photo URL to Firestore.'));
         return false;
       } finally {
         setSaving(false);
@@ -606,6 +607,8 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
         }
       }
       setDeleteTarget(null);
+    } catch (err) {
+      setErrorMsg(formatFirestoreUiError(err, 'Failed to delete website photo.'));
     } finally {
       setDeletingTarget(false);
     }
