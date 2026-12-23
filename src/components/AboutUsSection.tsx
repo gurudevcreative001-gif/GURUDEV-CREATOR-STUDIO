@@ -13,6 +13,8 @@ import {
 import type { SiteSettings } from '../types/design';
 import { buildWhatsAppUrl } from '../utils/orderUtils';
 import { resolveAssetUrl } from '../utils/assetUrl';
+import { ImageReveal } from './motion/ImageReveal';
+import { KnockoutText } from './motion/KnockoutText';
 import { SafeImage } from './SafeImage';
 
 interface AboutUsSectionProps {
@@ -45,25 +47,28 @@ export const AboutUsSection: React.FC<AboutUsSectionProps> = ({
           <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#4975B9]">
             About Our Studio
           </p>
-          <h1
+          <KnockoutText
+            as="h1"
             id="about-us-heading"
-            className="font-display font-extrabold text-3xl sm:text-4xl text-[#000000]"
+            className="font-display font-extrabold text-3xl sm:text-4xl tracking-tight leading-[1.08]"
           >
             {brand} — Creative Design &amp; Video Studio
-          </h1>
+          </KnockoutText>
           <p className="text-sm sm:text-base text-[#000000]/75 leading-relaxed">
             {settings.websiteDescription}
           </p>
         </div>
 
         {validAboutImageUrl && (
-          <div className="rounded-2xl overflow-hidden border border-[#ACC0ED] max-h-80 w-full bg-[#ACC0ED]/25">
-            <SafeImage
-              src={validAboutImageUrl}
-              alt={`${brand} Studio Showcase`}
-              fallbackLabel={brand}
-              className="w-full h-full max-h-80 object-cover"
-            />
+          <div className="rounded-2xl overflow-hidden border border-[#ACC0ED] max-h-80 w-full bg-[#ACC0ED]/25 group">
+            <ImageReveal variant="curtain" durationMs={900} className="w-full h-full max-h-80">
+              <SafeImage
+                src={validAboutImageUrl}
+                alt={`${brand} Studio Showcase`}
+                fallbackLabel={brand}
+                className="w-full h-full max-h-80 object-cover"
+              />
+            </ImageReveal>
           </div>
         )}
 

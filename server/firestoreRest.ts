@@ -1,7 +1,28 @@
 import { DEFAULT_SITE_SETTINGS, SEED_SERVICES } from '../src/data/seedCatalog.ts';
-import type { DiscountRule, ServiceItem, ServicePricingResult, SiteSettings } from '../src/types/design.ts';
+import type {
+  DiscountRule,
+  PromotionalOffer,
+  ServiceItem,
+  ServicePricingResult,
+  SiteSettings,
+} from '../src/types/design.ts';
 import { normalizeDiscountRule } from '../src/utils/discountOfferUtils.ts';
-import { calculateServicePricing, normalizeServiceDiscountFields } from '../src/utils/pricing.ts';
+import {
+  calculateServicePricing,
+  getTodayDateStringIST,
+  normalizeServiceDiscountFields,
+} from '../src/utils/pricing.ts';
+import {
+  calculatePackagePricing,
+  getEffectivePackagesForService,
+  normalizeServicePackagesMap,
+} from '../src/utils/servicePackages.ts';
+import {
+  applyPromoOfferToPayable,
+  findActiveOfferByPromoCode,
+  normalizePromoOffer,
+  sanitizePromoCode,
+} from '../src/utils/promoOfferUtils.ts';
 
 export type FirestoreRestValue = {
   stringValue?: string;
@@ -107,11 +128,19 @@ export async function resolveAuthoritativePricing(params: {
   projectId: string;
   databaseId: string;
   serviceId: string;
+  packageId?: string;
+  promoCode?: string;
   referenceDateStr?: string;
 }): Promise<{
   service: ServiceItem;
   settings: SiteSettings;
   pricing: ServicePricingResult;
+  packageId?: string;
+  packageName?: string;
+  promoOffer: PromotionalOffer | null;
+  promoDiscount: number;
+  finalPayableInr: number;
+  totalDiscountInr: number;
   source: 'firestore' | 'seed';
 } | null> {
   const cleanId = params.serviceId.trim();
@@ -119,10 +148,15 @@ export async function resolveAuthoritativePricing(params: {
     return null;
   }
 
-  const [serviceFields, settingsFields, discountDocs] = await Promise.all([
+  const cleanPromoCode = sanitizePromoCode(params.promoCode);
+
+  const [serviceFields, settingsFields, discountDocs, promoDocs] = await Promise.all([
     fetchPublicFirestoreDoc(params.projectId, params.databaseId, `services/${cleanId}`),
     fetchPublicFirestoreDoc(params.projectId, params.databaseId, 'settings/site'),
     fetchPublicFirestoreCollection(params.projectId, params.databaseId, 'discounts'),
+    cleanPromoCode
+      ? fetchPublicFirestoreCollection(params.projectId, params.databaseId, 'promo_offers')
+      : Promise.resolve([]),
   ]);
 
   const seedMatch = SEED_SERVICES.find((s) => s.id === cleanId);
@@ -174,23 +208,68 @@ export async function resolveAuthoritativePricing(params: {
       typeof rawSettings.discountStartDate === 'string' ? rawSettings.discountStartDate : '',
     discountEndDate:
       typeof rawSettings.discountEndDate === 'string' ? rawSettings.discountEndDate : '',
+    servicePackages: normalizeServicePackagesMap(rawSettings.servicePackages),
   };
 
   const discounts: DiscountRule[] = discountDocs.map((d) =>
     normalizeDiscountRule(d.fields as Partial<DiscountRule>, d.id)
   );
 
-  const pricing = calculateServicePricing(
+  const dateStr = params.referenceDateStr || getTodayDateStringIST();
+  const basePricing = calculateServicePricing(
     service,
     settings,
-    params.referenceDateStr,
+    dateStr,
     discounts
   );
+
+  let pricing: ServicePricingResult = basePricing;
+  let matchedPackageId: string | undefined;
+  let matchedPackageName: string | undefined;
+  const cleanPackageId = String(params.packageId || '').trim();
+  if (cleanPackageId) {
+    const effectivePackages = getEffectivePackagesForService(service, settings, true);
+    const pkg = effectivePackages.find((p) => p.id === cleanPackageId);
+    if (pkg) {
+      const pkgPricing = calculatePackagePricing(pkg, service, settings);
+      pricing = {
+        ...basePricing,
+        originalPrice: pkgPricing.originalPrice,
+        discountAmount: pkgPricing.discountAmount,
+        discountPercentage: pkgPricing.discountPercentage,
+        finalOfferPrice: pkgPricing.finalOfferPrice,
+        isOfferActive: pkgPricing.isOfferActive,
+      };
+      matchedPackageId = pkg.id;
+      matchedPackageName = pkg.name;
+    }
+  }
+
+  let promoOffer: PromotionalOffer | null = null;
+  let promoDiscount = 0;
+  let finalPayableInr = pricing.finalOfferPrice;
+
+  if (cleanPromoCode && promoDocs.length > 0 && pricing.finalOfferPrice > 0) {
+    const normalizedOffers = promoDocs.map((d) =>
+      normalizePromoOffer(d.fields as Partial<PromotionalOffer>, d.id)
+    );
+    promoOffer = findActiveOfferByPromoCode(normalizedOffers, cleanPromoCode, dateStr);
+    if (promoOffer) {
+      const promoResult = applyPromoOfferToPayable(pricing.finalOfferPrice, promoOffer);
+      promoDiscount = promoResult.promoDiscount;
+      finalPayableInr = promoResult.finalAmount;
+    }
+  }
 
   return {
     service,
     settings,
     pricing,
+    ...(matchedPackageId ? { packageId: matchedPackageId, packageName: matchedPackageName } : {}),
+    promoOffer,
+    promoDiscount,
+    finalPayableInr,
+    totalDiscountInr: pricing.discountAmount + promoDiscount,
     source,
   };
 }

@@ -380,6 +380,38 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           )}
         </div>
       </div>
+
+      {/* Gmail Workspace Card */}
+      <div
+        data-testid="profile-gmail-card"
+        className="gd-card rounded-3xl p-5 sm:p-6 bg-white border border-[#ACC0ED] shadow-[0_4px_20px_rgba(18,27,48,0.08)]"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="w-12 h-12 rounded-2xl bg-[#ACC0ED]/35 border border-[#4975B9]/30 text-[#4975B9] flex items-center justify-center shrink-0">
+              <Mail className="w-6 h-6" aria-hidden="true" />
+            </div>
+            <div className="min-w-0 space-y-1">
+              <h2 className="font-display font-extrabold text-base sm:text-lg text-[#121B30]">
+                Gmail Workspace
+              </h2>
+              <p className="text-xs sm:text-sm text-[#000000]/70 leading-relaxed">
+                Connect your Google account to read, search, organize, and send studio emails with explicit confirmation.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            data-testid="profile-open-gmail-btn"
+            onClick={() => onNavigate('gmail')}
+            className="gd-glow-btn-royal px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shrink-0"
+          >
+            <Mail className="w-4 h-4" aria-hidden="true" />
+            <span>Open Gmail</span>
+          </button>
+        </div>
+      </div>
     </section>
   );
 };

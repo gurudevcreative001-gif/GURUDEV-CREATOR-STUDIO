@@ -13,6 +13,7 @@ import { updateSiteSettings } from '../../services/firebaseService';
 import type {
   LogoEditorSettings,
   LogoPositionPreset,
+  PhotoLockMap,
   ServiceItem,
   SiteSettings,
 } from '../../types/design';
@@ -30,15 +31,29 @@ import {
   validateImageFileForUpload,
 } from '../../utils/mediaUpload';
 import { formatFirestoreUiError } from '../../utils/firestoreUiError';
+import {
+  formatPhotoLockedWarning,
+  isPhotoLocked,
+  logoEditorDefaultLockKey,
+  normalizeLockedPhotosMap,
+  slotLockKey,
+} from '../../utils/photoLockUtils';
 import { BouncingDots } from '../Loaders';
 import { SafeImage } from '../SafeImage';
 import { AdminDeleteConfirmModal } from './AdminDeleteConfirmModal';
 import { AdminSavePreviewModal } from './AdminSavePreviewModal';
 import { LogoImageEditorModal } from '../LogoImageEditorModal';
+import {
+  LOCKED_CARD_CLASS,
+  PhotoLockBadge,
+  PhotoLockToggleButton,
+  UNLOCKED_CARD_CLASS,
+} from './PhotoLockControls';
 
 interface AdminLogoEditorPanelProps {
   settings: SiteSettings;
   services?: ServiceItem[];
+  onLockedPhotosUpdated?: (nextLocks: PhotoLockMap) => void;
 }
 
 const POSITION_LABELS: Record<LogoPositionPreset, string> = {
@@ -52,6 +67,7 @@ const POSITION_LABELS: Record<LogoPositionPreset, string> = {
 export const AdminLogoEditorPanel: React.FC<AdminLogoEditorPanelProps> = ({
   settings,
   services = [],
+  onLockedPhotosUpdated,
 }) => {
   const { startLoading, stopLoading } = useLoading();
   const [config, setConfig] = useState<LogoEditorSettings>(() =>
@@ -112,7 +128,23 @@ export const AdminLogoEditorPanel: React.FC<AdminLogoEditorPanelProps> = ({
     }
   };
 
+  const [localLockedPhotos, setLocalLockedPhotos] = useState<PhotoLockMap>(() =>
+    normalizeLockedPhotosMap(settings.lockedPhotos)
+  );
+
+  useEffect(() => {
+    setLocalLockedPhotos(normalizeLockedPhotosMap(settings.lockedPhotos));
+  }, [settings.lockedPhotos]);
+
+  const editorLockKey = logoEditorDefaultLockKey();
+  const isDefaultLogoLocked = isPhotoLocked(localLockedPhotos, editorLockKey);
+  const isBrandLogoLocked = isPhotoLocked(localLockedPhotos, slotLockKey('brandLogo'));
+
   const handleSelectDefaultLogoFile = (file: File) => {
+    if (isDefaultLogoLocked) {
+      setErrorMsg(formatPhotoLockedWarning('Default Editor Logo'));
+      return;
+    }
     const validationErr = validateImageFileForUpload(file);
     if (validationErr) {
       setErrorMsg(validationErr);
@@ -196,6 +228,11 @@ export const AdminLogoEditorPanel: React.FC<AdminLogoEditorPanelProps> = ({
   };
 
   const handleConfirmDeleteDefaultLogo = async () => {
+    if (isDefaultLogoLocked) {
+      setErrorMsg(formatPhotoLockedWarning('Default Editor Logo'));
+      setDeleteConfirmOpen(false);
+      return;
+    }
     const previousUrl = String(config.defaultLogoUrl || '').trim();
     setDeletingLogo(true);
     try {
@@ -430,28 +467,64 @@ export const AdminLogoEditorPanel: React.FC<AdminLogoEditorPanelProps> = ({
         </div>
 
         {/* Right: Default Logo Upload + Live Placement Preview */}
-        <div className="lg:col-span-5 bg-white border border-[#ACC0ED] rounded-2xl p-4 sm:p-6 space-y-4 shadow-[0_4px_16px_rgba(18,27,48,0.06)]">
-          <div className="flex items-center justify-between gap-2">
+        <div
+          className={`lg:col-span-5 rounded-2xl p-4 sm:p-6 space-y-4 transition-colors ${
+            isDefaultLogoLocked
+              ? LOCKED_CARD_CLASS
+              : `${UNLOCKED_CARD_CLASS} border shadow-[0_4px_16px_rgba(18,27,48,0.06)]`
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h3 className="font-display font-bold text-base text-[#000000]">
-                Default Editor Logo
-              </h3>
-              <p className="text-xs text-[#000000]/70">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-display font-bold text-base text-[#000000]">
+                  Default Editor Logo
+                </h3>
+                <PhotoLockBadge locked={isDefaultLogoLocked} compact />
+              </div>
+              <p className="text-xs text-[#000000]/70 mt-0.5">
                 Optional studio watermark or starter logo shown when editor opens.
               </p>
             </div>
-            {resolvedDefaultLogo && (
-              <button
-                type="button"
-                onClick={() => setDeleteConfirmOpen(true)}
-                disabled={saving || uploading}
-                data-testid="admin-logo-editor-delete-logo-btn"
-                className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Delete</span>
-              </button>
-            )}
+            <div className="flex items-center gap-2 shrink-0">
+              <PhotoLockToggleButton
+                lockKey={editorLockKey}
+                url={config.defaultLogoUrl}
+                locked={isDefaultLogoLocked}
+                label="Default Editor Logo"
+                compact
+                onChanged={(nextLocks, nowLocked) => {
+                  const normalized = normalizeLockedPhotosMap(nextLocks);
+                  setLocalLockedPhotos(normalized);
+                  onLockedPhotosUpdated?.(normalized);
+                  setErrorMsg(null);
+                  setStatusMsg(
+                    nowLocked
+                      ? 'Default Editor Logo locked permanently!'
+                      : 'Default Editor Logo unlocked.'
+                  );
+                }}
+                onError={(msg) => setErrorMsg(msg)}
+              />
+              {resolvedDefaultLogo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isDefaultLogoLocked) {
+                      setErrorMsg(formatPhotoLockedWarning('Default Editor Logo'));
+                      return;
+                    }
+                    setDeleteConfirmOpen(true);
+                  }}
+                  disabled={saving || uploading || isDefaultLogoLocked}
+                  data-testid="admin-logo-editor-delete-logo-btn"
+                  className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Preview Box showing position + size */}
@@ -489,19 +562,25 @@ export const AdminLogoEditorPanel: React.FC<AdminLogoEditorPanelProps> = ({
           </div>
 
           {/* Upload Button & Progress */}
-          <label className="gd-glow-btn-blue w-full min-h-[46px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer">
+          <label
+            className={`gd-glow-btn-blue w-full min-h-[46px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 ${
+              isDefaultLogoLocked || uploading ? 'opacity-50 cursor-not-allowed pointer-events-none' : 'cursor-pointer'
+            }`}
+          >
             <ImagePlus className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
             <span>
               {uploading
                 ? `Uploading... ${uploadPercent}%`
-                : resolvedDefaultLogo
-                  ? 'Change Default Logo'
-                  : 'Upload Default Logo'}
+                : isDefaultLogoLocked
+                  ? 'Unlock Logo to Replace'
+                  : resolvedDefaultLogo
+                    ? 'Change Default Logo'
+                    : 'Upload Default Logo'}
             </span>
             <input
               type="file"
               accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
-              disabled={uploading}
+              disabled={uploading || isDefaultLogoLocked}
               className="sr-only"
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -523,31 +602,41 @@ export const AdminLogoEditorPanel: React.FC<AdminLogoEditorPanelProps> = ({
           <label className="rounded-xl border border-[#ACC0ED] p-3 flex items-center justify-between gap-2 cursor-pointer bg-[#ACC0ED]/10">
             <span className="text-xs font-bold text-[#000000]">
               Also apply uploaded/edited logo across Header &amp; Footer Brand Logo
+              {isBrandLogoLocked && (
+                <span className="block text-[10px] font-semibold text-amber-700 mt-0.5">
+                  Site Brand Logo is currently locked — unlock it in Website Photos to overwrite it.
+                </span>
+              )}
             </span>
             <input
               type="checkbox"
-              checked={alsoUpdateSiteBrandLogo}
+              checked={alsoUpdateSiteBrandLogo && !isBrandLogoLocked}
+              disabled={isBrandLogoLocked}
               onChange={(e) => setAlsoUpdateSiteBrandLogo(e.target.checked)}
-              className="w-4 h-4 accent-[#4975B9]"
+              className="w-4 h-4 accent-[#4975B9] disabled:opacity-50"
             />
           </label>
 
           {resolvedDefaultLogo && resolvedDefaultLogo !== resolveAssetUrl(settings.logoUrl) && (
             <button
               type="button"
-              disabled={saving || uploading}
-              onClick={() =>
+              disabled={saving || uploading || isBrandLogoLocked}
+              onClick={() => {
+                if (isBrandLogoLocked) {
+                  setErrorMsg(formatPhotoLockedWarning('Brand Logo'));
+                  return;
+                }
                 void handleSave(
                   config,
                   'Website Brand Logo updated across Header, Footer & Admin!',
                   config.defaultLogoUrl
-                )
-              }
+                );
+              }}
               data-testid="admin-apply-logo-sitewide-btn"
-              className="gd-glow-btn-blue w-full min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              className="gd-glow-btn-blue w-full min-h-[40px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <CheckCircle2 className="w-4 h-4 text-[#2EBB6C]" aria-hidden="true" />
-              <span>Apply Current Logo Across Website</span>
+              <span>{isBrandLogoLocked ? 'Brand Logo Locked' : 'Apply Current Logo Across Website'}</span>
             </button>
           )}
 

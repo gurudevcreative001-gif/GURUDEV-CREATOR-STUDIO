@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildSelectiveServiceDiscountPatch,
   calculatePricingSummary,
+  calculateSelectiveServicePricing,
   calculateServicePricing,
+  computeSelectiveDiscountPreview,
   normalizeServiceDiscountFields,
   resolveServiceOfferStatus,
   validateServicePricingInput,
@@ -233,7 +236,7 @@ test('validateServicePricingInput treats empty discounts as 0, allows uncapped f
   );
   assert.equal(
     validateServicePricingInput({ price: 0, discountType: 'none', offerEnabled: false }).valid,
-    false
+    true
   );
   assert.equal(
     validateServicePricingInput({ price: -100, discountType: 'none', offerEnabled: false }).valid,
@@ -365,4 +368,95 @@ test('normalizeServiceDiscountFields sanitizes invalid inputs and calculates leg
     finalPayable: 200,
   });
 });
+
+test('selective discount applies ONLY to selected services with independent % or ₹ and never leaks storewide discount', () => {
+  const reel = SEED_SERVICES.find((s) => s.id === 'instagram-reels-editing')!;
+  const shorts = SEED_SERVICES.find((s) => s.id === 'youtube-shorts-editing')!;
+  const banner = SEED_SERVICES.find((s) => s.id === 'business-poster')!;
+
+  const patchedReel = buildSelectiveServiceDiscountPatch(reel, {
+    enabled: true,
+    mode: 'percentage',
+    value: 20,
+  });
+  const patchedShorts = buildSelectiveServiceDiscountPatch(shorts, {
+    enabled: true,
+    mode: 'fixed',
+    value: 30,
+  });
+
+  // Even when settings accidentally carries a storewide 50% discount
+  const settingsWithResidualStorewide = {
+    discountPercent: 50,
+    discountFlat: 50,
+    discountLabel: 'Residual',
+  };
+
+  const reelPricing = calculateSelectiveServicePricing(patchedReel, settingsWithResidualStorewide as never);
+  assert.equal(reelPricing.originalPrice, reel.price);
+  assert.equal(reelPricing.discountPercentage, 20);
+  assert.equal(reelPricing.finalOfferPrice, Math.round(reel.price * 0.8));
+  assert.equal(reelPricing.isOfferActive, true);
+
+  const shortsPricing = calculateSelectiveServicePricing(patchedShorts, settingsWithResidualStorewide as never);
+  assert.equal(shortsPricing.originalPrice, shorts.price);
+  assert.equal(shortsPricing.discountAmount, 30);
+  assert.equal(shortsPricing.finalOfferPrice, shorts.price - 30);
+  assert.equal(shortsPricing.isOfferActive, true);
+
+  // Unselected service MUST stay at exact original price with no discount badge
+  const bannerPricing = calculateSelectiveServicePricing(banner, settingsWithResidualStorewide as never);
+  assert.equal(bannerPricing.originalPrice, banner.price);
+  assert.equal(bannerPricing.discountAmount, 0);
+  assert.equal(bannerPricing.discountPercentage, 0);
+  assert.equal(bannerPricing.finalOfferPrice, banner.price);
+  assert.equal(bannerPricing.isOfferActive, false);
+
+  // Removing discount restores exact original price
+  const removedReel = buildSelectiveServiceDiscountPatch(patchedReel, {
+    enabled: false,
+    mode: 'percentage',
+    value: 20,
+  });
+  const restoredPricing = calculateSelectiveServicePricing(removedReel, settingsWithResidualStorewide as never);
+  assert.equal(restoredPricing.originalPrice, reel.price);
+  assert.equal(restoredPricing.discountAmount, 0);
+  assert.equal(restoredPricing.finalOfferPrice, reel.price);
+  assert.equal(restoredPricing.isOfferActive, false);
+});
+
+test('computeSelectiveDiscountPreview computes bidirectional % and ₹ discount values cleanly', () => {
+  const byPercent = computeSelectiveDiscountPreview({
+    originalPrice: 500,
+    mode: 'percentage',
+    rawValue: 20,
+    enabled: true,
+  });
+  assert.equal(byPercent.discountPercent, 20);
+  assert.equal(byPercent.discountAmount, 100);
+  assert.equal(byPercent.finalPrice, 400);
+  assert.equal(byPercent.isActive, true);
+
+  const byFixed = computeSelectiveDiscountPreview({
+    originalPrice: 500,
+    mode: 'fixed',
+    rawValue: 75,
+    enabled: true,
+  });
+  assert.equal(byFixed.discountAmount, 75);
+  assert.equal(byFixed.discountPercent, 15);
+  assert.equal(byFixed.finalPrice, 425);
+  assert.equal(byFixed.isActive, true);
+
+  const disabled = computeSelectiveDiscountPreview({
+    originalPrice: 500,
+    mode: 'percentage',
+    rawValue: 20,
+    enabled: false,
+  });
+  assert.equal(disabled.discountAmount, 0);
+  assert.equal(disabled.finalPrice, 500);
+  assert.equal(disabled.isActive, false);
+});
+
 

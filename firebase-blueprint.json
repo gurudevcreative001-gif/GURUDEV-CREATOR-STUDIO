@@ -20,6 +20,7 @@
         "offerEnabled": { "type": "boolean" },
         "offerStartDate": { "type": "string", "minLength": 0, "maxLength": 20 },
         "offerEndDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "specialOfferBadge": { "type": "string", "minLength": 0, "maxLength": 60 },
         "description": { "type": "string", "minLength": 1, "maxLength": 2000 },
         "imageUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
         "photos": {
@@ -42,11 +43,15 @@
             "facebook",
             "youtube",
             "whatsapp",
-            "design"
+            "design",
+            "marketing",
+            "branding",
+            "website"
           ]
         },
         "enabled": { "type": "boolean" },
         "isActive": { "type": "boolean" },
+        "orderEnabled": { "type": "boolean" },
         "status": { "type": "string", "enum": ["active", "inactive"] },
         "displayOrder": { "type": "number" },
         "turnaround": { "type": "string", "minLength": 1, "maxLength": 60 },
@@ -79,6 +84,9 @@
         "servicePrice": { "type": "number" },
         "discountAmount": { "type": "number" },
         "finalAmount": { "type": "number" },
+        "quantity": { "type": "number" },
+        "startCount": { "type": "number" },
+        "orderLink": { "type": "string", "minLength": 0, "maxLength": 1000 },
         "designSize": { "type": "string", "minLength": 1, "maxLength": 100 },
         "language": { "type": "string", "enum": ["Gujarati", "Hindi", "English"] },
         "designText": { "type": "string", "minLength": 0, "maxLength": 2000 },
@@ -106,6 +114,31 @@
             "Completed",
             "Cancelled"
           ]
+        },
+        "trackingStage": {
+          "type": "string",
+          "enum": [
+            "order_confirmed",
+            "processing_started",
+            "editing_started",
+            "editing_in_progress",
+            "completed",
+            "delivered"
+          ]
+        },
+        "trackingHistory": {
+          "type": "array",
+          "description": "Append-only immutable history of order tracking stages, messages, and ISO timestamps.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "stage": { "type": "string" },
+              "status": { "type": "string" },
+              "title": { "type": "string", "maxLength": 120 },
+              "message": { "type": "string", "maxLength": 500 },
+              "timestamp": { "type": "string", "maxLength": 40 }
+            }
+          }
         },
         "adminNotes": { "type": "string", "minLength": 0, "maxLength": 2000 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -154,9 +187,17 @@
         "servicePrice": { "type": "number" },
         "discountAmount": { "type": "number" },
         "finalAmount": { "type": "number" },
+        "quantity": { "type": "number" },
+        "startCount": { "type": "number" },
+        "orderLink": { "type": "string", "minLength": 0, "maxLength": 1000 },
         "designSize": { "type": "string", "minLength": 1, "maxLength": 100 },
         "language": { "type": "string", "enum": ["Gujarati", "Hindi", "English"] },
         "requirements": { "type": "string", "minLength": 0, "maxLength": 3000 },
+        "referencePhotos": {
+          "type": "array",
+          "description": "Uploaded customer reference photos and videos for this order.",
+          "items": { "type": "string", "maxLength": 1000 }
+        },
         "paymentMethod": { "type": "string", "enum": ["Razorpay", "Scan & Pay QR", "UPI Payment", "COD"] },
         "paymentStatus": {
           "type": "string",
@@ -172,6 +213,31 @@
             "Completed",
             "Cancelled"
           ]
+        },
+        "trackingStage": {
+          "type": "string",
+          "enum": [
+            "order_confirmed",
+            "processing_started",
+            "editing_started",
+            "editing_in_progress",
+            "completed",
+            "delivered"
+          ]
+        },
+        "trackingHistory": {
+          "type": "array",
+          "description": "Append-only immutable history of order tracking stages, messages, and ISO timestamps.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "stage": { "type": "string" },
+              "status": { "type": "string" },
+              "title": { "type": "string", "maxLength": 120 },
+              "message": { "type": "string", "maxLength": 500 },
+              "timestamp": { "type": "string", "maxLength": 40 }
+            }
+          }
         },
         "deliveryStatus": { "type": "string", "minLength": 1, "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -221,12 +287,17 @@
       "properties": {
         "brandName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "logoUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "splashLogoUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
         "ownerName": { "type": "string", "minLength": 0, "maxLength": 80 },
         "ownerEmail": { "type": "string", "minLength": 0, "maxLength": 150 },
         "ownerProfilePhotoUrl": { "type": "string", "minLength": 0, "maxLength": 1000 },
         "mediaBackups": {
           "type": "object",
           "description": "Previous image URLs keyed by media slot for instant Admin restore."
+        },
+        "lockedPhotos": {
+          "type": "object",
+          "description": "Permanent per-photo Lock/Unlock entries keyed by slot/slide/gallery/service/logo/offer ID."
         },
         "whatsappNumber": { "type": "string", "minLength": 8, "maxLength": 20 },
         "whatsappCommunityEnabled": { "type": "boolean" },
@@ -274,8 +345,33 @@
           "type": "object",
           "description": "Admin-managed Logo & Image Editor configuration (enabled, defaultLogoUrl, defaultSizePercent, defaultPosition, preferences)."
         },
+        "servicePackages": {
+          "type": "object",
+          "description": "Per-service Quantity & Package options keyed by serviceId, storing custom titles, INR prices, and discount percentages."
+        },
         "videoEditingSeeded": { "type": "boolean" },
         "defaultPricesSeeded": { "type": "boolean" },
+        "headerOfferButtonEnabled": { "type": "boolean" },
+        "splashScreenSettings": {
+          "type": "object",
+          "description": "Admin-managed Website Opening Splash Screen configuration (enabled, logoUrl, durationSeconds, backgroundColor, backgroundGradient, logoSize, glowEffect, showBrandName, tagline)."
+        },
+        "fontSettings": {
+          "type": "object",
+          "description": "Admin-uploaded custom fonts (.ttf/.otf/.woff/.woff2) stored by URL with default, Gujarati/English, per-role, and per-page assignments."
+        },
+        "aiDesignTheme": {
+          "type": "object",
+          "description": "Approved AI-generated or Admin-customized visual theme tokens applied to the live website when enabled."
+        },
+        "previousAiDesignTheme": {
+          "type": "object",
+          "description": "Backup of the previous visual theme tokens for instant one-click Admin restore."
+        },
+        "iconBackgroundSettings": {
+          "type": "object",
+          "description": "Admin-managed Icon & Background customization (custom icon URLs/sizes/colors for services, categories, subcategories, home icons, and website background image/color/blur/brightness/overlay)."
+        },
         "menuVisibility": {
           "type": "object",
           "description": "Boolean visibility flags for website menu items."

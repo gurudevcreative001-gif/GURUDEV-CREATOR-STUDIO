@@ -17,7 +17,7 @@
   html {
     scroll-behavior: smooth;
     font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'DM Sans', 'Noto Sans Gujarati', 'Noto Sans Devanagari', system-ui, sans-serif;
-    background: linear-gradient(180deg, #c7dcff 0%, #dce8ff 50%, #eef4ff 100%);
+    background: linear-gradient(180deg, #eef4ff 0%, #cedfff 45%, #7ba5ff 100%);
     background-attachment: fixed;
     color: #000000;
     color-scheme: light;
@@ -29,7 +29,7 @@
   }
 
   body {
-    background: linear-gradient(180deg, #c7dcff 0%, #dce8ff 50%, #eef4ff 100%);
+    background: linear-gradient(180deg, #eef4ff 0%, #cedfff 45%, #7ba5ff 100%);
     background-attachment: fixed;
     color: #000000;
     overflow-x: clip;
@@ -166,21 +166,21 @@
   box-shadow: 0 8px 20px rgba(73, 117, 185, 0.38);
 }
 
-/* Green Buttons (#41D181) for WhatsApp & Success Actions */
+/* Original WhatsApp Green (#25D366) for Floating WhatsApp & Success Actions */
 .gd-glow-btn-whatsapp,
 .gd-btn-green {
-  background-color: #41d181;
-  color: #000000;
-  border: 1px solid #2ebb6c;
-  box-shadow: 0 4px 14px rgba(65, 209, 129, 0.32);
+  background-color: #25d366;
+  color: #ffffff;
+  border: 1.5px solid #1ebe5b;
+  box-shadow: 0 6px 20px rgba(37, 211, 102, 0.42);
   transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms ease, box-shadow 160ms ease;
 }
 
 .gd-glow-btn-whatsapp:hover,
 .gd-btn-green:hover {
-  background-color: #34c273;
+  background-color: #1ebe5b;
   transform: translateY(-1px);
-  box-shadow: 0 8px 20px rgba(65, 209, 129, 0.42);
+  box-shadow: 0 8px 24px rgba(37, 211, 102, 0.56);
 }
 
 .gd-glow-btn-whatsapp:active,
@@ -429,6 +429,7 @@
     scroll-behavior: auto;
   }
   .gd-card,
+  .gd-service-select-card,
   .gd-glow-btn-gold,
   .gd-glow-btn-blue,
   .gd-glow-btn-royal,
@@ -449,6 +450,153 @@
   .gd-dot {
     opacity: 0.9;
   }
+  .gd-view-enter,
+  .gd-splash-logo-enter,
+  .gd-splash-glow-pulse,
+  .gd-splash-text-enter {
+    animation: none !important;
+  }
+}
+
+/* Smooth page transition without spinner flashes */
+@keyframes gd-view-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.gd-view-enter {
+  animation: gd-view-enter 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+/* Premium Splash Screen Opening Animations */
+@keyframes gd-splash-logo-enter {
+  0% {
+    opacity: 0;
+    transform: scale(0.9) translate3d(0, 8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes gd-splash-glow-pulse {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes gd-splash-text-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.gd-splash-logo-enter {
+  animation: gd-splash-logo-enter 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: opacity, transform;
+}
+
+.gd-splash-glow-pulse {
+  animation: gd-splash-glow-pulse 2.6s ease-in-out infinite;
+  will-change: opacity, transform;
+}
+
+.gd-splash-text-enter {
+  animation: gd-splash-text-enter 560ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both;
+  will-change: opacity, transform;
+}
+
+/* Redesigned Select Service Card (reference frosted white pill card, soft blue shadow, smooth tap) */
+.gd-service-select-card {
+  background: linear-gradient(180deg, #f8faff 0%, #ffffff 100%);
+  border-radius: 22px;
+  border: 2.5px solid rgba(255, 255, 255, 0.82);
+  box-shadow:
+    0 10px 24px rgba(59, 98, 224, 0.14),
+    0 2px 6px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease;
+}
+
+.gd-service-select-card:hover {
+  border-color: #ffffff;
+  box-shadow:
+    0 14px 32px rgba(59, 98, 224, 0.2),
+    0 4px 10px rgba(15, 23, 42, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.gd-service-select-card-selected {
+  background: #ffffff;
+  border-color: #5b4ce6;
+  box-shadow:
+    0 16px 36px rgba(91, 76, 230, 0.22),
+    0 0 0 4px rgba(255, 255, 255, 0.65);
+}
+
+/* Reference Screenshot Select Quantity Card: crisp white rounded pill-rectangle with soft blue ambient glow */
+.gd-quantity-card {
+  background: linear-gradient(180deg, #ffffff 0%, #f9fbff 100%);
+  border-radius: 22px;
+  border: 1.5px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    0 8px 22px rgba(72, 108, 236, 0.14),
+    0 2px 6px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms ease,
+    background 160ms ease;
+}
+
+.gd-quantity-card:hover {
+  background: #ffffff;
+  border-color: rgba(255, 255, 255, 1);
+  transform: translateY(-1px);
+  box-shadow:
+    0 12px 28px rgba(72, 108, 236, 0.2),
+    0 3px 10px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.gd-quantity-card:active {
+  transform: scale(0.988);
+}
+
+.gd-quantity-card-selected {
+  background: #ffffff;
+  border: 2px solid #5568fe;
+  box-shadow:
+    0 12px 28px rgba(85, 104, 254, 0.24),
+    0 0 0 3px rgba(85, 104, 254, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.gd-quantity-card-selected:hover {
+  border-color: #4338ca;
 }
 
 /* ============================================================================
@@ -491,37 +639,481 @@
   box-shadow: 0 6px 22px rgba(37, 211, 102, 0.65) !important;
 }
 
-.gd-locked-bottom-nav-btn {
-  color: #ffffff !important;
+/* ============================================================================
+ * BOTTOM NAVIGATION BAR (Reference Design: My Orders | + Create Order | Menu)
+ * ============================================================================ */
+.gd-bottom-nav-bar {
+  background: #ffffff;
+  border-top: 1px solid rgba(226, 232, 240, 0.85);
+  box-shadow: 0 -4px 20px rgba(15, 23, 42, 0.07);
 }
 
-.gd-locked-bottom-nav-btn svg,
-.gd-locked-bottom-nav-btn span {
-  color: #ffffff !important;
-  filter: none;
+.gd-bottom-nav-side-btn {
+  color: #4b5563;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 180ms ease,
+    background-color 180ms ease;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.gd-locked-bottom-nav-btn[aria-current="page"],
-.gd-locked-bottom-nav-btn[aria-expanded="true"] {
-  background-color: rgba(255, 255, 255, 0.18) !important;
-  border: 1px solid rgba(255, 255, 255, 0.65) !important;
-  color: #ffffff !important;
+.gd-bottom-nav-side-btn:hover {
+  color: #1f2937;
+  background-color: rgba(15, 23, 42, 0.04);
 }
 
-.gd-locked-bottom-nav-cta {
-  background: linear-gradient(135deg, #2563eb 0%, #3b82f6 55%, #1d4ed8 100%) !important;
-  color: #ffffff !important;
-  border: 2px solid #93c5fd !important;
-  box-shadow: 0 6px 22px rgba(37, 99, 235, 0.48) !important;
+.gd-bottom-nav-side-btn:active {
+  transform: scale(0.93);
 }
 
-.gd-locked-bottom-nav-cta:hover {
-  filter: brightness(1.08);
-  box-shadow: 0 8px 26px rgba(59, 130, 246, 0.62) !important;
+.gd-bottom-nav-side-btn[aria-current="page"],
+.gd-bottom-nav-side-btn[aria-expanded="true"] {
+  color: #2563eb;
 }
 
-.gd-locked-bottom-nav-cta svg,
-.gd-locked-bottom-nav-cta span {
-  color: #ffffff !important;
+.gd-bottom-nav-create-pill {
+  background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
+  color: #ffffff;
+  box-shadow:
+    0 8px 20px rgba(37, 99, 235, 0.34),
+    0 2px 6px rgba(37, 99, 235, 0.22);
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 200ms ease,
+    filter 180ms ease;
+  -webkit-tap-highlight-color: transparent;
 }
 
+.gd-bottom-nav-create-pill:hover {
+  filter: brightness(1.05);
+  box-shadow:
+    0 10px 24px rgba(37, 99, 235, 0.42),
+    0 3px 8px rgba(37, 99, 235, 0.26);
+}
+
+.gd-bottom-nav-create-pill:active {
+  transform: scale(0.95);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gd-bottom-nav-side-btn,
+  .gd-bottom-nav-create-pill {
+    transition: none;
+  }
+  .gd-bottom-nav-side-btn:active,
+  .gd-bottom-nav-create-pill:active {
+    transform: none;
+  }
+}
+
+/* ============================================================================
+ * ORDER CONFIRMATION ANIMATED SUCCESS CHECKMARK
+ * ============================================================================ */
+@keyframes gdSuccessCirclePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.45);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  78% {
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes gdSuccessRingPulse {
+  0% {
+    opacity: 0.7;
+    transform: scale(0.85);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.45);
+  }
+}
+
+@keyframes gdSuccessCheckStroke {
+  0% {
+    stroke-dashoffset: 48;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+.gd-success-circle-pop {
+  animation: gdSuccessCirclePop 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.gd-success-ring-pulse {
+  animation: gdSuccessRingPulse 950ms cubic-bezier(0.16, 1, 0.3, 1) 180ms forwards;
+}
+
+.gd-success-check-stroke {
+  stroke-dasharray: 48;
+  stroke-dashoffset: 48;
+  animation: gdSuccessCheckStroke 420ms cubic-bezier(0.65, 0, 0.35, 1) 240ms forwards;
+}
+
+/* ============================================================================
+ * CINEMATIC IMAGE REVEAL EFFECTS (Mask / Clip-Path + Fade + Subtle Zoom)
+ * Triggered when media enters the viewport via IntersectionObserver.
+ * Only animates compositor-friendly clip-path, opacity, and transform.
+ * ============================================================================ */
+.gd-image-reveal {
+  position: relative;
+  overflow: hidden;
+  will-change: clip-path, opacity;
+  transition:
+    clip-path var(--gd-reveal-duration, 780ms) cubic-bezier(0.22, 1, 0.36, 1) var(--gd-reveal-delay, 0ms),
+    opacity calc(var(--gd-reveal-duration, 780ms) * 0.85) ease var(--gd-reveal-delay, 0ms);
+}
+
+.gd-image-reveal-inner {
+  width: 100%;
+  height: 100%;
+  transform: scale(1.08);
+  transform-origin: center center;
+  will-change: transform;
+  transition: transform var(--gd-reveal-duration, 780ms) cubic-bezier(0.22, 1, 0.36, 1) var(--gd-reveal-delay, 0ms);
+}
+
+.gd-image-reveal--curtain {
+  clip-path: inset(16% 0 0 0);
+  opacity: 0.08;
+}
+
+.gd-image-reveal--wipe {
+  clip-path: inset(0 100% 0 0);
+  opacity: 0.25;
+}
+
+.gd-image-reveal--iris {
+  clip-path: inset(8% 8% 8% 8% round 22px);
+  opacity: 0.14;
+}
+
+.gd-image-reveal--fade {
+  clip-path: inset(0 0 0 0);
+  opacity: 0;
+}
+
+.gd-image-reveal--fade .gd-image-reveal-inner {
+  transform: scale(1.04);
+}
+
+.gd-image-reveal--visible {
+  clip-path: inset(0 0 0 0);
+  opacity: 1;
+}
+
+.gd-image-reveal--visible .gd-image-reveal-inner {
+  transform: scale(1);
+}
+
+.gd-image-reveal-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.26) 48%,
+    rgba(232, 200, 128, 0.16) 54%,
+    transparent 76%
+  );
+  transform: translate3d(-120%, 0, 0);
+  opacity: 0;
+  transition:
+    transform 720ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 320ms ease;
+  z-index: 2;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .gd-image-reveal--visible.gd-image-reveal-hover:hover .gd-image-reveal-inner,
+  .group:hover .gd-image-reveal--visible.gd-image-reveal-hover .gd-image-reveal-inner {
+    transform: scale(1.045);
+    transition-duration: 540ms;
+    transition-delay: 0ms;
+  }
+
+  .gd-image-reveal--visible.gd-image-reveal-hover:hover .gd-image-reveal-sheen,
+  .group:hover .gd-image-reveal--visible.gd-image-reveal-hover .gd-image-reveal-sheen {
+    opacity: 1;
+    transform: translate3d(120%, 0, 0);
+  }
+}
+
+/* ============================================================================
+ * TEXT KNOCKOUT TYPOGRAPHY (Image / Video Masking Inside Bold Display Type)
+ * ============================================================================ */
+@keyframes gd-knockout-drift {
+  0% {
+    background-position: 14% 30%;
+  }
+  50% {
+    background-position: 76% 58%;
+  }
+  100% {
+    background-position: 36% 68%;
+  }
+}
+
+.gd-knockout-text {
+  color: #121b30;
+  padding-block: 0.03em 0.08em;
+  background-size: 160% 180%;
+  background-position: 24% 46%;
+  background-repeat: no-repeat;
+  text-wrap: balance;
+}
+
+@supports (-webkit-background-clip: text) or (background-clip: text) {
+  .gd-knockout-text {
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    -webkit-background-clip: text;
+    background-clip: text;
+    filter: saturate(1.18) contrast(1.08) drop-shadow(0 1px 0 rgba(13, 21, 38, 0.22));
+  }
+}
+
+.gd-knockout-text--drift {
+  animation: gd-knockout-drift 18s ease-in-out infinite alternate;
+  will-change: background-position;
+}
+
+.gd-knockout-reveal {
+  clip-path: inset(0 0 100% 0);
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+}
+
+.gd-knockout-reveal--visible {
+  clip-path: inset(0 0 0 0);
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    clip-path 820ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 620ms ease,
+    transform 780ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gd-image-reveal,
+  .gd-image-reveal-inner,
+  .gd-image-reveal-sheen,
+  .gd-knockout-text,
+  .gd-knockout-text--drift,
+  .gd-knockout-reveal,
+  .gd-knockout-reveal--visible {
+    animation: none !important;
+    transition: none !important;
+    clip-path: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .gd-image-reveal-sheen {
+    display: none !important;
+  }
+}
+
+/* Official Sign in with Google button styling */
+.gsi-material-button {
+  -moz-user-select: none;
+  -webkit-user-select: none;
+  -ms-user-select: none;
+  background-color: #ffffff;
+  background-image: none;
+  border: 1px solid #747775;
+  border-radius: 9999px;
+  box-sizing: border-box;
+  color: #1f1f1f;
+  cursor: pointer;
+  font-family: 'DM Sans', Roboto, arial, sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  height: 44px;
+  letter-spacing: 0.25px;
+  outline: none;
+  overflow: hidden;
+  padding: 0 20px;
+  position: relative;
+  text-align: center;
+  transition: background-color 0.218s, border-color 0.218s, box-shadow 0.218s;
+  vertical-align: middle;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gsi-material-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.gsi-material-button:not(:disabled):hover {
+  box-shadow: 0 2px 6px rgba(60, 64, 67, 0.25), 0 1px 2px rgba(60, 64, 67, 0.15);
+  border-color: #4975b9;
+}
+
+.gsi-material-button-content-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  position: relative;
+  z-index: 1;
+}
+
+.gsi-material-button-icon {
+  height: 20px;
+  width: 20px;
+  min-width: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ============================================================================
+ * ADMIN-APPROVED AI DESIGN THEME OVERRIDES
+ * Activated strictly when settings.aiDesignTheme.enabled === true.
+ * Default Gurudev design stays 100% untouched whenever inactive.
+ * ============================================================================ */
+[data-ai-theme="active"] {
+  font-family: var(--ai-font-body) !important;
+  color: var(--ai-body-color);
+  background: linear-gradient(
+    180deg,
+    var(--ai-canvas-start) 0%,
+    var(--ai-canvas-mid) 48%,
+    var(--ai-canvas-end) 100%
+  ) !important;
+}
+
+[data-ai-theme="active"] .font-display,
+[data-ai-theme="active"] h1,
+[data-ai-theme="active"] h2,
+[data-ai-theme="active"] h3 {
+  font-family: var(--ai-font-display);
+}
+
+[data-ai-theme="active"] .gd-locked-top-header {
+  background: linear-gradient(
+    90deg,
+    var(--ai-header-start) 0%,
+    var(--ai-header-end) 100%
+  ) !important;
+  color: var(--ai-header-text) !important;
+}
+
+[data-ai-theme="active"] .gd-card,
+[data-ai-theme="active"] .gd-service-select-card,
+[data-ai-theme="active"] .gd-quantity-card {
+  background: var(--ai-card-bg) !important;
+  border-color: var(--ai-card-border) !important;
+  border-radius: var(--ai-card-radius) !important;
+  box-shadow: var(--ai-card-shadow) !important;
+}
+
+[data-ai-theme="active"] .gd-service-select-card-selected,
+[data-ai-theme="active"] .gd-quantity-card-selected {
+  border-color: var(--ai-card-border-strong) !important;
+  box-shadow:
+    var(--ai-card-shadow),
+    0 0 0 3px var(--ai-card-border) !important;
+}
+
+[data-ai-theme="active"] .gd-glow-btn-royal,
+[data-ai-theme="active"] .gd-glow-btn-gold {
+  background-color: var(--ai-btn-bg) !important;
+  color: var(--ai-btn-text) !important;
+  border-radius: var(--ai-btn-radius) !important;
+}
+
+[data-ai-theme="active"] .gd-ai-heading {
+  color: var(--ai-heading-color) !important;
+  font-size: var(--ai-heading-size) !important;
+  font-family: var(--ai-font-display) !important;
+}
+
+[data-ai-theme="active"] .gd-ai-card-title {
+  color: var(--ai-body-color) !important;
+  font-size: var(--ai-card-title-size) !important;
+}
+
+[data-ai-theme="active"] .gd-ai-price {
+  color: var(--ai-price-color) !important;
+  font-size: var(--ai-price-size) !important;
+}
+
+[data-ai-theme="active"] .gd-ai-badge {
+  background-color: var(--ai-badge-bg) !important;
+  color: var(--ai-badge-text) !important;
+}
+
+[data-ai-theme="active"] .gd-ai-quantity-list {
+  gap: var(--ai-card-gap) !important;
+}
+
+[data-ai-theme="active"] .gd-ai-quantity-card {
+  padding: var(--ai-card-padding) !important;
+}
+
+[data-ai-theme="active"] .gd-ai-btn-primary {
+  background: var(--ai-btn-bg) !important;
+  color: var(--ai-btn-text) !important;
+  border-radius: var(--ai-btn-radius) !important;
+}
+
+/* ============================================================================
+ * ADMIN-UPLOADED CUSTOM FONTS (Gujarati + English, Per-Page & Per-Role)
+ * Activated strictly when at least one enabled custom font is assigned.
+ * Default Gurudev typography & layout remain 100% untouched otherwise.
+ * ============================================================================ */
+[data-gd-fonts="active"] {
+  font-family: var(--gd-cf-body, inherit);
+}
+
+[data-gd-fonts="active"] h1,
+[data-gd-fonts="active"] h2,
+[data-gd-fonts="active"] h3,
+[data-gd-fonts="active"] h4,
+[data-gd-fonts="active"] .font-display,
+[data-gd-fonts="active"] .gd-font-role-heading {
+  font-family: var(--gd-cf-heading, var(--gd-cf-body, inherit));
+}
+
+[data-gd-fonts="active"] .gd-font-role-service-name,
+[data-gd-fonts="active"] .gd-ai-card-title {
+  font-family: var(--gd-cf-service-name, var(--gd-cf-body, inherit));
+}
+
+[data-gd-fonts="active"] p,
+[data-gd-fonts="active"] .gd-font-role-description {
+  font-family: var(--gd-cf-description, var(--gd-cf-body, inherit));
+}
+
+[data-gd-fonts="active"] button,
+[data-gd-fonts="active"] .gd-font-role-button,
+[data-gd-fonts="active"] .gd-ai-btn-primary,
+[data-gd-fonts="active"] .gd-glow-btn-royal,
+[data-gd-fonts="active"] .gd-glow-btn-gold,
+[data-gd-fonts="active"] .gd-glow-btn-blue {
+  font-family: var(--gd-cf-button, var(--gd-cf-body, inherit));
+}
+
+[data-gd-fonts="active"] .gd-font-role-price,
+[data-gd-fonts="active"] .gd-ai-price {
+  font-family: var(--gd-cf-price, var(--gd-cf-body, inherit));
+}

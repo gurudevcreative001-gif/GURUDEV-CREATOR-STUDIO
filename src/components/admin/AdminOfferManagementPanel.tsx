@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   Camera,
@@ -16,10 +16,20 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { deletePromoOffer, upsertPromoOffer } from '../../services/firebaseService';
-import type { OfferStatus, PromotionalOffer } from '../../types/design';
+import {
+  deletePromoOffer,
+  updateSiteSettings,
+  upsertPromoOffer,
+} from '../../services/firebaseService';
+import type { OfferStatus, PhotoLockMap, PromotionalOffer, SiteSettings } from '../../types/design';
 import { getTodayIST } from '../../utils/discountOfferUtils';
 import { formatFirestoreUiError } from '../../utils/firestoreUiError';
+import {
+  formatPhotoLockedWarning,
+  isPhotoLocked,
+  normalizeLockedPhotosMap,
+  offerBannerLockKey,
+} from '../../utils/photoLockUtils';
 import {
   deleteAdminWebsitePhoto,
   uploadAdminWebsitePhoto,
@@ -36,9 +46,16 @@ import {
 import { BouncingDots } from '../Loaders';
 import { SafeImage } from '../SafeImage';
 import { AdminDeleteConfirmModal } from './AdminDeleteConfirmModal';
+import {
+  LOCKED_CARD_CLASS,
+  PhotoLockBadge,
+  PhotoLockToggleButton,
+} from './PhotoLockControls';
 
 interface AdminOfferManagementPanelProps {
   offers: PromotionalOffer[];
+  settings?: SiteSettings;
+  onLockedPhotosUpdated?: (nextLocks: PhotoLockMap) => void;
 }
 
 interface OfferDraft {
@@ -93,9 +110,20 @@ const STATUS_BADGE_CONFIG: Record<
 
 export const AdminOfferManagementPanel: React.FC<AdminOfferManagementPanelProps> = ({
   offers,
+  settings,
+  onLockedPhotosUpdated,
 }) => {
   const formRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [localLockedPhotos, setLocalLockedPhotos] = useState<PhotoLockMap>(() =>
+    normalizeLockedPhotosMap(settings?.lockedPhotos)
+  );
+
+  useEffect(() => {
+    setLocalLockedPhotos(normalizeLockedPhotosMap(settings?.lockedPhotos));
+  }, [settings?.lockedPhotos]);
+
+  const lockedPhotos = localLockedPhotos;
 
   const sortedOffers = useMemo(() => sortPromoOffersNewestFirst(offers), [offers]);
   const todayStr = getTodayIST();
@@ -119,6 +147,7 @@ export const AdminOfferManagementPanel: React.FC<AdminOfferManagementPanelProps>
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [togglingHeaderOffer, setTogglingHeaderOffer] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
 
@@ -129,6 +158,34 @@ export const AdminOfferManagementPanel: React.FC<AdminOfferManagementPanelProps>
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+
+  const headerOfferButtonEnabled = settings?.headerOfferButtonEnabled !== false;
+
+  const handleToggleHeaderOfferButton = async () => {
+    if (!settings || togglingHeaderOffer) return;
+    setTogglingHeaderOffer(true);
+    setFeedback(null);
+    const nextEnabled = !headerOfferButtonEnabled;
+    try {
+      await updateSiteSettings({
+        ...settings,
+        headerOfferButtonEnabled: nextEnabled,
+      });
+      setFeedback({
+        type: 'success',
+        message: nextEnabled
+          ? 'Website Header "Offer" button is now VISIBLE to all customers.'
+          : 'Website Header "Offer" button is now HIDDEN on the customer website.',
+      });
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        message: formatFirestoreUiError(error, 'Could not update header Offer button setting.'),
+      });
+    } finally {
+      setTogglingHeaderOffer(false);
+    }
+  };
 
   const handleStartAddNew = () => {
     setEditingId(null);
@@ -158,9 +215,21 @@ export const AdminOfferManagementPanel: React.FC<AdminOfferManagementPanelProps>
     formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const editingBannerLockKey = editingId ? offerBannerLockKey(editingId) : '';
+  const isEditingBannerLocked = Boolean(
+    editingBannerLockKey && isPhotoLocked(lockedPhotos, editingBannerLockKey)
+  );
+
   const handleBannerFileChange = async (files: FileList | null) => {
     const file = files?.[0];
     if (!file) return;
+    if (isEditingBannerLocked) {
+      setFeedback({
+        type: 'error',
+        message: formatPhotoLockedWarning('Offer banner'),
+      });
+      return;
+    }
     const err = validateImageFileForUpload(file);
     if (err) {
       setFeedback({ type: 'error', message: err });
@@ -204,6 +273,13 @@ export const AdminOfferManagementPanel: React.FC<AdminOfferManagementPanelProps>
   };
 
   const handleRemoveBannerUrl = async () => {
+    if (isEditingBannerLocked) {
+      setFeedback({
+        type: 'error',
+        message: formatPhotoLockedWarning('Offer banner'),
+      });
+      return;
+    }
     const prevUrl = draft.bannerUrl;
     setDraft((prev) => ({ ...prev, bannerUrl: '' }));
     if (
@@ -307,6 +383,17 @@ export const AdminOfferManagementPanel: React.FC<AdminOfferManagementPanelProps>
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget || deleting) return;
+    if (
+      deleteTarget.bannerUrl &&
+      isPhotoLocked(lockedPhotos, offerBannerLockKey(deleteTarget.id))
+    ) {
+      setDeleteTarget(null);
+      setFeedback({
+        type: 'error',
+        message: formatPhotoLockedWarning(`"${deleteTarget.title}" banner`),
+      });
+      return;
+    }
     setDeleting(true);
     setFeedback(null);
     try {
@@ -370,6 +457,51 @@ export const AdminOfferManagementPanel: React.FC<AdminOfferManagementPanelProps>
           <span>Add New Offer</span>
         </button>
       </div>
+
+      {/* Header Offer Button Dynamic Toggle */}
+      {settings && (
+        <div className="gd-card rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-[#4975B9]/30">
+          <div className="space-y-0.5 min-w-0">
+            <h4 className="font-display font-extrabold text-sm sm:text-base text-[#121B30] flex items-center gap-2">
+              {headerOfferButtonEnabled ? (
+                <Eye className="w-4 h-4 text-[#16A34A]" aria-hidden="true" />
+              ) : (
+                <EyeOff className="w-4 h-4 text-slate-500" aria-hidden="true" />
+              )}
+              <span>Website Header &ldquo;Offer&rdquo; Button</span>
+            </h4>
+            <p className="text-xs text-[#000000]/75">
+              Turn ON or OFF the top-right Offer button shown in the Dark Navy header across the website.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            data-testid="admin-header-offer-toggle"
+            disabled={togglingHeaderOffer}
+            onClick={() => void handleToggleHeaderOfferButton()}
+            className={`h-10 px-4 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shrink-0 transition-all border ${
+              headerOfferButtonEnabled
+                ? 'bg-[#25D366] hover:bg-[#1ebe5b] text-white border-[#1ebe5b] shadow-sm'
+                : 'bg-slate-200 hover:bg-slate-300 text-[#121B30] border-slate-300'
+            }`}
+          >
+            {togglingHeaderOffer ? (
+              <BouncingDots size="xs" variant={headerOfferButtonEnabled ? 'white' : 'blue'} />
+            ) : headerOfferButtonEnabled ? (
+              <>
+                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                <span>Header Offer Button: ON</span>
+              </>
+            ) : (
+              <>
+                <EyeOff className="w-4 h-4" aria-hidden="true" />
+                <span>Header Offer Button: OFF</span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
 
       {/* Live Status Summary Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -594,22 +726,62 @@ export const AdminOfferManagementPanel: React.FC<AdminOfferManagementPanelProps>
           </div>
 
           {/* 6. Offer Banner Upload */}
-          <div className="rounded-2xl bg-[#ACC0ED]/15 border border-[#ACC0ED] p-4 space-y-3">
+          <div
+            className={`rounded-2xl border p-4 space-y-3 transition-colors ${
+              isEditingBannerLocked
+                ? LOCKED_CARD_CLASS
+                : 'bg-[#ACC0ED]/15 border-[#ACC0ED]'
+            }`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-[#121B30] flex items-center gap-1.5">
-                <ImagePlus className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
-                <span>Offer Banner Upload (Optional)</span>
-              </span>
-              {draft.bannerUrl && (
-                <button
-                  type="button"
-                  onClick={() => void handleRemoveBannerUrl()}
-                  className="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Remove Banner</span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-[#121B30] flex items-center gap-1.5">
+                  <ImagePlus className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
+                  <span>Offer Banner Upload (Optional)</span>
+                </span>
+                {editingId && draft.bannerUrl && (
+                  <PhotoLockBadge locked={isEditingBannerLocked} />
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {editingId && draft.bannerUrl && (
+                  <PhotoLockToggleButton
+                    lockKey={editingBannerLockKey}
+                    url={draft.bannerUrl}
+                    locked={isEditingBannerLocked}
+                    label="Offer banner"
+                    compact
+                    onError={(text) => setFeedback({ type: 'error', message: text })}
+                    onChanged={(nextLocks, isNowLocked) => {
+                      const normalized = normalizeLockedPhotosMap(nextLocks);
+                      setLocalLockedPhotos(normalized);
+                      onLockedPhotosUpdated?.(normalized);
+                      setFeedback({
+                        type: 'success',
+                        message: isNowLocked
+                          ? 'Offer banner locked permanently.'
+                          : 'Offer banner unlocked.',
+                      });
+                    }}
+                  />
+                )}
+                {draft.bannerUrl && (
+                  <button
+                    type="button"
+                    disabled={isEditingBannerLocked}
+                    title={
+                      isEditingBannerLocked
+                        ? 'Unlock banner before removing'
+                        : undefined
+                    }
+                    onClick={() => void handleRemoveBannerUrl()}
+                    className="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Remove Banner</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {draft.bannerUrl && (
@@ -620,6 +792,11 @@ export const AdminOfferManagementPanel: React.FC<AdminOfferManagementPanelProps>
                   className="w-full h-full object-cover"
                   fallbackLabel={draft.title || 'Offer Banner'}
                 />
+                {isEditingBannerLocked && (
+                  <div className="absolute top-2 right-2">
+                    <PhotoLockBadge locked />
+                  </div>
+                )}
               </div>
             )}
 
@@ -645,7 +822,7 @@ export const AdminOfferManagementPanel: React.FC<AdminOfferManagementPanelProps>
                 ref={fileInputRef}
                 type="file"
                 accept="image/*"
-                disabled={uploadingBanner}
+                disabled={uploadingBanner || isEditingBannerLocked}
                 onChange={(e) => {
                   void handleBannerFileChange(e.target.files);
                   e.target.value = '';
@@ -655,9 +832,14 @@ export const AdminOfferManagementPanel: React.FC<AdminOfferManagementPanelProps>
               <button
                 type="button"
                 data-testid="offer-upload-banner-btn"
-                disabled={uploadingBanner}
+                disabled={uploadingBanner || isEditingBannerLocked}
+                title={
+                  isEditingBannerLocked
+                    ? 'Unlock banner before replacing'
+                    : undefined
+                }
                 onClick={() => fileInputRef.current?.click()}
-                className="gd-glow-btn-blue h-10 px-4 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shrink-0 disabled:opacity-60"
+                className="gd-glow-btn-blue h-10 px-4 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 {draft.bannerUrl ? (
                   <>
@@ -674,11 +856,12 @@ export const AdminOfferManagementPanel: React.FC<AdminOfferManagementPanelProps>
 
               <input
                 type="url"
+                disabled={isEditingBannerLocked}
                 value={draft.bannerUrl}
                 onChange={(e) => setDraft((p) => ({ ...p, bannerUrl: e.target.value }))}
                 placeholder="Or paste offer banner image URL (https://...)"
                 aria-label="Offer banner URL"
-                className="flex-1 h-10 px-3.5 rounded-xl bg-white border border-[#ACC0ED] text-xs text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                className="flex-1 h-10 px-3.5 rounded-xl bg-white border border-[#ACC0ED] text-xs text-[#000000] focus:outline-none focus:border-[#4975B9] disabled:opacity-60 disabled:bg-amber-50/50"
               />
             </div>
           </div>
@@ -742,12 +925,18 @@ export const AdminOfferManagementPanel: React.FC<AdminOfferManagementPanelProps>
               const status = getPromoOfferScheduleStatus(offer, todayStr);
               const badge = STATUS_BADGE_CONFIG[status];
               const discountText = formatPromoDiscountBadge(offer);
+              const bannerLockKey = offerBannerLockKey(offer.id);
+              const bannerLocked = Boolean(
+                offer.bannerUrl && isPhotoLocked(lockedPhotos, bannerLockKey)
+              );
 
               return (
                 <div
                   key={offer.id}
                   data-testid={`admin-offer-card-${offer.id}`}
-                  className="gd-card rounded-2xl overflow-hidden flex flex-col justify-between"
+                  className={`rounded-2xl overflow-hidden flex flex-col justify-between transition-colors ${
+                    bannerLocked ? `border ${LOCKED_CARD_CLASS}` : 'gd-card'
+                  }`}
                 >
                   <div>
                     {offer.bannerUrl && (
@@ -758,6 +947,9 @@ export const AdminOfferManagementPanel: React.FC<AdminOfferManagementPanelProps>
                           className="w-full h-full object-cover"
                           fallbackLabel={offer.title}
                         />
+                        <div className="absolute top-2 right-2">
+                          <PhotoLockBadge locked={bannerLocked} />
+                        </div>
                       </div>
                     )}
 
@@ -801,31 +993,55 @@ export const AdminOfferManagementPanel: React.FC<AdminOfferManagementPanelProps>
                     </div>
                   </div>
 
-                  {/* Card Action Bar: Active/Inactive Toggle, Edit, Delete */}
-                  <div className="px-4 py-3 bg-[#ACC0ED]/15 border-t border-[#ACC0ED]/60 flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      disabled={togglingId === offer.id}
-                      data-testid={`offer-toggle-btn-${offer.id}`}
-                      onClick={() => void handleToggleEnabled(offer)}
-                      className={`h-9 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer border transition-colors ${
-                        offer.enabled !== false
-                          ? 'bg-[#41D181]/25 border-[#2EBB6C] text-[#000000] hover:bg-[#41D181]/40'
-                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
-                      }`}
-                    >
-                      {offer.enabled !== false ? (
-                        <>
-                          <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Active</span>
-                        </>
-                      ) : (
-                        <>
-                          <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Inactive</span>
-                        </>
+                  {/* Card Action Bar: Active/Inactive Toggle, Banner Lock, Edit, Delete */}
+                  <div className="px-4 py-3 bg-[#ACC0ED]/15 border-t border-[#ACC0ED]/60 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={togglingId === offer.id}
+                        data-testid={`offer-toggle-btn-${offer.id}`}
+                        onClick={() => void handleToggleEnabled(offer)}
+                        className={`h-9 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer border transition-colors ${
+                          offer.enabled !== false
+                            ? 'bg-[#41D181]/25 border-[#2EBB6C] text-[#000000] hover:bg-[#41D181]/40'
+                            : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {offer.enabled !== false ? (
+                          <>
+                            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Active</span>
+                          </>
+                        ) : (
+                          <>
+                            <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Inactive</span>
+                          </>
+                        )}
+                      </button>
+
+                      {offer.bannerUrl && (
+                        <PhotoLockToggleButton
+                          lockKey={bannerLockKey}
+                          url={offer.bannerUrl}
+                          locked={bannerLocked}
+                          label={`"${offer.title}" banner`}
+                          compact
+                          onError={(text) => setFeedback({ type: 'error', message: text })}
+                          onChanged={(nextLocks, isNowLocked) => {
+                            const normalized = normalizeLockedPhotosMap(nextLocks);
+                            setLocalLockedPhotos(normalized);
+                            onLockedPhotosUpdated?.(normalized);
+                            setFeedback({
+                              type: 'success',
+                              message: isNowLocked
+                                ? `"${offer.title}" banner locked permanently.`
+                                : `"${offer.title}" banner unlocked.`,
+                            });
+                          }}
+                        />
                       )}
-                    </button>
+                    </div>
 
                     <div className="flex items-center gap-2">
                       <button
@@ -841,8 +1057,23 @@ export const AdminOfferManagementPanel: React.FC<AdminOfferManagementPanelProps>
                       <button
                         type="button"
                         data-testid={`offer-delete-btn-${offer.id}`}
-                        onClick={() => setDeleteTarget(offer)}
-                        className="h-9 px-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-600 hover:text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                        disabled={bannerLocked}
+                        title={
+                          bannerLocked
+                            ? 'Unlock offer banner before deleting'
+                            : undefined
+                        }
+                        onClick={() => {
+                          if (bannerLocked) {
+                            setFeedback({
+                              type: 'error',
+                              message: formatPhotoLockedWarning(`"${offer.title}" banner`),
+                            });
+                            return;
+                          }
+                          setDeleteTarget(offer);
+                        }}
+                        className="h-9 px-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-600 hover:text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Delete</span>

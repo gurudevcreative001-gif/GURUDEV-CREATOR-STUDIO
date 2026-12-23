@@ -13,6 +13,7 @@ import {
 import type { SiteSettings } from '../types/design';
 import { buildWhatsAppUrl } from '../utils/orderUtils';
 import { resolveAssetUrlWithFallback } from '../utils/assetUrl';
+import { SafeImage } from './SafeImage';
 
 interface InfoPageProps {
   page: 'payment-info' | 'terms' | 'privacy' | 'refund' | 'shipping';
@@ -33,7 +34,7 @@ export const InfoAndPolicyPages: React.FC<InfoPageProps> = ({
 
   const resolvedQrUrl = resolveAssetUrlWithFallback(
     settings.paymentQrUrl,
-    '/assets/aistudio/IMG_20261124_164417_229847fc.jpg'
+    '/assets/aistudio/GURUDEV_CREATOR_STUDIO_qr_code_b55caa3a.png'
   );
 
   if (page === 'payment-info') {
@@ -84,15 +85,17 @@ export const InfoAndPolicyPages: React.FC<InfoPageProps> = ({
                 </span>
                 . Enter your 12-digit UTR/Reference number on checkout; our studio verifies manual UPI transfers within minutes.
               </p>
-              {resolvedQrUrl && (
-                <div className="pt-1 flex justify-center sm:justify-start">
-                  <img
+              <div className="pt-1 flex justify-center sm:justify-start">
+                <div className="w-32 h-32 rounded-xl bg-white p-1.5 border border-[#ACC0ED] shadow-xs overflow-hidden">
+                  <SafeImage
                     src={resolvedQrUrl}
+                    fallbackSrc="/assets/aistudio/GURUDEV_CREATOR_STUDIO_qr_code_b55caa3a.png"
                     alt="Official Studio Payment QR"
-                    className="w-32 h-32 rounded-xl bg-white p-1.5 object-contain border border-[#ACC0ED] shadow-xs"
+                    fallbackLabel="Studio QR"
+                    className="w-full h-full object-contain rounded-lg"
                   />
                 </div>
-              )}
+              </div>
             </div>
 
             {settings.codEnabled !== false && (

@@ -90,6 +90,35 @@ service cloud.firestore {
       ];
     }
 
+    function isValidTrackingStage(stage) {
+      return stage in [
+        'order_confirmed',
+        'processing_started',
+        'editing_started',
+        'editing_in_progress',
+        'completed',
+        'delivered'
+      ];
+    }
+
+    function isValidTrackingHistoryEntry(entry) {
+      return entry is map &&
+        entry.keys().hasAll(['stage', 'status', 'title', 'message', 'timestamp']) &&
+        entry.keys().hasOnly(['stage', 'status', 'title', 'message', 'timestamp']) &&
+        entry.stage is string && isValidTrackingStage(entry.stage) &&
+        entry.status is string && isValidOrderStatus(entry.status) &&
+        entry.title is string && entry.title.size() >= 1 && entry.title.size() <= 120 &&
+        entry.message is string && entry.message.size() <= 500 &&
+        entry.timestamp is string && entry.timestamp.size() >= 8 && entry.timestamp.size() <= 40;
+    }
+
+    function isValidTrackingHistoryList(history) {
+      return history is list &&
+        history.size() <= 50 &&
+        (history.size() == 0 || isValidTrackingHistoryEntry(history[0])) &&
+        (history.size() <= 1 || isValidTrackingHistoryEntry(history[history.size() - 1]));
+    }
+
     function isValidPaymentStatus(pStatus) {
       return pStatus in [
         'PAYMENT VERIFICATION PENDING',
@@ -107,8 +136,8 @@ service cloud.firestore {
       ]) && data.keys().hasOnly([
         'id', 'serviceId', 'name', 'serviceName', 'categoryId', 'category', 'iconKey',
         'price', 'originalPrice', 'discountedPrice', 'description',
-        'imageUrl', 'photos', 'enabled', 'isActive', 'status', 'displayOrder', 'turnaround', 'deliverables', 'features', 'createdAt', 'updatedAt',
-        'discountType', 'discountValue', 'customOfferPrice', 'offerEnabled', 'offerStartDate', 'offerEndDate'
+        'imageUrl', 'photos', 'enabled', 'isActive', 'orderEnabled', 'status', 'displayOrder', 'turnaround', 'deliverables', 'features', 'createdAt', 'updatedAt',
+        'discountType', 'discountValue', 'customOfferPrice', 'offerEnabled', 'offerStartDate', 'offerEndDate', 'specialOfferBadge'
       ]) &&
       isValidId(data.id) &&
       (!('serviceId' in data.keys()) || isValidId(data.serviceId)) &&
@@ -118,7 +147,8 @@ service cloud.firestore {
       data.category is string && isValidServiceCategory(data.category) &&
       (!('iconKey' in data.keys()) || data.iconKey in [
         'video', 'reels', 'shorts', 'vlog', 'status', 'birthday', 'anniversary',
-        'wedding', 'instagram', 'facebook', 'youtube', 'whatsapp', 'design'
+        'wedding', 'instagram', 'facebook', 'youtube', 'whatsapp', 'design',
+        'marketing', 'branding', 'website'
       ]) &&
       data.price is number && data.price >= 0 && data.price <= 1000000 &&
       (!('originalPrice' in data.keys()) || (data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 1000000)) &&
@@ -129,6 +159,7 @@ service cloud.firestore {
       (!('offerEnabled' in data.keys()) || data.offerEnabled is bool) &&
       (!('offerStartDate' in data.keys()) || (data.offerStartDate is string && (data.offerStartDate == '' || data.offerStartDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))) &&
       (!('offerEndDate' in data.keys()) || (data.offerEndDate is string && (data.offerEndDate == '' || data.offerEndDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))) &&
+      (!('specialOfferBadge' in data.keys()) || (data.specialOfferBadge is string && data.specialOfferBadge.size() <= 60)) &&
       data.description is string && data.description.size() >= 1 && data.description.size() <= 2000 &&
       data.imageUrl is string && data.imageUrl.size() <= 1000 &&
       (!('photos' in data.keys()) || (
@@ -138,6 +169,7 @@ service cloud.firestore {
       )) &&
       data.enabled is bool &&
       (!('isActive' in data.keys()) || data.isActive is bool) &&
+      (!('orderEnabled' in data.keys()) || data.orderEnabled is bool) &&
       (!('status' in data.keys()) || data.status in ['active', 'inactive']) &&
       data.displayOrder is number && data.displayOrder >= 0 && data.displayOrder <= 10000 &&
       data.turnaround is string && data.turnaround.size() >= 1 && data.turnaround.size() <= 60 &&
@@ -185,11 +217,11 @@ service cloud.firestore {
       ]) && data.keys().hasOnly([
         'orderId', 'orderIdKey', 'trackingKey', 'phoneKey', 'customerName', 'mobile', 'maskedMobile',
         'serviceId', 'serviceName', 'categoryId', 'serviceCategory',
-        'servicePrice', 'discountAmount', 'finalAmount',
+        'servicePrice', 'discountAmount', 'finalAmount', 'quantity', 'startCount', 'orderLink',
         'designSize', 'language', 'designText', 'requirements', 'specialInstructions',
         'referencePhotos', 'logoUrl', 'paymentMethod', 'paymentReference',
         'paymentScreenshotUrl', 'razorpayOrderId', 'razorpayPaymentId', 'razorpaySignature',
-        'paymentStatus', 'status', 'adminNotes', 'createdAt', 'updatedAt'
+        'paymentStatus', 'status', 'trackingStage', 'trackingHistory', 'adminNotes', 'createdAt', 'updatedAt'
       ]) &&
       data.orderId is string && data.orderId.size() >= 6 && data.orderId.size() <= 32 && data.orderId.matches('^[A-Z0-9\\-]+$') &&
       (!('orderIdKey' in data.keys()) || isValidTrackingKey(data.orderIdKey)) &&
@@ -205,6 +237,9 @@ service cloud.firestore {
       data.servicePrice is number && data.servicePrice >= 0 && data.servicePrice <= 1000000 &&
       data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 1000000 &&
       data.finalAmount is number && data.finalAmount >= 0 && data.finalAmount <= 1000000 &&
+      (!('quantity' in data.keys()) || (data.quantity is number && data.quantity >= 1 && data.quantity <= 1000000)) &&
+      (!('startCount' in data.keys()) || (data.startCount is number && data.startCount >= 0 && data.startCount <= 100000000)) &&
+      (!('orderLink' in data.keys()) || (data.orderLink is string && data.orderLink.size() <= 1000)) &&
       data.designSize is string && data.designSize.size() >= 1 && data.designSize.size() <= 100 &&
       data.language is string && data.language in ['Gujarati', 'Hindi', 'English'] &&
       data.designText is string && data.designText.size() <= 2000 &&
@@ -217,6 +252,8 @@ service cloud.firestore {
       data.paymentReference is string && data.paymentReference.size() <= 80 &&
       data.paymentScreenshotUrl is string && data.paymentScreenshotUrl.size() <= 1000 &&
       (hasValidManualPaymentCreate(data) || hasValidRazorpayCreate(data) || hasValidCodCreate(data)) &&
+      (!('trackingStage' in data.keys()) || (data.trackingStage is string && isValidTrackingStage(data.trackingStage))) &&
+      (!('trackingHistory' in data.keys()) || (data.trackingHistory is list && data.trackingHistory.size() <= 2 && isValidTrackingHistoryList(data.trackingHistory))) &&
       data.adminNotes is string && data.adminNotes == '' &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
@@ -238,17 +275,24 @@ service cloud.firestore {
         data.servicePrice is number && data.servicePrice >= 0 && data.servicePrice <= 1000000 &&
         data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 1000000 &&
         data.finalAmount is number && data.finalAmount >= 0 && data.finalAmount <= 1000000 &&
+        (!('quantity' in data.keys()) || (data.quantity is number && data.quantity >= 1 && data.quantity <= 1000000)) &&
+        (!('startCount' in data.keys()) || (data.startCount is number && data.startCount >= 0 && data.startCount <= 100000000)) &&
+        (!('orderLink' in data.keys()) || (data.orderLink is string && data.orderLink.size() <= 1000)) &&
         data.designSize is string && data.designSize.size() >= 1 && data.designSize.size() <= 100 &&
         data.language is string && data.language in ['Gujarati', 'Hindi', 'English'] &&
         data.requirements is string && data.requirements.size() >= 1 && data.requirements.size() <= 3000 &&
         (!('phoneKey' in data.keys()) || isValidTrackingKey(data.phoneKey)) &&
         (!('orderIdKey' in data.keys()) || isValidTrackingKey(data.orderIdKey)) &&
         (!('paymentStatus' in data.keys()) || (data.paymentStatus is string && isValidPaymentStatus(data.paymentStatus))) &&
+        (!('trackingStage' in data.keys()) || (data.trackingStage is string && isValidTrackingStage(data.trackingStage))) &&
+        (!('trackingHistory' in data.keys()) || isValidTrackingHistoryList(data.trackingHistory)) &&
+        (!('referencePhotos' in data.keys()) || (data.referencePhotos is list && data.referencePhotos.size() <= 10 && (data.referencePhotos.size() == 0 || (data.referencePhotos[0] is string && data.referencePhotos[0].size() <= 1000)))) &&
         data.diff(existing()).affectedKeys().hasOnly([
           'customerName', 'mobile', 'maskedMobile', 'phoneKey', 'orderIdKey',
           'serviceName', 'categoryId', 'serviceCategory', 'servicePrice', 'discountAmount', 'finalAmount',
-          'designSize', 'language', 'requirements',
-          'status', 'paymentStatus', 'adminNotes', 'updatedAt'
+          'quantity', 'startCount', 'orderLink',
+          'designSize', 'language', 'requirements', 'referencePhotos',
+          'status', 'trackingStage', 'trackingHistory', 'paymentStatus', 'adminNotes', 'updatedAt'
         ]);
     }
 
@@ -258,8 +302,9 @@ service cloud.firestore {
         'finalAmount', 'paymentStatus', 'status', 'deliveryStatus', 'createdAt', 'updatedAt'
       ]) && data.keys().hasOnly([
         'orderId', 'phoneKey', 'customerName', 'maskedMobile', 'serviceName', 'categoryId', 'serviceCategory',
-        'servicePrice', 'discountAmount', 'finalAmount', 'designSize', 'language', 'requirements',
-        'paymentMethod', 'paymentStatus', 'status', 'deliveryStatus', 'createdAt', 'updatedAt'
+        'servicePrice', 'discountAmount', 'finalAmount', 'quantity', 'startCount', 'orderLink',
+        'designSize', 'language', 'requirements', 'referencePhotos',
+        'paymentMethod', 'paymentStatus', 'status', 'trackingStage', 'trackingHistory', 'deliveryStatus', 'createdAt', 'updatedAt'
       ]) &&
       data.orderId is string && data.orderId.size() >= 6 && data.orderId.size() <= 32 && data.orderId.matches('^[A-Z0-9\\-]+$') &&
       isValidTrackingKey(data.phoneKey) &&
@@ -271,15 +316,21 @@ service cloud.firestore {
       data.servicePrice is number && data.servicePrice >= 0 && data.servicePrice <= 1000000 &&
       data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 1000000 &&
       data.finalAmount is number && data.finalAmount >= 0 && data.finalAmount <= 1000000 &&
+      (!('quantity' in data.keys()) || (data.quantity is number && data.quantity >= 1 && data.quantity <= 1000000)) &&
+      (!('startCount' in data.keys()) || (data.startCount is number && data.startCount >= 0 && data.startCount <= 100000000)) &&
+      (!('orderLink' in data.keys()) || (data.orderLink is string && data.orderLink.size() <= 1000)) &&
       (!('designSize' in data.keys()) || (data.designSize is string && data.designSize.size() >= 1 && data.designSize.size() <= 100)) &&
       (!('language' in data.keys()) || (data.language is string && data.language in ['Gujarati', 'Hindi', 'English'])) &&
       (!('requirements' in data.keys()) || (data.requirements is string && data.requirements.size() <= 3000)) &&
+      (!('referencePhotos' in data.keys()) || (data.referencePhotos is list && data.referencePhotos.size() <= 10 && (data.referencePhotos.size() == 0 || (data.referencePhotos[0] is string && data.referencePhotos[0].size() <= 1000)))) &&
       (!('paymentMethod' in data.keys()) || (data.paymentMethod is string && data.paymentMethod in ['Razorpay', 'Scan & Pay QR', 'UPI Payment', 'COD'])) &&
       data.paymentStatus is string && (
         (data.paymentStatus == 'PAYMENT VERIFICATION PENDING' && data.status == 'Pending') ||
         (data.paymentStatus == 'PAYMENT VERIFIED' && data.status == 'In Progress') ||
         (data.paymentMethod == 'COD' && data.paymentStatus == 'Pending' && data.status == 'Confirmed')
       ) &&
+      (!('trackingStage' in data.keys()) || (data.trackingStage is string && isValidTrackingStage(data.trackingStage))) &&
+      (!('trackingHistory' in data.keys()) || (data.trackingHistory is list && data.trackingHistory.size() <= 2 && isValidTrackingHistoryList(data.trackingHistory))) &&
       data.deliveryStatus is string && data.deliveryStatus.size() >= 1 && data.deliveryStatus.size() <= 120 &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
@@ -291,8 +342,9 @@ service cloud.firestore {
         'finalAmount', 'paymentStatus', 'status', 'deliveryStatus', 'createdAt', 'updatedAt'
       ]) && data.keys().hasOnly([
         'orderId', 'phoneKey', 'customerName', 'maskedMobile', 'serviceName', 'categoryId', 'serviceCategory',
-        'servicePrice', 'discountAmount', 'finalAmount', 'designSize', 'language', 'requirements',
-        'paymentMethod', 'paymentStatus', 'status', 'deliveryStatus', 'createdAt', 'updatedAt'
+        'servicePrice', 'discountAmount', 'finalAmount', 'quantity', 'startCount', 'orderLink',
+        'designSize', 'language', 'requirements', 'referencePhotos',
+        'paymentMethod', 'paymentStatus', 'status', 'trackingStage', 'trackingHistory', 'deliveryStatus', 'createdAt', 'updatedAt'
       ]) &&
       data.orderId is string && data.orderId.size() >= 6 && data.orderId.size() <= 32 && data.orderId.matches('^[A-Z0-9\\-]+$') &&
       isValidTrackingKey(data.phoneKey) &&
@@ -304,12 +356,18 @@ service cloud.firestore {
       data.servicePrice is number && data.servicePrice >= 0 && data.servicePrice <= 1000000 &&
       data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 1000000 &&
       data.finalAmount is number && data.finalAmount >= 0 && data.finalAmount <= 1000000 &&
+      (!('quantity' in data.keys()) || (data.quantity is number && data.quantity >= 1 && data.quantity <= 1000000)) &&
+      (!('startCount' in data.keys()) || (data.startCount is number && data.startCount >= 0 && data.startCount <= 100000000)) &&
+      (!('orderLink' in data.keys()) || (data.orderLink is string && data.orderLink.size() <= 1000)) &&
       (!('designSize' in data.keys()) || (data.designSize is string && data.designSize.size() >= 1 && data.designSize.size() <= 100)) &&
       (!('language' in data.keys()) || (data.language is string && data.language in ['Gujarati', 'Hindi', 'English'])) &&
       (!('requirements' in data.keys()) || (data.requirements is string && data.requirements.size() <= 3000)) &&
+      (!('referencePhotos' in data.keys()) || (data.referencePhotos is list && data.referencePhotos.size() <= 10 && (data.referencePhotos.size() == 0 || (data.referencePhotos[0] is string && data.referencePhotos[0].size() <= 1000)))) &&
       (!('paymentMethod' in data.keys()) || (data.paymentMethod is string && data.paymentMethod in ['Razorpay', 'Scan & Pay QR', 'UPI Payment', 'COD'])) &&
       data.paymentStatus is string && isValidPaymentStatus(data.paymentStatus) &&
       data.status is string && isValidOrderStatus(data.status) &&
+      (!('trackingStage' in data.keys()) || (data.trackingStage is string && isValidTrackingStage(data.trackingStage))) &&
+      (!('trackingHistory' in data.keys()) || isValidTrackingHistoryList(data.trackingHistory)) &&
       data.deliveryStatus is string && data.deliveryStatus.size() >= 1 && data.deliveryStatus.size() <= 120 &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
@@ -329,16 +387,23 @@ service cloud.firestore {
         data.servicePrice is number && data.servicePrice >= 0 && data.servicePrice <= 1000000 &&
         data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 1000000 &&
         data.finalAmount is number && data.finalAmount >= 0 && data.finalAmount <= 1000000 &&
+        (!('quantity' in data.keys()) || (data.quantity is number && data.quantity >= 1 && data.quantity <= 1000000)) &&
+        (!('startCount' in data.keys()) || (data.startCount is number && data.startCount >= 0 && data.startCount <= 100000000)) &&
+        (!('orderLink' in data.keys()) || (data.orderLink is string && data.orderLink.size() <= 1000)) &&
         (!('designSize' in data.keys()) || (data.designSize is string && data.designSize.size() >= 1 && data.designSize.size() <= 100)) &&
         (!('language' in data.keys()) || (data.language is string && data.language in ['Gujarati', 'Hindi', 'English'])) &&
         (!('requirements' in data.keys()) || (data.requirements is string && data.requirements.size() <= 3000)) &&
         (!('phoneKey' in data.keys()) || isValidTrackingKey(data.phoneKey)) &&
         (!('paymentStatus' in data.keys()) || (data.paymentStatus is string && isValidPaymentStatus(data.paymentStatus))) &&
+        (!('trackingStage' in data.keys()) || (data.trackingStage is string && isValidTrackingStage(data.trackingStage))) &&
+        (!('trackingHistory' in data.keys()) || isValidTrackingHistoryList(data.trackingHistory)) &&
+        (!('referencePhotos' in data.keys()) || (data.referencePhotos is list && data.referencePhotos.size() <= 10 && (data.referencePhotos.size() == 0 || (data.referencePhotos[0] is string && data.referencePhotos[0].size() <= 1000)))) &&
         data.diff(existing()).affectedKeys().hasOnly([
           'customerName', 'maskedMobile', 'phoneKey',
           'serviceName', 'categoryId', 'serviceCategory', 'servicePrice', 'discountAmount', 'finalAmount',
-          'designSize', 'language', 'requirements',
-          'status', 'paymentStatus', 'deliveryStatus', 'updatedAt'
+          'quantity', 'startCount', 'orderLink',
+          'designSize', 'language', 'requirements', 'referencePhotos',
+          'status', 'trackingStage', 'trackingHistory', 'paymentStatus', 'deliveryStatus', 'updatedAt'
         ]);
     }
 
@@ -376,13 +441,57 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidSplashScreenSettings(cfg) {
+      return cfg is map &&
+        cfg.keys().hasAll([
+          'enabled', 'logoUrl', 'durationSeconds', 'backgroundColor',
+          'logoSize', 'glowEffect', 'showBrandName'
+        ]) &&
+        cfg.keys().hasOnly([
+          'enabled', 'logoUrl', 'durationSeconds', 'backgroundColor',
+          'backgroundGradient', 'logoSize', 'glowEffect', 'showBrandName', 'tagline'
+        ]) &&
+        cfg.enabled is bool &&
+        cfg.logoUrl is string && cfg.logoUrl.size() <= 1000 &&
+        cfg.durationSeconds is number && cfg.durationSeconds >= 0.5 && cfg.durationSeconds <= 6 &&
+        cfg.backgroundColor is string && cfg.backgroundColor.size() >= 1 && cfg.backgroundColor.size() <= 50 &&
+        (!('backgroundGradient' in cfg.keys()) || (cfg.backgroundGradient is string && cfg.backgroundGradient.size() <= 200)) &&
+        ((cfg.logoSize is string && cfg.logoSize in ['sm', 'md', 'lg', 'xl']) || (cfg.logoSize is number && cfg.logoSize >= 80 && cfg.logoSize <= 500)) &&
+        cfg.glowEffect is bool &&
+        cfg.showBrandName is bool &&
+        (!('tagline' in cfg.keys()) || (cfg.tagline is string && cfg.tagline.size() <= 100));
+    }
+
+    function isValidIconBackgroundSettings(cfg) {
+      return cfg is map &&
+        cfg.keys().hasAll(['icons', 'background']) &&
+        cfg.keys().hasOnly(['icons', 'background', 'updatedAtIso']) &&
+        cfg.icons is map &&
+        cfg.icons.size() <= 150 &&
+        cfg.background is map &&
+        cfg.background.keys().hasAll([
+          'mode', 'imageUrl', 'color', 'blurPx', 'brightnessPercent', 'overlayColor', 'overlayOpacityPercent'
+        ]) &&
+        cfg.background.keys().hasOnly([
+          'mode', 'imageUrl', 'color', 'blurPx', 'brightnessPercent', 'overlayColor', 'overlayOpacityPercent'
+        ]) &&
+        cfg.background.mode in ['default', 'color', 'image'] &&
+        cfg.background.imageUrl is string && cfg.background.imageUrl.size() <= 1000 &&
+        cfg.background.color is string && cfg.background.color.size() <= 20 &&
+        cfg.background.blurPx is number && cfg.background.blurPx >= 0 && cfg.background.blurPx <= 20 &&
+        cfg.background.brightnessPercent is number && cfg.background.brightnessPercent >= 25 && cfg.background.brightnessPercent <= 175 &&
+        cfg.background.overlayColor is string && cfg.background.overlayColor.size() <= 20 &&
+        cfg.background.overlayOpacityPercent is number && cfg.background.overlayOpacityPercent >= 0 && cfg.background.overlayOpacityPercent <= 90 &&
+        (!('updatedAtIso' in cfg.keys()) || (cfg.updatedAtIso is string && cfg.updatedAtIso.size() <= 40));
+    }
+
     function isValidSiteSettings(data) {
       return data.keys().hasAll([
         'brandName', 'logoUrl', 'whatsappNumber', 'instagramUrl', 'contactEmail',
         'contactPhone', 'contactAddress', 'websiteDescription', 'paymentQrUrl',
         'upiId', 'bannerTitle', 'bannerSubtitle', 'bannerImageUrl', 'menuVisibility', 'updatedAt'
       ]) && data.keys().hasOnly([
-        'brandName', 'logoUrl', 'ownerName', 'ownerEmail', 'ownerProfilePhotoUrl', 'mediaBackups',
+        'brandName', 'logoUrl', 'splashLogoUrl', 'splashScreenSettings', 'ownerName', 'ownerEmail', 'ownerProfilePhotoUrl', 'mediaBackups', 'lockedPhotos',
         'whatsappNumber', 'whatsappCommunityEnabled', 'whatsappCommunityUrl', 'whatsappCommunityMarqueeText',
         'instagramUrl', 'contactEmail',
         'contactPhone', 'contactAddress', 'websiteDescription', 'paymentQrUrl',
@@ -392,14 +501,24 @@ service cloud.firestore {
         'bannerTitle', 'bannerSubtitle', 'bannerImageUrl',
         'homeBannerEnabled', 'homeBannerFit', 'homeBannerPosition', 'homeBannerHeading', 'homeBannerSubheading', 'homeBannerLinkUrl',
         'sliderImages', 'galleryImages', 'sectionPhotos',
-        'categories', 'logoEditorSettings', 'videoEditingSeeded', 'defaultPricesSeeded', 'menuVisibility', 'updatedAt'
+        'categories', 'logoEditorSettings', 'servicePackages', 'videoEditingSeeded', 'defaultPricesSeeded', 'headerOfferButtonEnabled', 'fontSettings', 'aiDesignTheme', 'previousAiDesignTheme', 'iconBackgroundSettings', 'menuVisibility', 'updatedAt'
       ]) &&
+      (!('fontSettings' in data.keys()) || (
+        data.fontSettings is map &&
+        data.fontSettings.keys().hasOnly([
+          'fonts', 'defaultFontId', 'defaultGujaratiFontId', 'defaultEnglishFontId',
+          'roleFonts', 'pageFonts', 'updatedAtIso'
+        ]) &&
+        (!('fonts' in data.fontSettings.keys()) || (data.fontSettings.fonts is list && data.fontSettings.fonts.size() <= 40))
+      )) &&
       data.brandName is string && data.brandName.size() >= 1 && data.brandName.size() <= 120 &&
       data.logoUrl is string && data.logoUrl.size() <= 1000 &&
+      (!('splashLogoUrl' in data.keys()) || (data.splashLogoUrl is string && data.splashLogoUrl.size() <= 1000)) &&
       (!('ownerName' in data.keys()) || (data.ownerName is string && data.ownerName.size() <= 80)) &&
       (!('ownerEmail' in data.keys()) || (data.ownerEmail is string && data.ownerEmail.size() <= 150)) &&
       (!('ownerProfilePhotoUrl' in data.keys()) || (data.ownerProfilePhotoUrl is string && data.ownerProfilePhotoUrl.size() <= 1000)) &&
       (!('mediaBackups' in data.keys()) || (data.mediaBackups is map && data.mediaBackups.size() <= 30)) &&
+      (!('lockedPhotos' in data.keys()) || (data.lockedPhotos is map && data.lockedPhotos.size() <= 150)) &&
       data.whatsappNumber is string && data.whatsappNumber.size() >= 8 && data.whatsappNumber.size() <= 20 &&
       (!('whatsappCommunityEnabled' in data.keys()) || data.whatsappCommunityEnabled is bool) &&
       (!('whatsappCommunityUrl' in data.keys()) || (data.whatsappCommunityUrl is string && data.whatsappCommunityUrl.size() <= 500)) &&
@@ -480,8 +599,15 @@ service cloud.firestore {
         data.logoEditorSettings.allowMultipleLogos is bool &&
         data.logoEditorSettings.exportQuality in ['high', 'ultra']
       )) &&
+      (!('servicePackages' in data.keys()) || (
+        data.servicePackages is map &&
+        data.servicePackages.size() <= 200
+      )) &&
       (!('videoEditingSeeded' in data.keys()) || data.videoEditingSeeded is bool) &&
       (!('defaultPricesSeeded' in data.keys()) || data.defaultPricesSeeded is bool) &&
+      (!('headerOfferButtonEnabled' in data.keys()) || data.headerOfferButtonEnabled is bool) &&
+      (!('splashScreenSettings' in data.keys()) || isValidSplashScreenSettings(data.splashScreenSettings)) &&
+      (!('iconBackgroundSettings' in data.keys()) || isValidIconBackgroundSettings(data.iconBackgroundSettings)) &&
       data.menuVisibility is map &&
       data.menuVisibility.size() <= 25 &&
       data.menuVisibility.keys().hasOnly([
@@ -761,7 +887,15 @@ service cloud.firestore {
     match /settings/{settingId} {
       allow get: if isValidId(settingId);
       allow list: if false;
-      allow create, update: if isAdmin() && settingId == 'site';
+      allow create: if isAdmin() && settingId == 'site' &&
+                    isValidSiteSettings(incoming()) &&
+                    incoming().updatedAt == request.time;
+      allow update: if isAdmin() && settingId == 'site' &&
+                    incoming().updatedAt == request.time &&
+                    (!('splashScreenSettings' in incoming().keys()) ||
+                      isValidSplashScreenSettings(incoming().splashScreenSettings)) &&
+                    (!('iconBackgroundSettings' in incoming().keys()) ||
+                      isValidIconBackgroundSettings(incoming().iconBackgroundSettings));
       allow delete: if false;
     }
 

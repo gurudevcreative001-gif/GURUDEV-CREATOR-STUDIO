@@ -21,12 +21,13 @@ export const CATEGORY_IMAGES: Record<string, string> = {
 
 export const CATEGORY_DESCRIPTIONS: Record<string, string> = {
   'Instagram Services': 'Instagram posts, stories, highlight covers & engaging social graphics.',
-  'Facebook Services': 'Facebook promotional posts, cover banners & business feed creatives.',
-  'YouTube Services': 'High-CTR YouTube thumbnails, channel banners & creator graphics.',
   'Video Editing Services': 'Professional video editing for Reels, Shorts, Vlogs, Status, Birthdays & Weddings.',
-  'WhatsApp Services': 'WhatsApp status flyers, broadcast promos & festive wish creatives.',
-  'Other Designing Services':
-    'Business posters, visiting cards, logos, Gujarati invitations, Shraddhanjali & festival designs.',
+  'Designing Services':
+    'Business posters, logos, visiting cards, invitations, Shraddhanjali, Facebook, YouTube & festival designs.',
+  'Shooting Service':
+    'Photography, videography, wedding & pre-wedding shoots, product shoots, and event coverage.',
+  'Digital Marketing & Creative Business':
+    'Account management, Google Business, ad campaigns, websites, digital catalogues & business growth.',
 };
 
 export const DEFAULT_CATEGORIES: ServiceCategoryConfig[] = DEFAULT_PLATFORM_CATEGORIES;
@@ -106,6 +107,16 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   logoEditorSettings: DEFAULT_LOGO_EDITOR_SETTINGS,
   videoEditingSeeded: false,
   defaultPricesSeeded: false,
+  headerOfferButtonEnabled: true,
+  splashScreenSettings: {
+    enabled: true,
+    logoUrl: '',
+    durationSeconds: 1.5,
+    backgroundColor: '#0B0F19',
+    logoSize: 'lg',
+    glowEffect: true,
+    showBrandName: true,
+  },
   menuVisibility: DEFAULT_MENU_VISIBILITY,
 };
 

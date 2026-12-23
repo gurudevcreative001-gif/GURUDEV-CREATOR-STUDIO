@@ -5,6 +5,8 @@ import {
   applyPromoOfferToPayable,
   filterCustomerVisiblePromoOffers,
   findActiveOfferByPromoCode,
+  findOfferById,
+  formatOfferValidityLabel,
   formatPromoDiscountBadge,
   getPromoOfferScheduleStatus,
   normalizePromoOffer,
@@ -155,4 +157,81 @@ test('formatPromoDiscountBadge, findActiveOfferByPromoCode, and applyPromoOfferT
   const calc = applyPromoOfferToPayable(500, activeOffer);
   assert.equal(calc.promoDiscount, 150); // 20% of 500 (100) + 50
   assert.equal(calc.finalAmount, 350);
+
+  const noPromoDecimal = applyPromoOfferToPayable(337.5, null);
+  assert.equal(noPromoDecimal.promoDiscount, 0);
+  assert.equal(noPromoDecimal.finalAmount, 337.5);
+
+  const promoDecimal = applyPromoOfferToPayable(337.5, { discountPercent: 10, discountAmount: 0 });
+  assert.equal(promoDecimal.promoDiscount, 33.75);
+  assert.equal(promoDecimal.finalAmount, 303.75);
 });
+
+test('normalizePromoOffer handles legacy Firestore field names, status flags, and Timestamp dates', () => {
+  const legacyActive = normalizePromoOffer(
+    {
+      offerTitle: 'Navratri Special',
+      offerDescription: 'Flat 30% off reels editing',
+      discountPercentage: 30,
+      imageUrl: 'https://cdn.example.com/navratri.webp',
+      code: 'nav30',
+      status: 'active',
+      isLive: true,
+      validFrom: { seconds: Math.floor(Date.parse('2026-10-10T06:00:00Z') / 1000) },
+      endDate: { toDate: () => new Date('2026-10-25T10:00:00Z') },
+    },
+    'legacy_doc_1'
+  );
+
+  assert.equal(legacyActive.id, 'legacy_doc_1');
+  assert.equal(legacyActive.title, 'Navratri Special');
+  assert.equal(legacyActive.description, 'Flat 30% off reels editing');
+  assert.equal(legacyActive.discountPercent, 30);
+  assert.equal(legacyActive.bannerUrl, 'https://cdn.example.com/navratri.webp');
+  assert.equal(legacyActive.promoCode, 'NAV30');
+  assert.equal(legacyActive.enabled, true);
+  assert.equal(legacyActive.startDate, '2026-10-10');
+  assert.equal(legacyActive.expiryDate, '2026-10-25');
+  assert.equal(getPromoOfferScheduleStatus(legacyActive, '2026-10-15'), 'active');
+  assert.equal(formatOfferValidityLabel(legacyActive), '2026-10-10 – 2026-10-25');
+
+  // Legacy disabled/inactive statuses must NOT appear as active
+  const legacyInactiveStatus = normalizePromoOffer({ title: 'Off 1', status: 'inactive' }, 'off_1');
+  const legacyIsLiveFalse = normalizePromoOffer({ title: 'Off 2', isLive: false }, 'off_2');
+  const legacyIsActiveFalse = normalizePromoOffer({ title: 'Off 3', isActive: false }, 'off_3');
+  assert.equal(legacyInactiveStatus.enabled, false);
+  assert.equal(legacyIsLiveFalse.enabled, false);
+  assert.equal(legacyIsActiveFalse.enabled, false);
+
+  const visible = filterCustomerVisiblePromoOffers(
+    [legacyActive, legacyInactiveStatus, legacyIsLiveFalse, legacyIsActiveFalse],
+    '2026-10-15'
+  );
+  assert.deepEqual(
+    visible.map((o) => o.id),
+    ['legacy_doc_1']
+  );
+
+  assert.equal(findOfferById(visible, 'legacy_doc_1')?.title, 'Navratri Special');
+  assert.equal(findOfferById(visible, 'missing'), null);
+});
+
+test('formatOfferValidityLabel handles all combinations cleanly', () => {
+  assert.equal(
+    formatOfferValidityLabel({ startDate: '2026-12-01', expiryDate: '2026-12-31' }),
+    '2026-12-01 – 2026-12-31'
+  );
+  assert.equal(
+    formatOfferValidityLabel({ startDate: '', expiryDate: '2026-12-31' }),
+    'Valid till 2026-12-31'
+  );
+  assert.equal(
+    formatOfferValidityLabel({ startDate: '2026-12-01', expiryDate: '' }),
+    'From 2026-12-01'
+  );
+  assert.equal(
+    formatOfferValidityLabel({ startDate: '', expiryDate: '' }),
+    'Limited Time Offer'
+  );
+});
+

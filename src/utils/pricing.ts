@@ -417,6 +417,141 @@ export function calculateServicePricing(
   };
 }
 
+/**
+ * Selective Service Pricing: evaluates ONLY discounts explicitly attached to the specific
+ * service (or an explicit per-service DiscountRule), NEVER leaking global/storewide
+ * discountPercent or discountFlat onto unselected services.
+ */
+export function calculateSelectiveServicePricing(
+  service:
+    | (Pick<
+        ServiceItem,
+        | 'price'
+        | 'discountType'
+        | 'discountValue'
+        | 'customOfferPrice'
+        | 'offerEnabled'
+        | 'offerStartDate'
+        | 'offerEndDate'
+      > &
+        Partial<Pick<ServiceItem, 'id' | 'serviceId' | 'name' | 'category' | 'categoryId'>>)
+    | null
+    | undefined,
+  settings?: Pick<SiteSettings, 'categories'>,
+  referenceDateStr = getTodayDateStringIST(),
+  discounts: ReadonlyArray<DiscountRule> = []
+): ServicePricingResult {
+  const selectiveSettings = settings
+    ? {
+        categories: settings.categories,
+        discountPercent: 0,
+        discountFlat: 0,
+        discountLabel: '',
+      }
+    : undefined;
+  const serviceOnlyRules = Array.isArray(discounts)
+    ? discounts.filter((r) => r.scope === 'service')
+    : [];
+  return calculateServicePricing(service, selectiveSettings, referenceDateStr, serviceOnlyRules);
+}
+
+export interface SelectiveDiscountPreview {
+  originalPrice: number;
+  discountMode: 'percentage' | 'fixed';
+  discountPercent: number;
+  discountAmount: number;
+  finalPrice: number;
+  isActive: boolean;
+}
+
+export function computeSelectiveDiscountPreview(params: {
+  originalPrice: number;
+  mode: 'percentage' | 'fixed';
+  rawValue: number;
+  enabled: boolean;
+}): SelectiveDiscountPreview {
+  const orig = Math.max(0, Math.round(Number(params.originalPrice) || 0));
+  const val = Math.max(0, Number(params.rawValue) || 0);
+  const mode = params.mode === 'fixed' ? 'fixed' : 'percentage';
+
+  if (!params.enabled || orig <= 0 || val <= 0) {
+    return {
+      originalPrice: orig,
+      discountMode: mode,
+      discountPercent: 0,
+      discountAmount: 0,
+      finalPrice: orig,
+      isActive: false,
+    };
+  }
+
+  if (mode === 'percentage') {
+    const pct = Math.min(100, Math.round(val));
+    const amt = Math.min(orig, Math.round((orig * pct) / 100));
+    const finalPrice = Math.max(0, orig - amt);
+    return {
+      originalPrice: orig,
+      discountMode: 'percentage',
+      discountPercent: pct,
+      discountAmount: amt,
+      finalPrice,
+      isActive: amt > 0,
+    };
+  }
+
+  const amt = Math.min(orig, Math.round(val));
+  const pct = orig > 0 ? Math.min(100, Math.round((amt / orig) * 100)) : 0;
+  const finalPrice = Math.max(0, orig - amt);
+  return {
+    originalPrice: orig,
+    discountMode: 'fixed',
+    discountPercent: pct,
+    discountAmount: amt,
+    finalPrice,
+    isActive: amt > 0,
+  };
+}
+
+export function buildSelectiveServiceDiscountPatch(
+  service: ServiceItem,
+  config: {
+    enabled: boolean;
+    mode: 'percentage' | 'fixed';
+    value: number;
+  }
+): ServiceItem {
+  const preview = computeSelectiveDiscountPreview({
+    originalPrice: service.price,
+    mode: config.mode,
+    rawValue: config.value,
+    enabled: config.enabled,
+  });
+
+  if (!config.enabled || !preview.isActive) {
+    return {
+      ...service,
+      offerEnabled: false,
+      discountType: 'none',
+      discountValue: 0,
+      customOfferPrice: null,
+      discountedPrice: preview.originalPrice,
+    };
+  }
+
+  const discountType: ServiceDiscountType = config.mode === 'fixed' ? 'fixed' : 'percentage';
+  const discountValue = config.mode === 'fixed' ? preview.discountAmount : preview.discountPercent;
+
+  return {
+    ...service,
+    offerEnabled: true,
+    discountType,
+    discountValue,
+    customOfferPrice: null,
+    discountedPrice: preview.finalPrice,
+  };
+}
+
+
 export interface ServicePricingValidationInput {
   serviceName?: string;
   price: number | string;
@@ -470,8 +605,8 @@ export function validateServicePricingInput(
   const parsedPrice = parseStrictFiniteNumber(input.price);
   if (parsedPrice === null) {
     errors.push(`${labelPrefix}Price is required and must be a valid number.`);
-  } else if (parsedPrice < 1 || parsedPrice > 1_000_000) {
-    errors.push(`${labelPrefix}Price must be between ₹1 and ₹10,00,000.`);
+  } else if (parsedPrice < 0 || parsedPrice > 1_000_000) {
+    errors.push(`${labelPrefix}Price must be between ₹0 (Price on Request) and ₹10,00,000.`);
   }
 
   const discountType = normalizeDiscountType(input.discountType);

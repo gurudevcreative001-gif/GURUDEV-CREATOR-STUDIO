@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  appendCacheBustVersion,
   buildUniqueStorageFileName,
   computeTargetDimensions,
   dedupeSelectedFiles,
@@ -106,7 +107,8 @@ test('dedupeSelectedFiles removes duplicate files while preserving order', () =>
 });
 
 test('computeTargetDimensions and folder max widths downscale oversized images without upscaling small ones', () => {
-  assert.equal(getDefaultMaxWidthForFolder('brand'), 900);
+  assert.equal(getDefaultMaxWidthForFolder('brand'), 1024);
+  assert.equal(getDefaultMaxWidthForFolder('categories'), 1024);
   assert.equal(getDefaultMaxWidthForFolder('services'), 900);
   assert.equal(getDefaultMaxWidthForFolder('slider'), 1600);
 
@@ -137,5 +139,19 @@ test('storage.rules enforces strict owner email verification and separate delete
   assert.ok(!storageRules.includes('rakeshpatel144589@gmail.com'));
   assert.ok(storageRules.includes('allow create, update: if isAuthorizedAdmin()'));
   assert.ok(storageRules.includes('allow delete: if isAuthorizedAdmin();'));
+});
+
+test('appendCacheBustVersion adds or replaces ?v= cache-bust parameter without corrupting URLs', () => {
+  assert.equal(appendCacheBustVersion('/media/brand/logo.png', 170000), '/media/brand/logo.png?v=170000');
+  assert.equal(
+    appendCacheBustVersion('https://firebasestorage.googleapis.com/v0/b/app/o/logo.png?alt=media', 42),
+    'https://firebasestorage.googleapis.com/v0/b/app/o/logo.png?alt=media&v=42'
+  );
+  assert.equal(
+    appendCacheBustVersion('https://cdn.example.com/logo.png?alt=media&v=10', 99),
+    'https://cdn.example.com/logo.png?alt=media&v=99'
+  );
+  assert.equal(appendCacheBustVersion('data:image/png;base64,AAAA', 99), 'data:image/png;base64,AAAA');
+  assert.equal(appendCacheBustVersion('blob:https://example.com/123', 99), 'blob:https://example.com/123');
 });
 

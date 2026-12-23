@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
@@ -12,21 +12,37 @@ import {
 } from 'lucide-react';
 import { useLoading } from '../../context/LoadingContext';
 import { updateSiteSettings } from '../../services/firebaseService';
-import type { SiteSettings } from '../../types/design';
+import type { PhotoLockMap, SiteSettings } from '../../types/design';
 import { formatFirestoreUiError } from '../../utils/firestoreUiError';
 import {
   deleteAdminWebsitePhoto,
   uploadAdminWebsitePhoto,
   validateImageFileForUpload,
 } from '../../utils/mediaUpload';
+import {
+  formatPhotoLockedWarning,
+  isPhotoLocked,
+  normalizeLockedPhotosMap,
+  slotLockKey,
+} from '../../utils/photoLockUtils';
 import { SafeImage } from '../SafeImage';
 import { BouncingDots } from '../Loaders';
+import {
+  LOCKED_CARD_CLASS,
+  PhotoLockBadge,
+  PhotoLockToggleButton,
+  UNLOCKED_CARD_CLASS,
+} from './PhotoLockControls';
 
 interface AdminHomeBannerManagerProps {
   settings: SiteSettings;
+  onLockedPhotosUpdated?: (nextLocks: PhotoLockMap) => void;
 }
 
-export const AdminHomeBannerManager: React.FC<AdminHomeBannerManagerProps> = ({ settings }) => {
+export const AdminHomeBannerManager: React.FC<AdminHomeBannerManagerProps> = ({
+  settings,
+  onLockedPhotosUpdated,
+}) => {
   const { withLoading } = useLoading();
   const [bannerUrl, setBannerUrl] = useState(settings.bannerImageUrl || '');
   const [bannerEnabled, setBannerEnabled] = useState(settings.homeBannerEnabled !== false);
@@ -49,8 +65,26 @@ export const AdminHomeBannerManager: React.FC<AdminHomeBannerManagerProps> = ({ 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [urlInput, setUrlInput] = useState(settings.bannerImageUrl || '');
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
+  const [localLockedPhotos, setLocalLockedPhotos] = useState<PhotoLockMap>(() =>
+    normalizeLockedPhotosMap(settings.lockedPhotos)
+  );
+
+  useEffect(() => {
+    setLocalLockedPhotos(normalizeLockedPhotosMap(settings.lockedPhotos));
+    if (settings.bannerImageUrl) {
+      setBannerUrl(settings.bannerImageUrl);
+      setUrlInput(settings.bannerImageUrl);
+    }
+  }, [settings.bannerImageUrl, settings.lockedPhotos]);
+
+  const bannerLockKey = slotLockKey('homeBanner');
+  const isBannerLocked = isPhotoLocked(localLockedPhotos, bannerLockKey);
 
   const handleFileUpload = async (files: FileList | null) => {
+    if (isBannerLocked) {
+      setErrorMsg(formatPhotoLockedWarning('Home Banner'));
+      return;
+    }
     const file = files?.[0];
     if (!file) return;
     const err = validateImageFileForUpload(file);
@@ -82,6 +116,10 @@ export const AdminHomeBannerManager: React.FC<AdminHomeBannerManagerProps> = ({ 
   };
 
   const handleDeleteBanner = async () => {
+    if (isBannerLocked) {
+      setErrorMsg(formatPhotoLockedWarning('Home Banner'));
+      return;
+    }
     const oldUrl = bannerUrl;
     setBannerUrl('');
     setUrlInput('');
@@ -160,8 +198,9 @@ export const AdminHomeBannerManager: React.FC<AdminHomeBannerManagerProps> = ({ 
               <input
                 type="checkbox"
                 checked={bannerEnabled}
+                disabled={isBannerLocked}
                 onChange={(e) => setBannerEnabled(e.target.checked)}
-                className="w-4 h-4 rounded text-[#4975B9] focus:ring-[#4975B9]"
+                className="w-4 h-4 rounded text-[#4975B9] focus:ring-[#4975B9] disabled:opacity-50"
               />
               <span>Enable Home Page Banner Section</span>
             </label>
@@ -172,32 +211,61 @@ export const AdminHomeBannerManager: React.FC<AdminHomeBannerManagerProps> = ({ 
         </div>
 
         {/* Banner Preview & Upload Section */}
-        <div className="gd-card rounded-2xl p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h4 className="font-display font-bold text-base text-[#000000] flex items-center gap-2">
-              <ImagePlus className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
-              <span>Banner Image (16:9 Aspect Ratio)</span>
-            </h4>
-            {bannerUrl && (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPreviewModalOpen(true)}
-                  className="px-3 py-1.5 rounded-lg bg-[#ACC0ED]/25 text-[#4975B9] hover:bg-[#4975B9] hover:text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                  <span>Preview</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDeleteBanner}
-                  className="px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Delete</span>
-                </button>
-              </div>
-            )}
+        <div
+          className={`rounded-2xl p-5 space-y-4 transition-colors ${
+            isBannerLocked ? LOCKED_CARD_CLASS : `gd-card ${UNLOCKED_CARD_CLASS}`
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h4 className="font-display font-bold text-base text-[#000000] flex items-center gap-2">
+                <ImagePlus className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
+                <span>Banner Image (16:9 Aspect Ratio)</span>
+              </h4>
+              <PhotoLockBadge locked={isBannerLocked} />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <PhotoLockToggleButton
+                lockKey={bannerLockKey}
+                url={bannerUrl}
+                locked={isBannerLocked}
+                label="Home Banner"
+                onChanged={(nextLocks, nowLocked) => {
+                  const normalized = normalizeLockedPhotosMap(nextLocks);
+                  setLocalLockedPhotos(normalized);
+                  onLockedPhotosUpdated?.(normalized);
+                  setErrorMsg(null);
+                  setStatusMsg(
+                    nowLocked
+                      ? 'Home Banner locked permanently! Unlock it first before replacing or deleting.'
+                      : 'Home Banner unlocked. You can now replace or delete it.'
+                  );
+                }}
+                onError={(msg) => setErrorMsg(msg)}
+              />
+              {bannerUrl && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewModalOpen(true)}
+                    className="px-3 py-1.5 rounded-lg bg-[#ACC0ED]/25 text-[#4975B9] hover:bg-[#4975B9] hover:text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Preview</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBannerLocked}
+                    onClick={handleDeleteBanner}
+                    title={isBannerLocked ? 'Unlock first to delete' : 'Delete banner photo'}
+                    className="px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete</span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
 
           {/* Banner Box Preview */}
@@ -241,12 +309,16 @@ export const AdminHomeBannerManager: React.FC<AdminHomeBannerManagerProps> = ({ 
 
           {/* Upload & URL Input controls */}
           <div className="flex flex-col sm:flex-row gap-3 pt-2">
-            <label className="gd-glow-btn-royal h-11 px-5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shrink-0">
+            <label
+              className={`gd-glow-btn-royal h-11 px-5 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-2 shrink-0 ${
+                isBannerLocked || uploading ? 'opacity-50 cursor-not-allowed pointer-events-none' : 'cursor-pointer'
+              }`}
+            >
               <Camera className="w-4 h-4" aria-hidden="true" />
               <span>{bannerUrl ? 'Replace Banner Image' : 'Upload Banner Image'}</span>
               <input
                 type="file"
-                disabled={uploading}
+                disabled={uploading || isBannerLocked}
                 accept="image/*"
                 onChange={(e) => void handleFileUpload(e.target.files)}
                 className="sr-only"
@@ -256,16 +328,23 @@ export const AdminHomeBannerManager: React.FC<AdminHomeBannerManagerProps> = ({ 
             <div className="flex flex-1 gap-2 min-w-0">
               <input
                 type="text"
+                disabled={isBannerLocked}
                 value={urlInput}
                 onChange={(e) => {
+                  if (isBannerLocked) return;
                   setUrlInput(e.target.value);
                   setBannerUrl(e.target.value);
                 }}
                 placeholder="Or paste banner image URL..."
-                className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-[#ACC0ED]/15 border border-[#ACC0ED] text-xs text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white"
+                className="flex-1 min-w-0 h-11 px-3.5 rounded-xl bg-[#ACC0ED]/15 border border-[#ACC0ED] text-xs text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white disabled:opacity-55 disabled:cursor-not-allowed"
               />
             </div>
           </div>
+          {isBannerLocked && (
+            <p className="text-[11px] font-bold text-amber-800">
+              This banner photo is locked. Click &ldquo;Unlock&rdquo; above before replacing, editing URL, disabling, or deleting it.
+            </p>
+          )}
         </div>
 
         {/* Banner Layout & Text Settings */}

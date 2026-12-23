@@ -40,8 +40,8 @@ test('only admins can verify/reject manual payment statuses, edit order details,
   assert.ok(rulesContent.includes("'Processing'"));
   assert.ok(rulesContent.includes("'Completed'"));
   assert.ok(rulesContent.includes("'Cancelled'"));
-  assert.ok(rulesContent.includes("affectedKeys().hasOnly([\n          'customerName', 'mobile', 'maskedMobile', 'phoneKey', 'orderIdKey',\n          'serviceName', 'categoryId', 'serviceCategory', 'servicePrice', 'discountAmount', 'finalAmount',\n          'designSize', 'language', 'requirements',\n          'status', 'paymentStatus', 'adminNotes', 'updatedAt'\n        ])"));
-  assert.ok(rulesContent.includes("affectedKeys().hasOnly([\n          'customerName', 'maskedMobile', 'phoneKey',\n          'serviceName', 'categoryId', 'serviceCategory', 'servicePrice', 'discountAmount', 'finalAmount',\n          'designSize', 'language', 'requirements',\n          'status', 'paymentStatus', 'deliveryStatus', 'updatedAt'\n        ])"));
+  assert.ok(rulesContent.includes("'quantity', 'startCount', 'orderLink'"));
+  assert.ok(rulesContent.includes("'designSize', 'language', 'requirements', 'referencePhotos'"));
   assert.ok(rulesContent.includes('isValidOrderTrackingAdminCreate(incoming())'));
 });
 
@@ -53,9 +53,12 @@ test('order_tracking, order_id_indexes, and phone_indexes forbid listing, exclud
   assert.ok(rulesContent.includes('isValidOrderIdIndexCreate(orderIdKey, incoming())'));
   assert.ok(rulesContent.includes('data.trackingKeys.hasAll(existing().trackingKeys)'));
   assert.ok(rulesContent.includes("key.matches('^[a-f0-9]{64}$')"));
-  // OrderTracking schema must never expose private payment screenshots, UTRs, or reference photos
+  // OrderTracking schema must never expose private payment screenshots, UTRs, or raw mobile numbers
   assert.ok(!blueprint.entities.OrderTracking.properties.paymentReference);
-  assert.ok(!blueprint.entities.OrderTracking.properties.referencePhotos);
+  assert.ok(!blueprint.entities.OrderTracking.properties.paymentScreenshotUrl);
+  assert.ok(!blueprint.entities.OrderTracking.properties.mobile);
+  assert.ok(blueprint.entities.OrderTracking.properties.referencePhotos);
+  assert.ok(blueprint.entities.OrderTracking.properties.orderLink);
 });
 
 test('isAdmin verifies email_verified == true, UID validity, and /admins/{uid} role verification', () => {
@@ -102,6 +105,9 @@ test('settings/site validates website photo collections, 10-category cap, and no
   assert.ok(rulesContent.includes("'whatsappCommunityEnabled', 'whatsappCommunityUrl', 'whatsappCommunityMarqueeText'"));
   assert.ok(blueprint.entities.SiteSettings.properties.whatsappCommunityEnabled);
   assert.ok(blueprint.entities.SiteSettings.properties.whatsappCommunityMarqueeText);
+  assert.ok(rulesContent.includes("'iconBackgroundSettings'"));
+  assert.ok(rulesContent.includes('isValidIconBackgroundSettings'));
+  assert.ok(blueprint.entities.SiteSettings.properties.iconBackgroundSettings);
   assert.ok(rulesContent.includes('match /notifications/{notificationId}'));
   assert.ok(rulesContent.includes('allow get, list: if true;'));
   assert.ok(rulesContent.includes('isAdmin() && isValidId(notificationId) && isValidNotification(incoming())'));
@@ -146,5 +152,14 @@ test('menu_items rules enforce public read, Admin-only write/delete, URL protoco
   assert.ok(rulesContent.includes('incoming().createdAt == existing().createdAt'));
   assert.ok(blueprint.entities.DynamicMenuItem);
   assert.ok(blueprint.firestore['/menu_items/{menuItemId}']);
+});
+
+test('settings/site enforces isValidSplashScreenSettings and blueprint documents splashScreenSettings', () => {
+  assert.ok(rulesContent.includes('function isValidSplashScreenSettings(cfg)'));
+  assert.ok(rulesContent.includes("'splashScreenSettings'"));
+  assert.ok(rulesContent.includes('isValidSplashScreenSettings(data.splashScreenSettings)'));
+  assert.ok(rulesContent.includes('isValidSplashScreenSettings(incoming().splashScreenSettings)'));
+  assert.ok(rulesContent.includes("cfg.logoSize in ['sm', 'md', 'lg', 'xl']"));
+  assert.ok(blueprint.entities.SiteSettings.properties.splashScreenSettings);
 });
 

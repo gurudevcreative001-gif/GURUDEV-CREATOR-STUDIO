@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gurudev-designs-v6';
+const CACHE_NAME = 'gurudev-designs-v8';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -44,8 +44,12 @@ self.addEventListener('fetch', (event) => {
     requestUrl.hostname.includes('firebaseio.com') ||
     requestUrl.hostname.includes('identitytoolkit.googleapis.com') ||
     requestUrl.hostname.includes('securetoken.googleapis.com') ||
+    requestUrl.hostname.includes('firebasestorage.googleapis.com') ||
+    requestUrl.hostname.includes('storage.googleapis.com') ||
     requestUrl.hostname.includes('razorpay.com') ||
-    requestUrl.protocol.startsWith('chrome-extension')
+    requestUrl.protocol.startsWith('chrome-extension') ||
+    requestUrl.searchParams.has('v') ||
+    requestUrl.searchParams.has('t')
   ) {
     // Network-only, bypass Service Worker cache entirely
     return;
@@ -83,7 +87,38 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for static assets (icons, manifest, hashed bundles)
+  // Network-First for images:
+  // When Admin updates an image or logo, Chrome Website and Installed PWA immediately fetch the fresh photo.
+  // Fall back to Cache ONLY when offline.
+  const isImageRequest =
+    event.request.destination === 'image' ||
+    /\.(png|jpe?g|webp|gif|svg|ico)(\?.*)?$/i.test(requestUrl.pathname);
+
+  if (isImageRequest) {
+    event.respondWith(
+      fetch(event.request)
+        .then((networkResponse) => {
+          if (
+            networkResponse &&
+            networkResponse.status === 200 &&
+            (networkResponse.type === 'basic' || networkResponse.type === 'cors')
+          ) {
+            const responseToCache = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(event.request, responseToCache);
+            });
+          }
+          return networkResponse;
+        })
+        .catch(async () => {
+          const cached = await caches.match(event.request);
+          return cached || Response.error();
+        })
+    );
+    return;
+  }
+
+  // Stale-while-revalidate for static code bundles (icons, manifest, hashed JS/CSS)
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {
       const fetchPromise = fetch(event.request)

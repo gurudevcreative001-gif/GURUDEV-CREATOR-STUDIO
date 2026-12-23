@@ -5,12 +5,13 @@ import type {
   SiteSettings,
 } from '../types/design.ts';
 import { isImageUrlReferencedInSettings } from './galleryUtils.ts';
+import { isUrlLockedAnywhere } from './photoLockUtils.ts';
 import { getServiceGalleryPhotos } from './serviceDetailsUtils.ts';
 
 /**
  * Checks whether a stored media URL is still referenced by ANY remaining slot
- * in SiteSettings (including owner photo & logo editor default logo), ANY remaining service,
- * ANY active ServiceLogoRecord, or ANY DynamicMenuItem.
+ * in SiteSettings (including owner photo & logo editor default logo), ANY locked photo entry,
+ * ANY remaining service, ANY active ServiceLogoRecord, or ANY DynamicMenuItem.
  */
 export function isMediaUrlStillReferenced(
   url: string,
@@ -22,6 +23,9 @@ export function isMediaUrlStillReferenced(
   const trimmed = String(url || '').trim();
   if (!trimmed) return false;
 
+  if (isUrlLockedAnywhere(settings.lockedPhotos, trimmed)) {
+    return true;
+  }
   if (isImageUrlReferencedInSettings(settings, trimmed)) {
     return true;
   }

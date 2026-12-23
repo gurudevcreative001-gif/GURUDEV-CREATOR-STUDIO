@@ -44,10 +44,13 @@ import type {
   NotificationItem,
   OrderRecord,
   OrderStatus,
+  OrderTrackingHistoryEntry,
   OrderTrackingRecord,
+  OrderTrackingStage,
   PaymentMethodOption,
   PaymentVerificationStatus,
   PhoneOrderIndex,
+  PhotoLockMap,
   PromotionalOffer,
   ServiceCategoryConfig,
   ServiceItem,
@@ -80,6 +83,18 @@ import {
   normalizeMediaBackupsMap,
   sanitizePersistedMediaUrl,
 } from '../utils/permanentMediaUtils';
+import {
+  enforceLockedPhotosOnSettings,
+  enforceLockedServicePhotos,
+  formatPhotoLockedWarning,
+  getLockedPhotoEntry,
+  getLockedServicePhotoUrls,
+  isPhotoLocked,
+  normalizeLockedPhotosMap,
+  offerBannerLockKey,
+  serviceLogoLockKey,
+  togglePhotoLockInMap,
+} from '../utils/photoLockUtils';
 import { OFFICIAL_OWNER_EMAIL, OFFICIAL_OWNER_NAME } from '../utils/profileUtils';
 import {
   computeOrderIdKey,
@@ -91,6 +106,13 @@ import {
   isValidOrderIdFormat,
   normalizeOrderStatus,
 } from '../utils/orderUtils';
+import {
+  appendTrackingHistoryEntry,
+  isValidTrackingStageValue,
+  mapOrderStatusToStage,
+  normalizeTrackingHistoryList,
+  TRACKING_STAGE_MAP,
+} from '../utils/orderTrackingTimeline';
 import {
   calculateServicePricing,
   normalizeServiceDiscountFields,
@@ -109,17 +131,25 @@ import {
   buildServiceLogoFirestorePayload,
   normalizeServiceLogoRecord,
 } from '../utils/serviceLogoUtils';
+import { normalizeServicePackagesMap } from '../utils/servicePackages';
 import { resolveWhatsAppCommunityUrl } from '../utils/whatsappConfig';
 
 
+import { normalizeAiDesignTheme } from '../utils/aiDesignTheme';
+import { normalizeCustomFontSettings } from '../utils/customFontUtils';
+import {
+  normalizeIconBackgroundSettings,
+  normalizeOptionalIconBackgroundSettings,
+} from '../utils/iconBackgroundUtils';
 import {
   buildSiteSettingsFirestorePayload,
   normalizeGalleryImages,
   normalizeSectionPhotos,
   normalizeSliderImages,
+  normalizeSplashScreenConfig,
 } from './siteSettingsPayload';
 
-export { normalizeGalleryImages, normalizeSectionPhotos, normalizeSliderImages };
+export { normalizeGalleryImages, normalizeSectionPhotos, normalizeSliderImages, normalizeSplashScreenConfig };
 
 const ORDER_DOC_ID_SAFE = () =>
   `ord_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -230,8 +260,16 @@ export function subscribeNotifications(
         ...(d.data() as Omit<NotificationItem, 'id'>),
       }));
       list.sort((a, b) => {
-        const timeA = timestampToMs(a.createdAt) || (a.date ? new Date(a.date).getTime() : 0);
-        const timeB = timestampToMs(b.createdAt) || (b.date ? new Date(b.date).getTime() : 0);
+        const timeA = a.createdAt
+          ? timestampToMs(a.createdAt)
+          : a.date
+            ? new Date(a.date).getTime() || 0
+            : 0;
+        const timeB = b.createdAt
+          ? timestampToMs(b.createdAt)
+          : b.date
+            ? new Date(b.date).getTime() || 0
+            : 0;
         return timeB - timeA;
       });
       onData(list);
@@ -541,13 +579,17 @@ export async function upsertPromoOffer(
       }
     }
 
+    const lockedPhotos = await fetchCurrentLockedPhotos();
+    const lockedBanner = getLockedPhotoEntry(lockedPhotos, offerBannerLockKey(clean.id));
+    const resolvedBannerUrl = lockedBanner ? lockedBanner.url : clean.bannerUrl;
+
     const payload = {
       id: clean.id,
       title: clean.title,
       description: clean.description,
       discountPercent: clean.discountPercent,
       discountAmount: clean.discountAmount,
-      bannerUrl: clean.bannerUrl,
+      bannerUrl: resolvedBannerUrl,
       promoCode: clean.promoCode,
       startDate: clean.startDate,
       expiryDate: clean.expiryDate,
@@ -573,6 +615,10 @@ export async function deletePromoOffer(id: string): Promise<void> {
   const path = `promo_offers/${cleanId}`;
   try {
     await ensureFreshAdminAuthToken();
+    const lockedPhotos = await fetchCurrentLockedPhotos();
+    if (isPhotoLocked(lockedPhotos, offerBannerLockKey(cleanId))) {
+      throw new Error(formatPhotoLockedWarning('Offer banner'));
+    }
     const batch = writeBatch(db);
     batch.delete(doc(db, 'promo_offers', cleanId));
     await batch.commit();
@@ -626,8 +672,13 @@ export function subscribeSiteSettings(
           typeof raw.logoUrl === 'string'
             ? sanitizePersistedMediaUrl(raw.logoUrl, 1000)
             : DEFAULT_SITE_SETTINGS.logoUrl,
+        splashLogoUrl:
+          typeof raw.splashLogoUrl === 'string'
+            ? sanitizePersistedMediaUrl(raw.splashLogoUrl, 1000)
+            : '',
         bannerImageUrl: sanitizePersistedMediaUrl(raw.bannerImageUrl, 1000),
         mediaBackups: normalizeMediaBackupsMap(raw.mediaBackups),
+        lockedPhotos: normalizeLockedPhotosMap(raw.lockedPhotos),
         whatsappNumber:
           !raw.whatsappNumber || raw.whatsappNumber === '919876543210'
             ? DEFAULT_SITE_SETTINGS.whatsappNumber
@@ -672,8 +723,17 @@ export function subscribeSiteSettings(
           allowLegacyVideoUpgrade: !raw.videoEditingSeeded,
         }),
         logoEditorSettings: normalizeLogoEditorSettings(raw.logoEditorSettings),
+        servicePackages: normalizeServicePackagesMap(raw.servicePackages),
         videoEditingSeeded: Boolean(raw.videoEditingSeeded),
         defaultPricesSeeded: Boolean(raw.defaultPricesSeeded),
+        splashScreenSettings: normalizeSplashScreenConfig(raw.splashScreenSettings),
+        ...(normalizeOptionalIconBackgroundSettings(raw.iconBackgroundSettings)
+          ? {
+              iconBackgroundSettings: normalizeOptionalIconBackgroundSettings(
+                raw.iconBackgroundSettings
+              ),
+            }
+          : {}),
         menuVisibility: normalizeMenuVisibility(raw.menuVisibility, DEFAULT_MENU_VISIBILITY),
       });
     },
@@ -897,7 +957,7 @@ export function uploadFileWithProgress(
       storagePath.startsWith('public-assets/') || storagePath.startsWith('site-media/');
     const task = uploadBytesResumable(storageRef, file, {
       contentType: file.type || 'application/octet-stream',
-      ...(isPublicAsset ? { cacheControl: 'public,max-age=31536000' } : {}),
+      ...(isPublicAsset ? { cacheControl: 'public,max-age=300,must-revalidate' } : {}),
     });
 
     let settled = false;
@@ -1011,6 +1071,9 @@ export interface CreateOrderPayload {
   servicePrice: number;
   discountAmount: number;
   finalAmount: number;
+  quantity?: number;
+  startCount?: number;
+  orderLink?: string;
   designSize: string;
   language: DesignLanguage;
   designText: string;
@@ -1066,9 +1129,31 @@ export async function submitCustomerOrder(
     Math.min(1000000, Math.round(Number(payload.discountAmount) || 0))
   );
   const finalAmount = Math.max(0, Math.min(1000000, Math.round(Number(payload.finalAmount) || 0)));
+  const quantity =
+    typeof payload.quantity === 'number' && Number.isFinite(payload.quantity) && payload.quantity >= 1
+      ? Math.min(1000000, Math.round(payload.quantity))
+      : 1;
+  const startCount =
+    typeof payload.startCount === 'number' && Number.isFinite(payload.startCount) && payload.startCount >= 0
+      ? Math.min(100000000, Math.round(payload.startCount))
+      : 0;
+  const cleanOrderLink = (payload.orderLink || '').trim().slice(0, 1000);
   const cleanCategoryId = (payload.categoryId || '').trim().slice(0, 80);
   const cleanCategory = (payload.serviceCategory || 'Design Service').trim().slice(0, 80) || 'Design Service';
   const orderIdKey = await computeOrderIdKey(orderId);
+
+  const initialStage: OrderTrackingStage = isVerifiedRazorpay
+    ? 'processing_started'
+    : 'order_confirmed';
+  const initialHistory: OrderTrackingHistoryEntry[] = appendTrackingHistoryEntry([], {
+    stage: initialStage,
+    status: initialStatus,
+    message: isVerifiedRazorpay
+      ? 'ઓનલાઇન પેમેન્ટ વેરિફાય થયું — ઓર્ડર પર પ્રક્રિયા શરૂ થઈ ગઈ છે.'
+      : isCodOrder
+        ? 'COD ઓર્ડરની ખાતરી થઈ ગઈ છે.'
+        : 'તમારો ઓર્ડર અમને મળી ગયો છે (પેમેન્ટ વેરિફિકેશન બાકી).',
+  });
 
   const orderData: Record<string, unknown> = {
     orderId,
@@ -1085,6 +1170,9 @@ export async function submitCustomerOrder(
     servicePrice,
     discountAmount,
     finalAmount,
+    quantity,
+    startCount,
+    ...(cleanOrderLink ? { orderLink: cleanOrderLink } : {}),
     designSize: payload.designSize.trim().slice(0, 100),
     language: payload.language,
     designText: payload.designText.trim().slice(0, 2000),
@@ -1101,6 +1189,8 @@ export async function submitCustomerOrder(
     paymentScreenshotUrl: isCodOrder ? '' : payload.paymentScreenshotUrl.trim().slice(0, 1000),
     paymentStatus: initialPaymentStatus,
     status: initialStatus,
+    trackingStage: initialStage,
+    trackingHistory: initialHistory,
     adminNotes: '',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -1112,7 +1202,7 @@ export async function submitCustomerOrder(
     orderData.razorpaySignature = payload.razorpaySignature!.trim().slice(0, 128);
   }
 
-  // Sanitized tracking doc — excludes raw mobile, private uploaded files, UTR/Razorpay secrets
+  // Sanitized tracking doc — excludes raw mobile, UTR/payment screenshot, and Razorpay secrets
   const trackingData = {
     orderId,
     phoneKey,
@@ -1124,12 +1214,18 @@ export async function submitCustomerOrder(
     servicePrice,
     discountAmount,
     finalAmount,
+    quantity,
+    startCount,
+    ...(cleanOrderLink ? { orderLink: cleanOrderLink } : {}),
     designSize: orderData.designSize,
     language: orderData.language,
     requirements: orderData.requirements,
+    referencePhotos: orderData.referencePhotos,
     paymentMethod: payload.paymentMethod,
     paymentStatus: initialPaymentStatus,
     status: initialStatus,
+    trackingStage: initialStage,
+    trackingHistory: initialHistory,
     deliveryStatus: getDeliveryStatusText(initialStatus),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -1203,14 +1299,22 @@ export async function trackCustomerOrder(
       servicePrice: raw.servicePrice,
       discountAmount: raw.discountAmount,
       finalAmount: raw.finalAmount,
+      ...(typeof raw.quantity === 'number' ? { quantity: raw.quantity } : {}),
+      ...(typeof raw.startCount === 'number' ? { startCount: raw.startCount } : {}),
+      ...(typeof raw.orderLink === 'string' && raw.orderLink ? { orderLink: raw.orderLink } : {}),
       designSize: raw.designSize,
       language: raw.language,
       requirements: raw.requirements,
+      referencePhotos: Array.isArray(raw.referencePhotos)
+        ? raw.referencePhotos.filter((u): u is string => typeof u === 'string' && u.length > 0).slice(0, 10)
+        : [],
       ...(raw.paymentMethod ? { paymentMethod: raw.paymentMethod } : {}),
       paymentStatus:
         raw.paymentStatus ||
         (raw.paymentMethod === 'COD' ? 'Pending' : 'PAYMENT VERIFICATION PENDING'),
       status: normalizedStatus,
+      ...(isValidTrackingStageValue(raw.trackingStage) ? { trackingStage: raw.trackingStage } : {}),
+      trackingHistory: normalizeTrackingHistoryList(raw.trackingHistory),
       deliveryStatus: raw.deliveryStatus || getDeliveryStatusText(normalizedStatus),
       createdAt: raw.createdAt,
       updatedAt: raw.updatedAt,
@@ -1303,14 +1407,22 @@ export function subscribeOrdersByPhoneKey(
                 servicePrice: raw.servicePrice,
                 discountAmount: raw.discountAmount,
                 finalAmount: raw.finalAmount,
+                ...(typeof raw.quantity === 'number' ? { quantity: raw.quantity } : {}),
+                ...(typeof raw.startCount === 'number' ? { startCount: raw.startCount } : {}),
+                ...(typeof raw.orderLink === 'string' && raw.orderLink ? { orderLink: raw.orderLink } : {}),
                 designSize: raw.designSize,
                 language: raw.language,
                 requirements: raw.requirements,
+                referencePhotos: Array.isArray(raw.referencePhotos)
+                  ? raw.referencePhotos.filter((u): u is string => typeof u === 'string' && u.length > 0).slice(0, 10)
+                  : [],
                 ...(raw.paymentMethod ? { paymentMethod: raw.paymentMethod } : {}),
                 paymentStatus:
                   raw.paymentStatus ||
                   (raw.paymentMethod === 'COD' ? 'Pending' : 'PAYMENT VERIFICATION PENDING'),
                 status: normalizedStatus,
+                ...(isValidTrackingStageValue(raw.trackingStage) ? { trackingStage: raw.trackingStage } : {}),
+                trackingHistory: normalizeTrackingHistoryList(raw.trackingHistory),
                 deliveryStatus: raw.deliveryStatus || getDeliveryStatusText(normalizedStatus),
                 createdAt: raw.createdAt,
                 updatedAt: raw.updatedAt,
@@ -1458,14 +1570,22 @@ export function subscribeOrdersByTrackingKeys(
             servicePrice: raw.servicePrice,
             discountAmount: raw.discountAmount,
             finalAmount: raw.finalAmount,
+            ...(typeof raw.quantity === 'number' ? { quantity: raw.quantity } : {}),
+            ...(typeof raw.startCount === 'number' ? { startCount: raw.startCount } : {}),
+            ...(typeof raw.orderLink === 'string' && raw.orderLink ? { orderLink: raw.orderLink } : {}),
             designSize: raw.designSize,
             language: raw.language,
             requirements: raw.requirements,
+            referencePhotos: Array.isArray(raw.referencePhotos)
+              ? raw.referencePhotos.filter((u): u is string => typeof u === 'string' && u.length > 0).slice(0, 10)
+              : [],
             ...(raw.paymentMethod ? { paymentMethod: raw.paymentMethod } : {}),
             paymentStatus:
               raw.paymentStatus ||
               (raw.paymentMethod === 'COD' ? 'Pending' : 'PAYMENT VERIFICATION PENDING'),
             status: normalizedStatus,
+            ...(isValidTrackingStageValue(raw.trackingStage) ? { trackingStage: raw.trackingStage } : {}),
+            trackingHistory: normalizeTrackingHistoryList(raw.trackingHistory),
             deliveryStatus: raw.deliveryStatus || getDeliveryStatusText(normalizedStatus),
             createdAt: raw.createdAt,
             updatedAt: raw.updatedAt,
@@ -1560,10 +1680,17 @@ export interface AdminOrderUpdateInput {
   servicePrice?: number;
   discountAmount?: number;
   finalAmount?: number;
+  quantity?: number;
+  startCount?: number;
+  orderLink?: string;
   designSize?: string;
   language?: DesignLanguage;
   requirements?: string;
+  referencePhotos?: string[];
   status: OrderStatus;
+  trackingStage?: OrderTrackingStage;
+  trackingMessage?: string;
+  trackingTimestamp?: string;
   deliveryStatus?: string;
   paymentStatus?: PaymentVerificationStatus;
   adminNotes: string;
@@ -1575,6 +1702,8 @@ export async function updateOrderDetailsByAdmin(
   updates: AdminOrderUpdateInput
 ): Promise<{
   status: OrderStatus;
+  trackingStage: OrderTrackingStage;
+  trackingHistory: OrderTrackingHistoryEntry[];
   deliveryStatus: string;
   maskedMobile?: string;
   phoneKey?: string;
@@ -1645,6 +1774,24 @@ export async function updateOrderDetailsByAdmin(
       trackingPatch.finalAmount = cleanFinal;
     }
 
+    if (typeof updates.quantity === 'number' && Number.isFinite(updates.quantity)) {
+      const cleanQuantity = Math.max(1, Math.min(1000000, Math.round(updates.quantity)));
+      orderPatch.quantity = cleanQuantity;
+      trackingPatch.quantity = cleanQuantity;
+    }
+
+    if (typeof updates.startCount === 'number' && Number.isFinite(updates.startCount)) {
+      const cleanStartCount = Math.max(0, Math.min(100000000, Math.round(updates.startCount)));
+      orderPatch.startCount = cleanStartCount;
+      trackingPatch.startCount = cleanStartCount;
+    }
+
+    if (typeof updates.orderLink === 'string') {
+      const cleanLink = updates.orderLink.trim().slice(0, 1000);
+      orderPatch.orderLink = cleanLink;
+      trackingPatch.orderLink = cleanLink;
+    }
+
     if (typeof updates.designSize === 'string' && updates.designSize.trim().length >= 1) {
       const cleanSize = updates.designSize.trim().slice(0, 100);
       orderPatch.designSize = cleanSize;
@@ -1660,6 +1807,15 @@ export async function updateOrderDetailsByAdmin(
       const cleanReq = updates.requirements.trim().slice(0, 3000);
       orderPatch.requirements = cleanReq;
       trackingPatch.requirements = cleanReq;
+    }
+
+    if (Array.isArray(updates.referencePhotos)) {
+      const cleanMedia = updates.referencePhotos
+        .filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+        .map((u) => u.trim().slice(0, 1000))
+        .slice(0, 10);
+      orderPatch.referencePhotos = cleanMedia;
+      trackingPatch.referencePhotos = cleanMedia;
     }
 
     let nextMaskedMobile: string | undefined;
@@ -1720,14 +1876,70 @@ export async function updateOrderDetailsByAdmin(
       });
     }
 
+    const orderRef = doc(db, 'orders', orderDocId);
     const trackingRef = doc(db, 'order_tracking', trackingKey);
-    const trackingSnap = await getDoc(trackingRef);
+    const [existingOrderSnap, trackingSnap] = await Promise.all([
+      getDoc(orderRef),
+      getDoc(trackingRef),
+    ]);
+    const existingOrder = existingOrderSnap.exists()
+      ? (existingOrderSnap.data() as Partial<OrderRecord>)
+      : {};
+    const existingTracking = trackingSnap.exists()
+      ? (trackingSnap.data() as Partial<OrderTrackingRecord>)
+      : {};
+
+    const previousStage: OrderTrackingStage | undefined = isValidTrackingStageValue(
+      existingOrder.trackingStage
+    )
+      ? existingOrder.trackingStage
+      : isValidTrackingStageValue(existingTracking.trackingStage)
+        ? existingTracking.trackingStage
+        : undefined;
+
+    const nextStage: OrderTrackingStage = isValidTrackingStageValue(updates.trackingStage)
+      ? updates.trackingStage
+      : mapOrderStatusToStage(cleanStatus);
+
+    const existingHistorySource =
+      Array.isArray(existingOrder.trackingHistory) && existingOrder.trackingHistory.length > 0
+        ? existingOrder.trackingHistory
+        : existingTracking.trackingHistory;
+    const baseHistory = normalizeTrackingHistoryList(existingHistorySource);
+
+    const stageChanged = previousStage !== nextStage;
+    const statusChanged =
+      existingOrder.status !== undefined &&
+      normalizeOrderStatus(existingOrder.status) !== cleanStatus;
+    const customTrackingMsg = (updates.trackingMessage || '').trim();
+    const customTrackingTs = (updates.trackingTimestamp || '').trim();
+    const shouldAppendHistory =
+      baseHistory.length === 0 ||
+      stageChanged ||
+      statusChanged ||
+      customTrackingMsg.length > 0 ||
+      customTrackingTs.length > 0;
+
+    const nextHistory = shouldAppendHistory
+      ? appendTrackingHistoryEntry(baseHistory, {
+          stage: nextStage,
+          status: cleanStatus,
+          message:
+            customTrackingMsg ||
+            (cleanStatus === 'Cancelled'
+              ? 'ઓર્ડર રદ કરવામાં આવ્યો છે.'
+              : updates.deliveryStatus?.trim() ||
+                TRACKING_STAGE_MAP[nextStage].defaultMessage),
+          ...(customTrackingTs ? { timestamp: customTrackingTs } : {}),
+        })
+      : baseHistory;
+
+    orderPatch.trackingStage = nextStage;
+    orderPatch.trackingHistory = nextHistory;
+    trackingPatch.trackingStage = nextStage;
+    trackingPatch.trackingHistory = nextHistory;
+
     if (!trackingSnap.exists()) {
-      const orderRef = doc(db, 'orders', orderDocId);
-      const existingOrderSnap = await getDoc(orderRef);
-      const existingOrder = existingOrderSnap.exists()
-        ? (existingOrderSnap.data() as Partial<OrderRecord>)
-        : {};
       const fallbackPhoneKey =
         nextPhoneKey ||
         existingOrder.phoneKey ||
@@ -1760,6 +1972,8 @@ export async function updateOrderDetailsByAdmin(
           existingOrder.paymentStatus ||
           (existingOrder.paymentMethod === 'COD' ? 'Pending' : 'PAYMENT VERIFICATION PENDING'),
         status: cleanStatus,
+        trackingStage: nextStage,
+        trackingHistory: nextHistory,
         deliveryStatus: cleanDeliveryStatus,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -1780,15 +1994,33 @@ export async function updateOrderDetailsByAdmin(
       if (trackingPatch.requirements || existingOrder.requirements) {
         fullTrackingDoc.requirements = trackingPatch.requirements || existingOrder.requirements;
       }
+      if (typeof trackingPatch.quantity === 'number' || typeof existingOrder.quantity === 'number') {
+        fullTrackingDoc.quantity =
+          typeof trackingPatch.quantity === 'number' ? trackingPatch.quantity : existingOrder.quantity;
+      }
+      if (typeof trackingPatch.startCount === 'number' || typeof existingOrder.startCount === 'number') {
+        fullTrackingDoc.startCount =
+          typeof trackingPatch.startCount === 'number' ? trackingPatch.startCount : existingOrder.startCount;
+      }
+      if (trackingPatch.orderLink || existingOrder.orderLink) {
+        fullTrackingDoc.orderLink = trackingPatch.orderLink || existingOrder.orderLink;
+      }
+      if (Array.isArray(trackingPatch.referencePhotos) || Array.isArray(existingOrder.referencePhotos)) {
+        fullTrackingDoc.referencePhotos = Array.isArray(trackingPatch.referencePhotos)
+          ? trackingPatch.referencePhotos
+          : (existingOrder.referencePhotos || []).slice(0, 10);
+      }
       batch.set(trackingRef, fullTrackingDoc);
     } else {
       batch.set(trackingRef, trackingPatch, { merge: true });
     }
 
-    batch.update(doc(db, 'orders', orderDocId), orderPatch);
+    batch.update(orderRef, orderPatch);
     await batch.commit();
     return {
       status: cleanStatus,
+      trackingStage: nextStage,
+      trackingHistory: nextHistory,
       deliveryStatus: cleanDeliveryStatus,
       maskedMobile: nextMaskedMobile,
       phoneKey: nextPhoneKey,
@@ -1900,12 +2132,14 @@ function buildServiceFirestorePayload(
     ...discountFields,
     originalPrice: discountFields.price,
     discountedPrice: pricing.finalOfferPrice,
+    specialOfferBadge: String(service.specialOfferBadge || '').trim().slice(0, 60),
     description:
       service.description.trim().slice(0, 2000) || 'Custom graphic design service.',
     imageUrl: syncedMedia.imageUrl,
     photos: syncedMedia.photos,
     enabled: enabledFlag,
     isActive: enabledFlag,
+    orderEnabled: service.orderEnabled !== false,
     status: enabledFlag ? 'active' : 'inactive',
     displayOrder: Math.max(0, Math.min(10000, Number(service.displayOrder) || 0)),
     turnaround: (service.turnaround || '24 hrs').trim().slice(0, 60),
@@ -1922,11 +2156,42 @@ export async function upsertService(
   service: ServiceItem,
   categories: ServiceCategoryConfig[] = DEFAULT_CATEGORIES
 ): Promise<void> {
-  const payload = buildServiceFirestorePayload(service, categories);
-  const path = `services/${payload.id}`;
+  const initialPayload = buildServiceFirestorePayload(service, categories);
+  const path = `services/${initialPayload.id}`;
   try {
     await ensureFreshAdminAuthToken();
-    const docRef = doc(db, 'services', payload.id);
+    const docRef = doc(db, 'services', initialPayload.id);
+    const lockedPhotos = await fetchCurrentLockedPhotos();
+    const existingSnap = await getDoc(docRef);
+    let finalService = service;
+
+    if (existingSnap.exists()) {
+      const existingData = existingSnap.data() as Partial<ServiceItem>;
+      const existingPhotos = Array.isArray(existingData.photos)
+        ? existingData.photos.filter((p): p is string => typeof p === 'string')
+        : existingData.imageUrl
+          ? [String(existingData.imageUrl)]
+          : [];
+      const incomingPhotos = Array.isArray(initialPayload.photos) ? initialPayload.photos : [];
+      const preservedPhotos = enforceLockedServicePhotos(
+        initialPayload.id,
+        existingPhotos,
+        incomingPhotos,
+        lockedPhotos
+      );
+      if (preservedPhotos.length !== incomingPhotos.length || preservedPhotos.some((u, i) => u !== incomingPhotos[i])) {
+        const lockedCoverUrls = getLockedServicePhotoUrls(initialPayload.id, existingPhotos, lockedPhotos);
+        const existingCover = String(existingData.imageUrl || '').trim();
+        const coverIsLocked = Boolean(existingCover && lockedCoverUrls.includes(existingCover));
+        finalService = {
+          ...service,
+          photos: preservedPhotos,
+          imageUrl: coverIsLocked ? existingCover : service.imageUrl || preservedPhotos[0] || '',
+        };
+      }
+    }
+
+    const payload = buildServiceFirestorePayload(finalService, categories);
     await setDoc(docRef, payload);
     const confirmed = await getDocFromServer(docRef);
     if (!confirmed.exists()) {
@@ -1941,11 +2206,89 @@ export async function deleteServiceItem(serviceId: string): Promise<void> {
   const path = `services/${serviceId}`;
   try {
     await ensureFreshAdminAuthToken();
+    const docRef = doc(db, 'services', serviceId);
+    const [lockedPhotos, existingSnap] = await Promise.all([
+      fetchCurrentLockedPhotos(),
+      getDoc(docRef),
+    ]);
+    if (existingSnap.exists()) {
+      const existingData = existingSnap.data() as Partial<ServiceItem>;
+      const existingPhotos = Array.isArray(existingData.photos)
+        ? existingData.photos.filter((p): p is string => typeof p === 'string')
+        : existingData.imageUrl
+          ? [String(existingData.imageUrl)]
+          : [];
+      const lockedUrls = getLockedServicePhotoUrls(serviceId, existingPhotos, lockedPhotos);
+      if (lockedUrls.length > 0) {
+        throw new Error(
+          formatPhotoLockedWarning(`${existingData.name || 'Service'} (${lockedUrls.length} locked photo${lockedUrls.length > 1 ? 's' : ''})`)
+        );
+      }
+    }
     const batch = writeBatch(db);
-    batch.delete(doc(db, 'services', serviceId));
+    batch.delete(docRef);
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Safely deletes a category document entry from site settings and optionally deletes
+ * its sub-service documents from `/services`. NEVER touches `/orders` or `/order_tracking`,
+ * so all historical customer orders remain 100% intact.
+ */
+export async function deleteCategoryAndOptionalServices(
+  nextSettingsWithRemainingCategories: SiteSettings,
+  serviceIdsToDelete: string[]
+): Promise<void> {
+  try {
+    await ensureFreshAdminAuthToken();
+    await updateSiteSettings(nextSettingsWithRemainingCategories);
+
+    const uniqueIds = Array.from(
+      new Set(serviceIdsToDelete.map((id) => String(id || '').trim()).filter(Boolean))
+    );
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      for (const id of uniqueIds.slice(i, i + CHUNK_SIZE)) {
+        batch.delete(doc(db, 'services', id));
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'settings/site');
+  }
+}
+
+/**
+ * Safely syncs missing categories & sub-services for the 5 Main Categories / 77 Sub-Services
+ * catalog without overwriting any existing service prices, discounts, logos, orders, or customer data.
+ */
+export async function syncFiveMainCatalogNonDestructive(
+  currentSettings: SiteSettings,
+  nextCategories: ServiceCategoryConfig[],
+  servicesToAdd: ServiceItem[]
+): Promise<void> {
+  try {
+    await ensureFreshAdminAuthToken();
+    await updateSiteSettings({
+      ...currentSettings,
+      categories: nextCategories,
+    });
+
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < servicesToAdd.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      for (const svc of servicesToAdd.slice(i, i + CHUNK_SIZE)) {
+        const payload = buildServiceFirestorePayload(svc, nextCategories);
+        batch.set(doc(db, 'services', payload.id), payload);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'services');
   }
 }
 
@@ -2086,14 +2429,131 @@ export async function reorderServices(orderedServices: ServiceItem[]): Promise<v
   }
 }
 
+export async function fetchLatestLockedPhotosFromServer(): Promise<PhotoLockMap> {
+  const siteRef = doc(db, 'settings', 'site');
+  try {
+    const snap = await getDocFromServer(siteRef);
+    if (!snap.exists()) return {};
+    return normalizeLockedPhotosMap(snap.data()?.lockedPhotos);
+  } catch {
+    const fallbackSnap = await getDoc(siteRef);
+    if (!fallbackSnap.exists()) return {};
+    return normalizeLockedPhotosMap(fallbackSnap.data()?.lockedPhotos);
+  }
+}
+
+async function fetchCurrentLockedPhotos(): Promise<PhotoLockMap> {
+  return fetchLatestLockedPhotosFromServer();
+}
+
+export async function setPhotoLockStatus(
+  lockKey: string,
+  url: string,
+  lock: boolean
+): Promise<PhotoLockMap> {
+  const path = 'settings/site';
+  try {
+    await ensureFreshAdminAuthToken();
+    const siteRef = doc(db, 'settings', 'site');
+    const committedLocks = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(siteRef);
+      const existingData = snap.exists() ? (snap.data() as Partial<SiteSettings>) : {};
+      const currentLocks = normalizeLockedPhotosMap(existingData.lockedPhotos);
+      const updatedLocks = togglePhotoLockInMap(currentLocks, lockKey, url, lock);
+      if (snap.exists()) {
+        tx.update(siteRef, {
+          lockedPhotos: updatedLocks,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.set(siteRef, {
+          ...buildSiteSettingsFirestorePayload({
+            ...DEFAULT_SITE_SETTINGS,
+            lockedPhotos: updatedLocks,
+          }),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return updatedLocks;
+    });
+
+    return normalizeLockedPhotosMap(committedLocks);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export async function saveSplashLogoUrl(nextUrl: string): Promise<string> {
+  const path = 'settings/site';
+  const cleanUrl = sanitizePersistedMediaUrl(nextUrl, 1000);
+  try {
+    await ensureFreshAdminAuthToken();
+    const siteRef = doc(db, 'settings', 'site');
+    await runTransaction(db, async (tx) => {
+      const existingSnap = await tx.get(siteRef);
+      const existingData = existingSnap.exists()
+        ? (existingSnap.data() as Partial<SiteSettings>)
+        : null;
+      const liveLocks = normalizeLockedPhotosMap(existingData?.lockedPhotos);
+      if (getLockedPhotoEntry(liveLocks, 'splashLogo')) {
+        throw new Error(formatPhotoLockedWarning('Splash Screen Logo'));
+      }
+      const nextSplashScreenSettings = {
+        ...normalizeSplashScreenConfig(existingData?.splashScreenSettings),
+        logoUrl: cleanUrl,
+      };
+      if (existingSnap.exists()) {
+        tx.update(siteRef, {
+          splashLogoUrl: cleanUrl,
+          splashScreenSettings: nextSplashScreenSettings,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.set(siteRef, {
+          ...buildSiteSettingsFirestorePayload({
+            ...DEFAULT_SITE_SETTINGS,
+            splashLogoUrl: cleanUrl,
+            splashScreenSettings: nextSplashScreenSettings,
+            lockedPhotos: liveLocks,
+          }),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+    const confirmedSnap = await getDocFromServer(siteRef);
+    if (!confirmedSnap.exists()) {
+      throw new Error('Splash Screen Logo could not be confirmed after save.');
+    }
+    return sanitizePersistedMediaUrl(
+      (confirmedSnap.data() as Partial<SiteSettings>)?.splashLogoUrl,
+      1000
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
 export async function updateSiteSettings(settings: SiteSettings): Promise<void> {
   const path = 'settings/site';
   try {
     await ensureFreshAdminAuthToken();
     const siteRef = doc(db, 'settings', 'site');
-    await setDoc(siteRef, {
-      ...buildSiteSettingsFirestorePayload(settings),
-      updatedAt: serverTimestamp(),
+    await runTransaction(db, async (tx) => {
+      const existingSnap = await tx.get(siteRef);
+      const existingData = existingSnap.exists()
+        ? (existingSnap.data() as Partial<SiteSettings>)
+        : null;
+      const liveLocks = normalizeLockedPhotosMap(existingData?.lockedPhotos);
+      const enforcedSettings = enforceLockedPhotosOnSettings(existingData, settings, liveLocks);
+      tx.set(siteRef, {
+        ...buildSiteSettingsFirestorePayload({
+          ...enforcedSettings,
+          lockedPhotos: liveLocks,
+        }),
+        updatedAt: serverTimestamp(),
+      });
     });
     const confirmedSnap = await getDocFromServer(siteRef);
     if (!confirmedSnap.exists()) {
@@ -2101,6 +2561,135 @@ export async function updateSiteSettings(settings: SiteSettings): Promise<void> 
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveAiDesignTheme(
+  nextTheme: NonNullable<SiteSettings['aiDesignTheme']>,
+  backupPreviousTheme?: NonNullable<SiteSettings['aiDesignTheme']> | null
+): Promise<void> {
+  const path = 'settings/site';
+  try {
+    await ensureFreshAdminAuthToken();
+    const siteRef = doc(db, 'settings', 'site');
+    const safeNext = normalizeAiDesignTheme(nextTheme);
+    const safeBackup = backupPreviousTheme
+      ? normalizeAiDesignTheme(backupPreviousTheme)
+      : undefined;
+
+    await runTransaction(db, async (tx) => {
+      const existingSnap = await tx.get(siteRef);
+      const existingData = existingSnap.exists()
+        ? (existingSnap.data() as Partial<SiteSettings>)
+        : {};
+      const liveLocks = normalizeLockedPhotosMap(existingData.lockedPhotos);
+      const merged: Partial<SiteSettings> = {
+        ...DEFAULT_SITE_SETTINGS,
+        ...existingData,
+        lockedPhotos: liveLocks,
+        aiDesignTheme: safeNext,
+        ...(safeBackup ? { previousAiDesignTheme: safeBackup } : {}),
+      };
+      tx.set(siteRef, {
+        ...buildSiteSettingsFirestorePayload(merged),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    const confirmedSnap = await getDocFromServer(siteRef);
+    if (!confirmedSnap.exists()) {
+      throw new Error('Website theme could not be confirmed after save.');
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export async function saveCustomFontSettings(
+  nextFontSettings: NonNullable<SiteSettings['fontSettings']>
+): Promise<NonNullable<SiteSettings['fontSettings']>> {
+  const path = 'settings/site';
+  try {
+    await ensureFreshAdminAuthToken();
+    const siteRef = doc(db, 'settings', 'site');
+    const safeNext = normalizeCustomFontSettings({
+      ...nextFontSettings,
+      updatedAtIso: new Date().toISOString(),
+    });
+
+    await runTransaction(db, async (tx) => {
+      const existingSnap = await tx.get(siteRef);
+      const existingData = existingSnap.exists()
+        ? (existingSnap.data() as Partial<SiteSettings>)
+        : {};
+      const liveLocks = normalizeLockedPhotosMap(existingData.lockedPhotos);
+      const merged: Partial<SiteSettings> = {
+        ...DEFAULT_SITE_SETTINGS,
+        ...existingData,
+        lockedPhotos: liveLocks,
+        fontSettings: safeNext,
+      };
+      const payload = buildSiteSettingsFirestorePayload(merged);
+      if (safeNext.fonts.length === 0) {
+        delete payload.fontSettings;
+      }
+      tx.set(siteRef, {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    const confirmedSnap = await getDocFromServer(siteRef);
+    if (!confirmedSnap.exists()) {
+      throw new Error('Custom font settings could not be confirmed after save.');
+    }
+    return safeNext;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
+  }
+}
+
+export async function saveIconBackgroundSettings(
+  nextIconBgSettings: NonNullable<SiteSettings['iconBackgroundSettings']>
+): Promise<NonNullable<SiteSettings['iconBackgroundSettings']>> {
+  const path = 'settings/site';
+  try {
+    await ensureFreshAdminAuthToken();
+    const siteRef = doc(db, 'settings', 'site');
+    const safeNext = normalizeIconBackgroundSettings({
+      ...nextIconBgSettings,
+      updatedAtIso: new Date().toISOString(),
+    });
+
+    await runTransaction(db, async (tx) => {
+      const existingSnap = await tx.get(siteRef);
+      const existingData = existingSnap.exists()
+        ? (existingSnap.data() as Partial<SiteSettings>)
+        : {};
+      const liveLocks = normalizeLockedPhotosMap(existingData.lockedPhotos);
+      const merged: Partial<SiteSettings> = {
+        ...DEFAULT_SITE_SETTINGS,
+        ...existingData,
+        lockedPhotos: liveLocks,
+        iconBackgroundSettings: safeNext,
+      };
+      const payload = buildSiteSettingsFirestorePayload(merged);
+      tx.set(siteRef, {
+        ...payload,
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    const confirmedSnap = await getDocFromServer(siteRef);
+    if (!confirmedSnap.exists()) {
+      throw new Error('Icon & Background customization settings could not be confirmed after save.');
+    }
+    return safeNext;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+    throw error;
   }
 }
 
@@ -2139,6 +2728,11 @@ export async function saveServiceLogoRecord(
   const path = `service_logos/${payload.targetId}`;
   try {
     await ensureFreshAdminAuthToken();
+    const lockedPhotos = await fetchCurrentLockedPhotos();
+    const lockedLogo = getLockedPhotoEntry(lockedPhotos, serviceLogoLockKey(payload.targetId));
+    if (lockedLogo && lockedLogo.url !== String(payload.logoUrl || '').trim()) {
+      throw new Error(formatPhotoLockedWarning(payload.serviceName || 'Service Logo'));
+    }
     const docRef = doc(db, 'service_logos', payload.targetId);
     await setDoc(docRef, {
       ...payload,
@@ -2164,6 +2758,10 @@ export async function deleteServiceLogoRecord(targetId: string): Promise<void> {
   const path = `service_logos/${cleanId}`;
   try {
     await ensureFreshAdminAuthToken();
+    const lockedPhotos = await fetchCurrentLockedPhotos();
+    if (isPhotoLocked(lockedPhotos, serviceLogoLockKey(cleanId))) {
+      throw new Error(formatPhotoLockedWarning('Service Logo'));
+    }
     const batch = writeBatch(db);
     batch.delete(doc(db, 'service_logos', cleanId));
     await batch.commit();
@@ -2240,7 +2838,8 @@ export async function resetCatalogToDefaultPrices(
 export async function seedDefaultsIfNeeded(force = false): Promise<void> {
   try {
     const existingServices = await getDocs(collection(db, 'services'));
-    const existingSettings = await getDoc(doc(db, 'settings', 'site'));
+    const siteRef = doc(db, 'settings', 'site');
+    const existingSettings = await getDocFromServer(siteRef).catch(() => getDoc(siteRef));
     const prevData = existingSettings.exists()
       ? (existingSettings.data() as Partial<SiteSettings>)
       : {};
@@ -2319,13 +2918,27 @@ export async function seedDefaultsIfNeeded(force = false): Promise<void> {
     }
 
     if (force || !existingSettings.exists() || needsVideoEditingSeed || needsDefaultPricesSeed) {
-      await setDoc(doc(db, 'settings', 'site'), {
-        ...buildSiteSettingsFirestorePayload(prevData, {
-          useDefaultLogoIfMissing: true,
-          useDefaultQrIfMissing: true,
-          forceSeededFlags: true,
-        }),
-        updatedAt: serverTimestamp(),
+      await runTransaction(db, async (tx) => {
+        const liveSnap = await tx.get(siteRef);
+        const liveData = liveSnap.exists()
+          ? (liveSnap.data() as Partial<SiteSettings>)
+          : {};
+        const liveLocks = normalizeLockedPhotosMap(liveData.lockedPhotos);
+        tx.set(siteRef, {
+          ...buildSiteSettingsFirestorePayload(
+            {
+              ...prevData,
+              ...liveData,
+              lockedPhotos: liveLocks,
+            },
+            {
+              useDefaultLogoIfMissing: true,
+              useDefaultQrIfMissing: true,
+              forceSeededFlags: true,
+            }
+          ),
+          updatedAt: serverTimestamp(),
+        });
       });
     }
   } catch (error) {

@@ -265,6 +265,22 @@ test('resolveInitialBootView always lands on home (/) for direct internal URLs a
   }
 });
 
+test('resolveInitialBootView opens my-orders only for explicit valid ?track=GD-... links', () => {
+  const storage = createMemoryStorage();
+  assert.deepEqual(
+    resolveInitialBootView({ pathname: '/', hash: '', search: '?track=GD-261218-1234', storage }),
+    { initialView: 'my-orders', shouldNormalizeUrl: true, targetUrl: '/?track=GD-261218-1234#my-orders' }
+  );
+  assert.deepEqual(
+    resolveInitialBootView({ pathname: '/', hash: '', search: '?orderId=gd-261218-5678', storage }),
+    { initialView: 'my-orders', shouldNormalizeUrl: true, targetUrl: '/?orderId=gd-261218-5678#my-orders' }
+  );
+  assert.deepEqual(
+    resolveInitialBootView({ pathname: '/', hash: '', search: '?track=invalid', storage }),
+    { initialView: 'home', shouldNormalizeUrl: false, targetUrl: '/?track=invalid' }
+  );
+});
+
 test('pending OAuth redirect flag is one-time and expires safely so refreshes return to home', () => {
   const storage = createMemoryStorage();
   const t0 = 1_700_000_000_000;
@@ -342,4 +358,80 @@ test('resolveReopenResetView always returns home for customer views and preserve
   assert.equal(resolveReopenResetView('admin'), 'admin');
 });
 
+test('service-detail hash and parent back flow work cleanly', () => {
+  assert.equal(parseAppViewFromLocation('/', '#service/ig-reel-edit'), 'service-detail');
+  assert.equal(getHashForAppView('service-detail'), '#service');
+  assert.equal(
+    getParentBackView({ activeView: 'service-detail', hasCategoryContext: true }),
+    'services'
+  );
+  assert.equal(
+    getParentBackView({ activeView: 'service-detail', hasCategoryContext: false }),
+    'home'
+  );
+  assert.equal(
+    getParentBackView({
+      activeView: 'order-form',
+      hasCategoryContext: true,
+      viewStack: ['home', 'order-form'],
+    }),
+    'home'
+  );
+  assert.equal(
+    getParentBackView({
+      activeView: 'payment',
+      viewStack: ['home', 'services', 'service-detail', 'order-form', 'payment'],
+    }),
+    'order-form'
+  );
+  assert.equal(
+    getParentBackView({
+      activeView: 'admin',
+      viewStack: ['home', 'profile', 'admin'],
+    }),
+    'profile'
+  );
+  assert.equal(
+    getParentBackView({
+      activeView: 'gmail',
+      viewStack: ['home', 'gmail'],
+    }),
+    'home'
+  );
+});
 
+test('full multi-step forward and backward stack traversal never loops', () => {
+  let stack = pushViewHistoryStack(['home'], 'services');
+  stack = pushViewHistoryStack(stack, 'service-detail');
+  stack = pushViewHistoryStack(stack, 'order-form');
+  stack = pushViewHistoryStack(stack, 'payment');
+  assert.deepEqual(stack, [
+    'home',
+    'services',
+    'service-detail',
+    'order-form',
+    'payment',
+  ]);
+  // Stepping back from payment -> order-form -> service-detail -> services -> home
+  stack = pushViewHistoryStack(stack, 'order-form');
+  assert.deepEqual(stack, ['home', 'services', 'service-detail', 'order-form']);
+  stack = pushViewHistoryStack(stack, 'service-detail');
+  assert.deepEqual(stack, ['home', 'services', 'service-detail']);
+  stack = pushViewHistoryStack(stack, 'services');
+  assert.deepEqual(stack, ['home', 'services']);
+  stack = pushViewHistoryStack(stack, 'home');
+  assert.deepEqual(stack, ['home']);
+});
+
+test('legacy #packages hashes safely resolve to services or service-detail and order-form steps back to service-detail', () => {
+  assert.equal(parseAppViewFromLocation('/', '#packages'), 'services');
+  assert.equal(parseAppViewFromLocation('/', '#packages/ig-reel-edit'), 'service-detail');
+  assert.equal(
+    getParentBackView({
+      activeView: 'order-form',
+      hasCategoryContext: true,
+      viewStack: ['home', 'services', 'service-detail', 'order-form'],
+    }),
+    'service-detail'
+  );
+});

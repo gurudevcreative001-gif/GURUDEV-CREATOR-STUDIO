@@ -7,9 +7,11 @@ import {
   Download,
   ExternalLink,
   Eye,
+  Mail,
   MessageCircle,
   RefreshCw,
   Search,
+  ShieldCheck,
   Trash2,
   X,
   XCircle,
@@ -28,6 +30,7 @@ import {
   type DesignLanguage,
   type OrderRecord,
   type OrderStatus,
+  type OrderTrackingStage,
   type PaymentVerificationStatus,
   type ServiceItem,
   type SiteSettings,
@@ -48,9 +51,21 @@ import {
   isPaymentSettled,
   normalizeOrderStatus,
 } from '../../utils/orderUtils';
+import {
+  TRACKING_STAGE_LIST,
+  TRACKING_STAGE_MAP,
+  combineLocalDateAndTimeToIso,
+  formatCurrentLocalDateInput,
+  formatCurrentLocalTimeInput,
+  isValidTrackingStageValue,
+  isVideoMediaUrl,
+  mapOrderStatusToStage,
+  mapStageToOrderStatus,
+} from '../../utils/orderTrackingTimeline';
 import { resolveAssetUrl } from '../../utils/assetUrl';
 import { formatFirestoreUiError } from '../../utils/firestoreUiError';
 import { BouncingDots } from '../Loaders';
+import { OrderTrackingTimeline } from '../OrderTrackingTimeline';
 
 export type AdminOrdersFilterMode =
   | 'ALL'
@@ -77,6 +92,7 @@ interface AdminOrdersPanelProps {
   focusOrderId?: string | null;
   onClearFocusOrder?: () => void;
   titleOverride?: string;
+  onComposeOrderEmail?: (order: OrderRecord) => void;
 }
 
 const FILTER_TABS: ReadonlyArray<{ label: string; mode: AdminOrdersFilterMode }> = [
@@ -150,11 +166,22 @@ const StorageAttachmentPreview: React.FC<{
   }, [urlOrPath]);
 
   const cleanResolvedUrl = resolveAssetUrl(resolvedUrl);
+  const isVideoFile = isVideoMediaUrl(cleanResolvedUrl || urlOrPath);
 
   return (
     <div className="space-y-2">
       {cleanResolvedUrl ? (
-        <img src={cleanResolvedUrl} alt={alt} referrerPolicy="no-referrer" className={imgClassName} />
+        isVideoFile ? (
+          <video
+            src={cleanResolvedUrl}
+            controls
+            playsInline
+            preload="metadata"
+            className={`${imgClassName} bg-slate-900`}
+          />
+        ) : (
+          <img src={cleanResolvedUrl} alt={alt} referrerPolicy="no-referrer" className={imgClassName} />
+        )
       ) : (
         <div className="w-full h-28 rounded-lg bg-[#ACC0ED]/25 border border-[#ACC0ED] flex items-center justify-center text-[11px] text-[#000000]/65 px-2 text-center">
           {loadFailed ? (
@@ -209,6 +236,7 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
   focusOrderId,
   onClearFocusOrder,
   titleOverride,
+  onComposeOrderEmail,
 }) => {
   const { withLoading } = useLoading();
   const [activeFilterMode, setActiveFilterMode] =
@@ -229,7 +257,15 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
   const [editServicePrice, setEditServicePrice] = useState('0');
   const [editDiscountAmount, setEditDiscountAmount] = useState('0');
   const [editFinalAmount, setEditFinalAmount] = useState('0');
+  const [editQuantity, setEditQuantity] = useState('1');
+  const [editStartCount, setEditStartCount] = useState('0');
+  const [editOrderLink, setEditOrderLink] = useState('');
   const [editStatus, setEditStatus] = useState<OrderStatus>('Pending');
+  const [editTrackingStage, setEditTrackingStage] =
+    useState<OrderTrackingStage>('order_confirmed');
+  const [editTrackingMessage, setEditTrackingMessage] = useState('');
+  const [editTrackingDate, setEditTrackingDate] = useState('');
+  const [editTrackingTime, setEditTrackingTime] = useState('');
   const [editDeliveryStatus, setEditDeliveryStatus] = useState('');
   const [editPaymentStatus, setEditPaymentStatus] = useState<PaymentVerificationStatus>(
     'PAYMENT VERIFICATION PENDING'
@@ -241,6 +277,14 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [checkingRazorpay, setCheckingRazorpay] = useState(false);
+  const [razorpayLiveCheck, setRazorpayLiveCheck] = useState<{
+    status: string;
+    captured: boolean;
+    mode: string;
+    amountInInr: number;
+    method: string;
+    orderId: string | null;
+  } | null>(null);
 
   useEffect(() => {
     setActiveFilterMode(statusFilterMode);
@@ -343,10 +387,19 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
         const matchName = o.customerName.toLowerCase().includes(q);
         const matchRef = (o.paymentReference || '').toLowerCase().includes(q);
         const matchRzp = (o.razorpayPaymentId || '').toLowerCase().includes(q);
+        const matchRzpOrder = (o.razorpayOrderId || '').toLowerCase().includes(q);
         const matchMethod =
           (o.paymentMethod || '').toLowerCase().includes(q) ||
           formatPaymentMethodLabel(o.paymentMethod).toLowerCase().includes(q);
-        if (!matchId && !matchMobile && !matchName && !matchRef && !matchRzp && !matchMethod) {
+        if (
+          !matchId &&
+          !matchMobile &&
+          !matchName &&
+          !matchRef &&
+          !matchRzp &&
+          !matchRzpOrder &&
+          !matchMethod
+        ) {
           return false;
         }
       }
@@ -361,6 +414,54 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
     dateFilter,
     searchTerm,
   ]);
+
+  const paymentSummary = useMemo(() => {
+    let totalCollectedInr = 0;
+    let razorpayVerifiedCount = 0;
+    let razorpayVerifiedInr = 0;
+    let pendingVerificationCount = 0;
+    let codCount = 0;
+    let codCollectedInr = 0;
+
+    for (const o of orders) {
+      const normalizedStatus = normalizeOrderStatus(o.status);
+      if (normalizedStatus === 'Cancelled') continue;
+      const amt =
+        typeof o.finalAmount === 'number'
+          ? o.finalAmount
+          : typeof o.servicePrice === 'number'
+            ? o.servicePrice
+            : 0;
+      const isCod = isCodPaymentMethod(o.paymentMethod);
+      const pStatus =
+        o.paymentStatus || (isCod ? 'Pending' : 'PAYMENT VERIFICATION PENDING');
+      const settled = isPaymentSettled(pStatus);
+
+      if (settled) {
+        totalCollectedInr += amt;
+      }
+      if (isCod) {
+        codCount += 1;
+        if (settled) codCollectedInr += amt;
+      }
+      if (!isCod && o.razorpayPaymentId && pStatus === 'PAYMENT VERIFIED') {
+        razorpayVerifiedCount += 1;
+        razorpayVerifiedInr += amt;
+      }
+      if (isPaymentPending(pStatus)) {
+        pendingVerificationCount += 1;
+      }
+    }
+
+    return {
+      totalCollectedInr,
+      razorpayVerifiedCount,
+      razorpayVerifiedInr,
+      pendingVerificationCount,
+      codCount,
+      codCollectedInr,
+    };
+  }, [orders]);
 
   const openOrderModal = (order: OrderRecord) => {
     const normalized = normalizeOrderStatus(order.status);
@@ -380,18 +481,36 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
     setEditServicePrice(String(origPrice));
     setEditDiscountAmount(String(discountAmt));
     setEditFinalAmount(String(finalAmt));
+    setEditQuantity(
+      String(typeof order.quantity === 'number' && order.quantity >= 1 ? order.quantity : 1)
+    );
+    setEditStartCount(
+      String(typeof order.startCount === 'number' && order.startCount >= 0 ? order.startCount : 0)
+    );
+    setEditOrderLink(order.orderLink || '');
     setEditStatus(normalized);
+    setEditTrackingStage(
+      isValidTrackingStageValue(order.trackingStage)
+        ? order.trackingStage
+        : mapOrderStatusToStage(normalized)
+    );
+    setEditTrackingMessage('');
+    const now = new Date();
+    setEditTrackingDate(formatCurrentLocalDateInput(now));
+    setEditTrackingTime(formatCurrentLocalTimeInput(now));
     setEditDeliveryStatus(getDeliveryStatusText(normalized));
     setEditPaymentStatus(order.paymentStatus || 'PAYMENT VERIFICATION PENDING');
     setEditNotes(order.adminNotes || '');
     setActionMessage(null);
     setActionError(null);
+    setRazorpayLiveCheck(null);
   };
 
   const handleCheckRazorpayStatus = async () => {
     if (!selectedOrder?.razorpayPaymentId) return;
     setCheckingRazorpay(true);
     setActionMessage(null);
+    setRazorpayLiveCheck(null);
     try {
       await withLoading(async () => {
         const idToken = await auth.currentUser?.getIdToken();
@@ -405,6 +524,9 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
         });
         const data = (await res.json()) as {
           status?: string;
+          captured?: boolean;
+          mode?: string;
+          orderId?: string | null;
           amountInInr?: number;
           method?: string;
           error?: string;
@@ -413,8 +535,16 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
           setActionError(data.error || 'Could not query Razorpay payment status.');
         } else {
           setActionError(null);
+          setRazorpayLiveCheck({
+            status: data.status || 'unknown',
+            captured: Boolean(data.captured),
+            mode: (data.mode || 'live').toUpperCase(),
+            amountInInr: Number(data.amountInInr) || 0,
+            method: data.method || 'online',
+            orderId: data.orderId || null,
+          });
           setActionMessage(
-            `Razorpay Live API: status="${data.status}", amount=₹${data.amountInInr}, method=${data.method}`
+            `Razorpay ${(data.mode || 'live').toUpperCase()} API: status="${data.status}" (${data.captured ? 'Captured' : 'Not Captured'}), amount=₹${data.amountInInr}, method=${data.method || 'online'}`
           );
         }
       }, 'Checking Razorpay payment...');
@@ -478,20 +608,37 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
   const handleSaveOrderChanges = async (
     overrideStatus?: OrderStatus,
     overridePaymentStatus?: PaymentVerificationStatus,
-    feedbackText?: string
+    feedbackText?: string,
+    overrideStage?: OrderTrackingStage
   ) => {
     if (!selectedOrder?.docId) return;
-    const nextStatus = overrideStatus || editStatus;
+    const nextStage =
+      overrideStage ||
+      (overrideStatus && overrideStatus !== editStatus
+        ? mapOrderStatusToStage(overrideStatus)
+        : editTrackingStage);
+    const nextStatus = overrideStatus || (overrideStage ? mapStageToOrderStatus(overrideStage) : editStatus);
     const nextPaymentStatus = overridePaymentStatus || editPaymentStatus;
+    const stageMeta = TRACKING_STAGE_MAP[nextStage];
+    const cleanTrackingMsg = editTrackingMessage.trim();
     const nextDeliveryStatus =
-      overrideStatus && overrideStatus !== editStatus
-        ? getDeliveryStatusText(overrideStatus)
-        : editDeliveryStatus.trim() || getDeliveryStatusText(nextStatus);
+      cleanTrackingMsg ||
+      (overrideStage && overrideStage !== editTrackingStage
+        ? stageMeta.defaultMessage
+        : overrideStatus && overrideStatus !== editStatus
+          ? getDeliveryStatusText(overrideStatus)
+          : editDeliveryStatus.trim() || stageMeta.defaultMessage || getDeliveryStatusText(nextStatus));
 
     const parsedServicePrice = Math.max(0, Math.round(Number(editServicePrice) || 0));
     const parsedDiscount = Math.max(0, Math.round(Number(editDiscountAmount) || 0));
     const parsedFinalAmount = Math.max(0, Math.round(Number(editFinalAmount) || 0));
+    const parsedQuantity = Math.max(1, Math.min(1000000, Math.round(Number(editQuantity) || 1)));
+    const parsedStartCount = Math.max(0, Math.min(100000000, Math.round(Number(editStartCount) || 0)));
 
+    const customTrackingTimestamp = combineLocalDateAndTimeToIso(
+      editTrackingDate,
+      editTrackingTime
+    );
     const resolvedCatId = resolveOrderCategoryId(
       selectedOrder,
       editServiceCategory,
@@ -516,10 +663,16 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
             servicePrice: parsedServicePrice,
             discountAmount: parsedDiscount,
             finalAmount: parsedFinalAmount,
+            quantity: parsedQuantity,
+            startCount: parsedStartCount,
+            orderLink: editOrderLink.trim().slice(0, 500),
             designSize: editDesignSize,
             language: editLanguage,
             requirements: editRequirements,
             status: nextStatus,
+            trackingStage: nextStage,
+            trackingMessage: cleanTrackingMsg,
+            ...(customTrackingTimestamp ? { trackingTimestamp: customTrackingTimestamp } : {}),
             deliveryStatus: nextDeliveryStatus,
             paymentStatus: nextPaymentStatus,
             adminNotes: editNotes,
@@ -527,6 +680,11 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
         );
 
         setEditStatus(result.status);
+        setEditTrackingStage(result.trackingStage);
+        setEditTrackingMessage('');
+        const nowAfter = new Date();
+        setEditTrackingDate(formatCurrentLocalDateInput(nowAfter));
+        setEditTrackingTime(formatCurrentLocalTimeInput(nowAfter));
         setEditDeliveryStatus(result.deliveryStatus);
         setEditPaymentStatus(nextPaymentStatus);
         setSelectedOrder({
@@ -541,10 +699,15 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
           servicePrice: parsedServicePrice,
           discountAmount: parsedDiscount,
           finalAmount: parsedFinalAmount,
+          quantity: parsedQuantity,
+          startCount: parsedStartCount,
+          orderLink: editOrderLink.trim().slice(0, 500),
           designSize: editDesignSize.trim() || selectedOrder.designSize,
           language: editLanguage,
           requirements: editRequirements.trim() || selectedOrder.requirements,
           status: result.status,
+          trackingStage: result.trackingStage,
+          trackingHistory: result.trackingHistory,
           paymentStatus: nextPaymentStatus,
           adminNotes: editNotes,
         });
@@ -625,27 +788,74 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
         </p>
       )}
 
-      {/* Payment Filter Bar (only on Payment Status tab) */}
+      {/* Payment Overview & Filter Bar (only on Payment Status tab) */}
       {viewVariant === 'payments' && (
-        <div className="bg-white border border-[#ACC0ED] rounded-2xl p-3 flex flex-wrap items-center gap-2 shadow-[0_4px_20px_rgba(18,27,48,0.08)]">
-          {PAYMENT_FILTER_TABS.map((tab) => {
-            const active = paymentFilterMode === tab.mode;
-            return (
-              <button
-                key={tab.mode}
-                type="button"
-                onClick={() => setPaymentFilterMode(tab.mode)}
-                className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer ${
-                  active
-                    ? 'bg-[#4975B9] border-[#4975B9] text-white shadow-sm'
-                    : 'bg-[#ACC0ED]/25 text-[#000000] border-[#ACC0ED] hover:border-[#4975B9]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
+        <>
+          <div
+            data-testid="admin-payments-summary"
+            className="grid grid-cols-2 lg:grid-cols-4 gap-3"
+          >
+            <div className="bg-white border border-[#ACC0ED] rounded-2xl p-3.5 shadow-[0_4px_16px_rgba(18,27,48,0.06)]">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[#000000]/60">
+                Total Verified Revenue
+              </p>
+              <p className="font-mono-tabular font-bold text-lg text-[#0F5132] mt-1">
+                {formatPriceINR(paymentSummary.totalCollectedInr)}
+              </p>
+            </div>
+            <div className="bg-white border border-[#ACC0ED] rounded-2xl p-3.5 shadow-[0_4px_16px_rgba(18,27,48,0.06)]">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[#000000]/60">
+                Razorpay Verified
+              </p>
+              <p className="font-mono-tabular font-bold text-lg text-[#4975B9] mt-1">
+                {formatPriceINR(paymentSummary.razorpayVerifiedInr)}
+              </p>
+              <p className="text-[11px] text-[#000000]/65">
+                {paymentSummary.razorpayVerifiedCount} online orders
+              </p>
+            </div>
+            <div className="bg-white border border-[#ACC0ED] rounded-2xl p-3.5 shadow-[0_4px_16px_rgba(18,27,48,0.06)]">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[#000000]/60">
+                Pending Verification
+              </p>
+              <p className="font-mono-tabular font-bold text-lg text-amber-800 mt-1">
+                {paymentSummary.pendingVerificationCount}
+              </p>
+              <p className="text-[11px] text-[#000000]/65">Awaiting confirmation</p>
+            </div>
+            <div className="bg-white border border-[#ACC0ED] rounded-2xl p-3.5 shadow-[0_4px_16px_rgba(18,27,48,0.06)]">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[#000000]/60">
+                Cash on Delivery
+              </p>
+              <p className="font-mono-tabular font-bold text-lg text-[#000000] mt-1">
+                {formatPriceINR(paymentSummary.codCollectedInr)}
+              </p>
+              <p className="text-[11px] text-[#000000]/65">
+                {paymentSummary.codCount} COD orders
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-white border border-[#ACC0ED] rounded-2xl p-3 flex flex-wrap items-center gap-2 shadow-[0_4px_20px_rgba(18,27,48,0.08)]">
+            {PAYMENT_FILTER_TABS.map((tab) => {
+              const active = paymentFilterMode === tab.mode;
+              return (
+                <button
+                  key={tab.mode}
+                  type="button"
+                  onClick={() => setPaymentFilterMode(tab.mode)}
+                  className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer ${
+                    active
+                      ? 'bg-[#4975B9] border-[#4975B9] text-white shadow-sm'
+                      : 'bg-[#ACC0ED]/25 text-[#000000] border-[#ACC0ED] hover:border-[#4975B9]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </>
       )}
 
       {/* Status Filter Tabs */}
@@ -682,7 +892,7 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search Order ID, Customer Name, Mobile or UTR..."
+            placeholder="Search Order ID, Razorpay ID, Customer, Mobile or UTR..."
             aria-label="Search orders"
             className="w-full h-10 pl-10 pr-3 rounded-xl bg-white border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:ring-2 focus:ring-[#4975B9]/25 shadow-xs"
           />
@@ -824,14 +1034,25 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                     </p>
                   )}
 
-                  {viewVariant === 'payments' && (
+                  {(viewVariant === 'payments' || order.razorpayPaymentId || order.razorpayOrderId) && (
                     <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
                       <span className="px-2 py-0.5 rounded-md bg-[#ACC0ED]/25 border border-[#ACC0ED] text-[#000000] font-medium">
                         Method: {formatPaymentMethodLabel(order.paymentMethod)}
                       </span>
+                      {order.razorpayOrderId && (
+                        <span className="px-2 py-0.5 rounded-md bg-white border border-[#ACC0ED] text-[#000000] font-mono-tabular">
+                          RZP Order: {order.razorpayOrderId}
+                        </span>
+                      )}
                       {order.razorpayPaymentId && (
                         <span className="px-2 py-0.5 rounded-md bg-white border border-[#ACC0ED] text-[#000000] font-mono-tabular">
-                          Razorpay: {order.razorpayPaymentId}
+                          Payment ID: {order.razorpayPaymentId}
+                        </span>
+                      )}
+                      {order.razorpaySignature && (
+                        <span className="px-2 py-0.5 rounded-md bg-[#41D181]/20 border border-[#2EBB6C] text-[#0F5132] font-bold inline-flex items-center gap-1">
+                          <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+                          Signature Verified
                         </span>
                       )}
                       {order.paymentScreenshotUrl && (
@@ -1118,6 +1339,57 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                 </div>
               </div>
 
+              {/* Editable Quantity & Start Count */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="space-y-1 min-w-0">
+                  <label htmlFor="admin-edit-quantity" className="block font-semibold text-[#000000]/80">
+                    Quantity
+                  </label>
+                  <input
+                    id="admin-edit-quantity"
+                    data-testid="admin-edit-quantity"
+                    type="number"
+                    min={1}
+                    max={1000000}
+                    value={editQuantity}
+                    onChange={(e) => setEditQuantity(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm font-mono-tabular text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                  />
+                </div>
+
+                <div className="space-y-1 min-w-0">
+                  <label htmlFor="admin-edit-start-count" className="block font-semibold text-[#000000]/80">
+                    Start Count
+                  </label>
+                  <input
+                    id="admin-edit-start-count"
+                    data-testid="admin-edit-start-count"
+                    type="number"
+                    min={0}
+                    max={100000000}
+                    value={editStartCount}
+                    onChange={(e) => setEditStartCount(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm font-mono-tabular text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1 text-xs">
+                <label htmlFor="admin-edit-order-link" className="block font-semibold text-[#000000]/80">
+                  Customer Order Link
+                </label>
+                <input
+                  id="admin-edit-order-link"
+                  data-testid="admin-edit-order-link"
+                  type="text"
+                  maxLength={500}
+                  value={editOrderLink}
+                  onChange={(e) => setEditOrderLink(e.target.value)}
+                  placeholder="https://instagram.com/..., Google Drive link, or reference URL"
+                  className="w-full h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                />
+              </div>
+
               <div className="space-y-1 text-xs">
                 <label htmlFor="admin-edit-requirements" className="block font-semibold text-[#000000]/80">
                   Order Requirements
@@ -1162,12 +1434,26 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                   </p>
                 </div>
                 <div>
+                  <p className="text-[#000000]/65">Payable Amount (INR)</p>
+                  <p
+                    data-testid="admin-modal-payment-amount"
+                    className="font-mono-tabular text-sm font-bold text-[#121B30]"
+                  >
+                    {formatPriceINR(Number(editFinalAmount) || 0)}
+                    {Number(editDiscountAmount) > 0 && (
+                      <span className="ml-1.5 text-[11px] font-normal text-[#0F5132]">
+                        (Saved {formatPriceINR(Number(editDiscountAmount))})
+                      </span>
+                    )}
+                  </p>
+                </div>
+                <div>
                   <p className="text-[#000000]/65">
                     {isCodPaymentMethod(selectedOrder.paymentMethod)
                       ? 'Collection Mode'
                       : 'Payment Reference / UTR'}
                   </p>
-                  <p className="font-mono-tabular text-sm font-bold text-[#000000]">
+                  <p className="font-mono-tabular text-sm font-bold text-[#000000] break-all">
                     {isCodPaymentMethod(selectedOrder.paymentMethod)
                       ? 'Pay on Delivery (Cash / UPI)'
                       : selectedOrder.paymentReference || 'Not entered'}
@@ -1175,13 +1461,69 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                 </div>
                 {selectedOrder.razorpayOrderId && (
                   <div>
-                    <p className="text-[#000000]/65">Razorpay Order / Payment ID</p>
-                    <p className="font-mono-tabular text-xs text-[#000000] font-semibold">
-                      {selectedOrder.razorpayOrderId} · {selectedOrder.razorpayPaymentId}
+                    <p className="text-[#000000]/65">Razorpay Order ID</p>
+                    <p
+                      data-testid="admin-modal-rzp-order-id"
+                      className="font-mono-tabular text-xs text-[#000000] font-semibold break-all"
+                    >
+                      {selectedOrder.razorpayOrderId}
                     </p>
                   </div>
                 )}
+                {selectedOrder.razorpayPaymentId && (
+                  <div>
+                    <p className="text-[#000000]/65">Razorpay Payment ID</p>
+                    <p
+                      data-testid="admin-modal-rzp-payment-id"
+                      className="font-mono-tabular text-xs text-[#000000] font-semibold break-all"
+                    >
+                      {selectedOrder.razorpayPaymentId}
+                    </p>
+                  </div>
+                )}
+                {(selectedOrder.razorpayOrderId || selectedOrder.razorpayPaymentId) && (
+                  <div>
+                    <p className="text-[#000000]/65">Gateway Signature Check</p>
+                    {selectedOrder.razorpaySignature ? (
+                      <span
+                        data-testid="admin-modal-rzp-signature-badge"
+                        className="inline-flex items-center gap-1 mt-0.5 px-2 py-0.5 rounded-md bg-[#41D181]/25 border border-[#2EBB6C] text-[#0F5132] text-[11px] font-bold"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                        Verified (HMAC-SHA256)
+                      </span>
+                    ) : (
+                      <span className="inline-block mt-0.5 text-xs font-semibold text-amber-800">
+                        Not signed
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
+
+              {razorpayLiveCheck && (
+                <div
+                  data-testid="admin-modal-rzp-live-result"
+                  className="rounded-xl bg-white border border-[#41D181] px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-md bg-[#121B30] text-white font-bold uppercase tracking-wider text-[10px]">
+                      {razorpayLiveCheck.mode}
+                    </span>
+                    <span className="font-bold text-[#0F5132]">
+                      Status: {razorpayLiveCheck.status} ({razorpayLiveCheck.captured ? 'Captured' : 'Not Captured'})
+                    </span>
+                    <span className="font-mono-tabular text-[#000000]/80">
+                      Amount: {formatPriceINR(razorpayLiveCheck.amountInInr)} · Method: {razorpayLiveCheck.method}
+                    </span>
+                  </div>
+                  {razorpayLiveCheck.orderId && (
+                    <span className="font-mono-tabular text-[11px] text-[#000000]/70">
+                      Order: {razorpayLiveCheck.orderId}
+                    </span>
+                  )}
+                </div>
+              )}
 
               {selectedOrder.paymentScreenshotUrl && (
                 <div className="space-y-2">
@@ -1336,6 +1678,135 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
               </div>
             )}
 
+            {/* 6-Stage Live Order Tracking Timeline Controls */}
+            <div className="space-y-3 pt-2 border-t border-[#ACC0ED]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-extrabold text-[#121B30]">
+                    Live 6-Stage Order Tracking Timeline Control
+                  </p>
+                  <p className="text-[11px] text-[#000000]/65">
+                    દરેક Stage Update History માં સુરક્ષિત રહેશે — જૂની વિગત કે Timestamp ક્યારેય Delete થશે નહીં.
+                  </p>
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-[#41D181]/20 border border-[#2EBB6C]/50 text-[#0F5132] text-[10px] font-bold">
+                  {TRACKING_STAGE_MAP[editTrackingStage].stepNumber}/6 • {TRACKING_STAGE_MAP[editTrackingStage].shortLabel}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {TRACKING_STAGE_LIST.map((stageItem) => {
+                  const isSelected = editTrackingStage === stageItem.stage;
+                  return (
+                    <button
+                      key={stageItem.stage}
+                      type="button"
+                      disabled={saving}
+                      data-testid={`admin-stage-btn-${stageItem.stage}`}
+                      onClick={() => {
+                        setEditTrackingStage(stageItem.stage);
+                        setEditStatus(stageItem.mappedStatus);
+                        setEditDeliveryStatus(stageItem.defaultMessage);
+                      }}
+                      className={`text-left px-3 py-2.5 rounded-xl border transition-all cursor-pointer disabled:opacity-60 flex items-start gap-2.5 ${
+                        isSelected
+                          ? 'bg-[#121B30] text-white border-[#121B30] shadow-xs'
+                          : 'bg-white text-[#121B30] border-[#ACC0ED] hover:border-[#4975B9] hover:bg-[#F4F8FF]'
+                      }`}
+                    >
+                      <span
+                        className={`w-5 h-5 rounded-full text-[11px] font-extrabold flex items-center justify-center shrink-0 mt-0.5 ${
+                          isSelected
+                            ? 'bg-[#41D181] text-[#121B30]'
+                            : 'bg-[#ACC0ED]/40 text-[#121B30]'
+                        }`}
+                      >
+                        {stageItem.stepNumber}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-xs font-bold leading-snug">
+                          {stageItem.title}
+                        </span>
+                        <span
+                          className={`block text-[10px] mt-0.5 leading-snug ${
+                            isSelected ? 'text-white/75' : 'text-[#000000]/60'
+                          }`}
+                        >
+                          Status: {stageItem.mappedStatus}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="bg-[#F4F8FF] border border-[#ACC0ED] rounded-xl p-3 space-y-2.5">
+                <label
+                  htmlFor="admin-tracking-stage-msg"
+                  className="block text-xs font-bold text-[#121B30]"
+                >
+                  Custom Gujarati Message, Date &amp; Time (Saved to Tracking History)
+                </label>
+                <input
+                  id="admin-tracking-stage-msg"
+                  data-testid="admin-tracking-message-input"
+                  type="text"
+                  maxLength={240}
+                  value={editTrackingMessage}
+                  onChange={(e) => setEditTrackingMessage(e.target.value)}
+                  placeholder={`e.g. ${TRACKING_STAGE_MAP[editTrackingStage].defaultMessage}`}
+                  className="w-full h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9]"
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+                  <div className="space-y-1">
+                    <label htmlFor="admin-tracking-date" className="block text-[10px] font-bold text-[#121B30]/75 uppercase tracking-wider">
+                      Date
+                    </label>
+                    <input
+                      id="admin-tracking-date"
+                      data-testid="admin-tracking-date-input"
+                      type="date"
+                      value={editTrackingDate}
+                      onChange={(e) => setEditTrackingDate(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-xs font-mono-tabular text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="admin-tracking-time" className="block text-[10px] font-bold text-[#121B30]/75 uppercase tracking-wider">
+                      Time
+                    </label>
+                    <input
+                      id="admin-tracking-time"
+                      data-testid="admin-tracking-time-input"
+                      type="time"
+                      value={editTrackingTime}
+                      onChange={(e) => setEditTrackingTime(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-xs font-mono-tabular text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    data-testid="admin-push-stage-btn"
+                    onClick={() => {
+                      const stageMeta = TRACKING_STAGE_MAP[editTrackingStage];
+                      void handleSaveOrderChanges(
+                        stageMeta.mappedStatus,
+                        editPaymentStatus,
+                        `Stage "${stageMeta.shortLabel}" added to tracking history and synced live.`,
+                        editTrackingStage
+                      );
+                    }}
+                    className="h-10 px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-60 transition-colors"
+                  >
+                    Update Timeline Live
+                  </button>
+                </div>
+              </div>
+
+              <OrderTrackingTimeline order={selectedOrder} compact />
+            </div>
+
             {/* 1-Click Live Status & Progress Update */}
             <div className="space-y-2 pt-2 border-t border-[#ACC0ED]">
               <p className="text-xs font-semibold text-[#4975B9]">
@@ -1350,12 +1821,15 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                       type="button"
                       disabled={saving}
                       onClick={() => {
+                        const mappedStage = mapOrderStatusToStage(pill.status);
                         setEditStatus(pill.status);
+                        setEditTrackingStage(mappedStage);
                         setEditDeliveryStatus(getDeliveryStatusText(pill.status));
                         void handleSaveOrderChanges(
                           pill.status,
                           editPaymentStatus,
-                          `Order updated to "${pill.label}" and synced live to customer.`
+                          `Order updated to "${pill.label}" and synced live to customer.`,
+                          mappedStage
                         );
                       }}
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer disabled:opacity-60 ${
@@ -1383,6 +1857,7 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                   onChange={(e) => {
                     const nextSt = e.target.value as OrderStatus;
                     setEditStatus(nextSt);
+                    setEditTrackingStage(mapOrderStatusToStage(nextSt));
                     setEditDeliveryStatus(getDeliveryStatusText(nextSt));
                   }}
                   className="w-full h-11 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9]"
@@ -1435,19 +1910,43 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <a
-                href={buildWhatsAppUrl(
-                  editMobile || selectedOrder.mobile,
-                  `Hello ${editCustomerName || selectedOrder.customerName}, regarding your gurudev_designs Order ${selectedOrder.orderId} (${editServiceName || selectedOrder.serviceName}), Order Status: ${editStatus}, Payment Status: ${editPaymentStatus}.`
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={buildWhatsAppUrl(
+                    editMobile || selectedOrder.mobile,
+                    `Hello ${editCustomerName || selectedOrder.customerName}, regarding your gurudev_designs Order ${selectedOrder.orderId} (${editServiceName || selectedOrder.serviceName}), Order Status: ${editStatus}, Payment Status: ${editPaymentStatus}.`
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="gd-glow-btn-whatsapp px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2"
+                >
+                  <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                  Chat with Customer
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                </a>
+
+                {onComposeOrderEmail && (
+                  <button
+                    type="button"
+                    data-testid="admin-modal-gmail-btn"
+                    onClick={() => {
+                      const orderForDraft = {
+                        ...selectedOrder,
+                        customerName: editCustomerName || selectedOrder.customerName,
+                        serviceName: editServiceName || selectedOrder.serviceName,
+                        status: editStatus,
+                        paymentStatus: editPaymentStatus,
+                      };
+                      setSelectedOrder(null);
+                      onComposeOrderEmail(orderForDraft);
+                    }}
+                    className="gd-glow-btn-blue px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <Mail className="w-4 h-4" aria-hidden="true" />
+                    <span>Email Client (Gmail)</span>
+                  </button>
                 )}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="gd-glow-btn-whatsapp px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2"
-              >
-                <MessageCircle className="w-4 h-4" aria-hidden="true" />
-                Chat with Customer
-                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-              </a>
+              </div>
 
               <button
                 type="button"

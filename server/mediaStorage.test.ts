@@ -12,8 +12,10 @@ import {
   classifyR2Error,
   createR2S3Client,
   deleteUploadedMediaUrl,
+  detectFontMagicBytes,
   detectImageMagicBytes,
   detectPdfMagicBytes,
+  getContentTypeForExtension,
   getR2Config,
   getR2DiagnosticStatus,
   probeR2Connection,
@@ -157,10 +159,16 @@ test('R2 S3 SDK uploads PNG, JPG, JPEG, and WEBP with proper metadata and suppor
       assert.equal(lastCmd.input.Key, result.objectKey);
       assert.equal(lastCmd.input.ContentType, sample.expectedMime);
       assert.equal(lastCmd.input.ContentLength, sample.buffer.length);
+      assert.equal(
+        lastCmd.input.CacheControl,
+        'public, max-age=300, stale-while-revalidate=600, must-revalidate'
+      );
 
-      const deleted = await deleteUploadedMediaUrl(result.url);
+      const deleted = await deleteUploadedMediaUrl(`${result.url}?v=1700000000`);
       assert.equal(deleted, true);
-      assert.ok(sentCommands[sentCommands.length - 1] instanceof DeleteObjectCommand);
+      const deleteCmd = sentCommands[sentCommands.length - 1];
+      assert.ok(deleteCmd instanceof DeleteObjectCommand);
+      assert.equal(deleteCmd.input.Key, result.objectKey);
     }
   });
 });
@@ -329,5 +337,37 @@ test('resolveSafeUploadPath prevents directory traversal outside upload root', (
 test('sanitizeMediaFolder defaults invalid folders safely to gallery', () => {
   assert.equal(sanitizeMediaFolder('banner'), 'banner');
   assert.equal(sanitizeMediaFolder('SLIDER'), 'slider');
+  assert.equal(sanitizeMediaFolder('fonts'), 'fonts');
   assert.equal(sanitizeMediaFolder('../../evil'), 'gallery');
+});
+
+test('detectFontMagicBytes and saveUploadedMedia validate ttf, otf, woff, woff2 and reject fakes', async () => {
+  const ttfBuf = Buffer.from([0x00, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x00, 0x80, 0x00, 0x03, 0x00, 0x70]);
+  const otfBuf = Buffer.from('OTTO\x00\x0a\x00\x80\x00\x03\x00\x20', 'binary');
+  const woffBuf = Buffer.from('wOFF\x00\x01\x00\x00\x00\x00\x00\x10', 'binary');
+  const woff2Buf = Buffer.from('wOF2\x00\x01\x00\x00\x00\x00\x00\x10', 'binary');
+  const htmlFake = Buffer.from('<!doctype html><script>alert(1)</script>', 'utf8');
+
+  assert.deepEqual(detectFontMagicBytes(ttfBuf), { kind: 'font', ext: 'ttf', mime: 'font/ttf' });
+  assert.deepEqual(detectFontMagicBytes(otfBuf), { kind: 'font', ext: 'otf', mime: 'font/otf' });
+  assert.deepEqual(detectFontMagicBytes(woffBuf), { kind: 'font', ext: 'woff', mime: 'font/woff' });
+  assert.deepEqual(detectFontMagicBytes(woff2Buf), { kind: 'font', ext: 'woff2', mime: 'font/woff2' });
+  assert.equal(detectFontMagicBytes(htmlFake), null);
+
+  assert.equal(getContentTypeForExtension('brand.ttf'), 'font/ttf');
+  assert.equal(getContentTypeForExtension('brand.otf'), 'font/otf');
+  assert.equal(getContentTypeForExtension('brand.woff'), 'font/woff');
+  assert.equal(getContentTypeForExtension('brand.woff2'), 'font/woff2');
+
+  const saved = await saveUploadedMedia({ buffer: woff2Buf, folderInput: 'fonts' });
+  assert.equal(saved.folder, 'fonts');
+  assert.equal(saved.mime, 'font/woff2');
+  assert.ok(saved.url.startsWith('/media/fonts/') && saved.url.endsWith('.woff2'));
+  const diskPath = resolveSafeUploadPath('fonts', saved.filename);
+  assert.ok(diskPath && fs.existsSync(diskPath));
+  assert.equal(await deleteUploadedMediaUrl(saved.url), true);
+
+  await assert.rejects(() => saveUploadedMedia({ buffer: htmlFake, folderInput: 'fonts' }));
+  await assert.rejects(() => saveUploadedMedia({ buffer: PNG_SAMPLE, folderInput: 'fonts' }));
+  await assert.rejects(() => saveUploadedMedia({ buffer: woff2Buf, folderInput: 'gallery' }));
 });

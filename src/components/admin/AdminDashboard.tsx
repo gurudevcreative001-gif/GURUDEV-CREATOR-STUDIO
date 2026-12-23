@@ -21,6 +21,7 @@ import {
   ListPlus,
   Lock,
   LogOut,
+  Mail,
   Menu,
   Package,
   Percent,
@@ -31,9 +32,11 @@ import {
   Sparkles,
   Tag,
   TrendingUp,
+  Type,
   Users,
   Volume2,
   VolumeX,
+  Wand2,
   X,
 } from 'lucide-react';
 import {
@@ -47,6 +50,7 @@ import {
 import { useLoading } from '../../context/LoadingContext';
 import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from '../../lib/firebase';
 import {
+  fetchLatestLockedPhotosFromServer,
   seedDefaultsIfNeeded,
   subscribeAllOrders,
   syncTrackingIndexesForAdmin,
@@ -56,6 +60,7 @@ import {
 import type {
   DynamicMenuItem,
   OrderRecord,
+  PhotoLockMap,
   PromotionalOffer,
   ServiceItem,
   SiteSettings,
@@ -70,11 +75,18 @@ import {
 import { markPendingOAuthReturnView } from '../../utils/androidNavigation';
 import { normalizeCategoryConfigList } from '../../utils/categoryUtils';
 import { formatPriceINR, isPaymentSettled } from '../../utils/orderUtils';
+import { normalizeLockedPhotosMap } from '../../utils/photoLockUtils';
+import { buildOrderEmailDraft, type GmailComposeDraft } from '../../utils/gmailUtils';
 import { playNotificationChime, showBrowserNotification } from '../../utils/soundPlayer';
+import { GmailWorkspacePanel } from '../GmailWorkspacePanel';
 import { BouncingDots, FullScreenLoader } from '../Loaders';
 import { SafeImage } from '../SafeImage';
 import { AdminAnalyticsPanel } from './AdminAnalyticsPanel';
+import { AdminAiDesignPanel } from './AdminAiDesignPanel';
+import { AdminDiscountManagementPanel } from './AdminDiscountManagementPanel';
+import { AdminFontManagementPanel } from './AdminFontManagementPanel';
 import { AdminHomeBannerManager } from './AdminHomeBannerManager';
+import { AdminIconBackgroundPanel } from './AdminIconBackgroundPanel';
 import { AdminLogoEditorPanel } from './AdminLogoEditorPanel';
 import { AdminMenuManagementPanel } from './AdminMenuManagementPanel';
 import { AdminNotificationsPanel } from './AdminNotificationsPanel';
@@ -85,6 +97,7 @@ import { AdminServiceDetailsManager } from './AdminServiceDetailsManager';
 import { AdminServiceLogoManager } from './AdminServiceLogoManager';
 import { AdminServicesPanel } from './AdminServicesPanel';
 import { AdminSettingsAndGalleryPanel } from './AdminSettingsAndGalleryPanel';
+import { AdminSplashScreenPanel } from './AdminSplashScreenPanel';
 import { AdminWebsitePhotosPanel } from './AdminWebsitePhotosPanel';
 
 const ADMIN_SOUND_KEY = 'gd_admin_sound_on';
@@ -100,6 +113,7 @@ const ADMIN_SECTION_ICONS: Record<AdminSectionId, React.ReactNode> = {
   categories: <Layers className="w-4 h-4 shrink-0" aria-hidden="true" />,
   prices: <Tag className="w-4 h-4 shrink-0" aria-hidden="true" />,
   deals: <Percent className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  'discount-management': <Percent className="w-4 h-4 shrink-0" aria-hidden="true" />,
   'offer-management': <Gift className="w-4 h-4 shrink-0" aria-hidden="true" />,
   'logo-editor': <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />,
   customers: <Users className="w-4 h-4 shrink-0" aria-hidden="true" />,
@@ -109,6 +123,10 @@ const ADMIN_SECTION_ICONS: Record<AdminSectionId, React.ReactNode> = {
   notifications: <Bell className="w-4 h-4 shrink-0" aria-hidden="true" />,
   'menu-management': <ListPlus className="w-4 h-4 shrink-0" aria-hidden="true" />,
   'home-banner': <ImagePlus className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  'splash-screen': <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  'icon-background': <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  'ai-design-generator': <Wand2 className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  'font-management': <Type className="w-4 h-4 shrink-0" aria-hidden="true" />,
   'website-settings': <Settings className="w-4 h-4 shrink-0" aria-hidden="true" />,
 };
 
@@ -118,6 +136,7 @@ interface AdminDashboardProps {
   dynamicMenuItems?: DynamicMenuItem[];
   promoOffers?: PromotionalOffer[];
   onExitAdmin: () => void;
+  onLockedPhotosUpdated?: (nextLocks: PhotoLockMap) => void;
   backHandlerRef?: React.MutableRefObject<(() => boolean) | null>;
 }
 
@@ -127,6 +146,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   dynamicMenuItems = [],
   promoOffers = [],
   onExitAdmin,
+  onLockedPhotosUpdated,
   backHandlerRef,
 }) => {
   const { startLoading, stopLoading } = useLoading();
@@ -145,6 +165,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [ordersError, setOrdersError] = useState<string | null>(null);
   const [didBackfillPhones, setDidBackfillPhones] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [adminGmailOpen, setAdminGmailOpen] = useState(false);
+  const [adminGmailDraft, setAdminGmailDraft] = useState<GmailComposeDraft | null>(null);
 
   // Live notification & sound states
   const [notifications, setNotifications] = useState<AdminNotificationItem[]>([]);
@@ -195,6 +217,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setNotifDrawerOpen(false);
         return true;
       }
+      if (adminGmailOpen) {
+        setAdminGmailOpen(false);
+        return true;
+      }
       if (activeSection !== 'overview') {
         setActiveSection('overview');
         return true;
@@ -204,7 +230,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return () => {
       backHandlerRef.current = null;
     };
-  }, [backHandlerRef, mobileDrawerOpen, notifDrawerOpen, activeSection]);
+  }, [backHandlerRef, mobileDrawerOpen, notifDrawerOpen, adminGmailOpen, activeSection]);
 
   const runAdminSessionVerification = async (targetUser: User | null) => {
     if (!targetUser) {
@@ -247,6 +273,46 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       stopLoading(token);
     };
   }, [startLoading, stopLoading]);
+
+  const [syncedLockedPhotos, setSyncedLockedPhotos] = useState<PhotoLockMap>(() =>
+    normalizeLockedPhotosMap(settings.lockedPhotos)
+  );
+
+  useEffect(() => {
+    setSyncedLockedPhotos(normalizeLockedPhotosMap(settings.lockedPhotos));
+  }, [settings.lockedPhotos]);
+
+  const handleLockedPhotosUpdated = (nextLocks: PhotoLockMap) => {
+    const normalized = normalizeLockedPhotosMap(nextLocks);
+    setSyncedLockedPhotos(normalized);
+    onLockedPhotosUpdated?.(normalized);
+  };
+
+  const settingsWithLocks = useMemo<SiteSettings>(
+    () => ({
+      ...settings,
+      lockedPhotos: syncedLockedPhotos,
+    }),
+    [settings, syncedLockedPhotos]
+  );
+
+  // Pull authoritative photo lock status straight from Firestore server on admin panel open/refresh
+  useEffect(() => {
+    if (!authReady || !isAdminUser) return;
+    let active = true;
+    void fetchLatestLockedPhotosFromServer()
+      .then((serverLocks) => {
+        if (!active) return;
+        setSyncedLockedPhotos(serverLocks);
+        onLockedPhotosUpdated?.(serverLocks);
+      })
+      .catch((err) => {
+        console.warn('Could not refresh photo lock status from server:', err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authReady, isAdminUser, onLockedPhotosUpdated]);
 
   // Stream Real-Time Studio Orders from Firestore
   useEffect(() => {
@@ -316,8 +382,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const navigateSection = (sec: AdminSectionId, orderFilter: AdminOrdersFilterMode = 'ALL') => {
     setOrdersInitialFilter(orderFilter);
+    setAdminGmailOpen(false);
     setActiveSection(sec);
     setMobileDrawerOpen(false);
+  };
+
+  const handleOpenAdminOrderGmail = (order: OrderRecord) => {
+    setAdminGmailDraft(
+      buildOrderEmailDraft({
+        orderId: order.orderId,
+        customerName: order.customerName,
+        serviceName: order.serviceName,
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        finalAmount: order.finalAmount,
+        servicePrice: order.servicePrice,
+      })
+    );
+    setAdminGmailOpen(true);
   };
 
   const handleToggleSound = () => {
@@ -689,6 +771,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           <button
             type="button"
+            onClick={() => setAdminGmailOpen((prev) => !prev)}
+            aria-label="Toggle Studio Gmail"
+            className={`min-w-[44px] min-h-[44px] rounded-xl border flex items-center justify-center cursor-pointer ${
+              adminGmailOpen
+                ? 'bg-[#4975B9] border-[#4975B9] text-white'
+                : 'bg-[#ACC0ED]/30 border-[#4975B9]/35 text-[#121B30]'
+            }`}
+          >
+            <Mail className="w-4 h-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
             onClick={onExitAdmin}
             className="gd-glow-btn-royal min-h-[44px] px-3 rounded-xl font-bold text-xs inline-flex items-center gap-1 cursor-pointer"
           >
@@ -931,6 +1026,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               )}
             </button>
 
+            {/* Studio Gmail Toggle */}
+            <button
+              type="button"
+              data-testid="admin-gmail-toggle-btn"
+              onClick={() => setAdminGmailOpen((prev) => !prev)}
+              className={`px-3.5 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                adminGmailOpen
+                  ? 'bg-[#4975B9] border-[#4975B9] text-white shadow-xs'
+                  : 'gd-glow-btn-blue'
+              }`}
+            >
+              <Mail className="w-4 h-4" aria-hidden="true" />
+              <span>Studio Gmail</span>
+            </button>
+
             {/* View Website */}
             <button
               type="button"
@@ -1033,6 +1143,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           )}
 
+          {adminGmailOpen ? (
+            <GmailWorkspacePanel
+              initialDraft={adminGmailDraft}
+              onClearInitialDraft={() => setAdminGmailDraft(null)}
+              onBack={() => setAdminGmailOpen(false)}
+              compactHeader
+            />
+          ) : (
+            <>
           {/* 1. DASHBOARD OVERVIEW */}
           {activeSection === 'overview' && (
             <div className="space-y-6">
@@ -1146,6 +1265,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   >
                     <ListPlus className="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>Menu Links</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateSection('ai-design-generator')}
+                    className="gd-admin-gradient-badge px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Wand2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>AI Design Generator</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateSection('font-management')}
+                    className="gd-glow-btn-blue px-3 py-2.5 min-h-[44px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Type className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Font Management</span>
                   </button>
                   <button
                     type="button"
@@ -1319,32 +1454,71 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               focusOrderId={focusOrderId}
               onClearFocusOrder={() => setFocusOrderId(null)}
               settings={settings}
+              onComposeOrderEmail={handleOpenAdminOrderGmail}
             />
           )}
 
           {/* 4. SERVICES MANAGEMENT */}
           {activeSection === 'services' && (
-            <AdminServicesPanel services={services} settings={settings} mode="services" />
+            <AdminServicesPanel services={services} settings={settingsWithLocks} mode="services" />
           )}
 
           {/* 5. SERVICE DETAILS MANAGER */}
           {activeSection === 'service-details' && (
-            <AdminServiceDetailsManager services={services} settings={settings} />
+            <AdminServiceDetailsManager
+              services={services}
+              settings={settingsWithLocks}
+              onLockedPhotosUpdated={handleLockedPhotosUpdated}
+            />
           )}
 
           {/* 6. SERVICE LOGO MANAGER */}
           {activeSection === 'service-logo-manager' && (
-            <AdminServiceLogoManager services={services} settings={settings} />
+            <AdminServiceLogoManager
+              services={services}
+              settings={settingsWithLocks}
+              onLockedPhotosUpdated={handleLockedPhotosUpdated}
+            />
           )}
 
           {/* HOME BANNER IMAGE MANAGER */}
           {activeSection === 'home-banner' && (
-            <AdminHomeBannerManager settings={settings} />
+            <AdminHomeBannerManager
+              settings={settingsWithLocks}
+              onLockedPhotosUpdated={handleLockedPhotosUpdated}
+            />
+          )}
+
+          {/* SPLASH SCREEN SETTINGS */}
+          {activeSection === 'splash-screen' && (
+            <AdminSplashScreenPanel
+              settings={settingsWithLocks}
+              onLockedPhotosUpdated={handleLockedPhotosUpdated}
+            />
+          )}
+
+          {/* ICON & BACKGROUND CUSTOMIZATION */}
+          {activeSection === 'icon-background' && (
+            <AdminIconBackgroundPanel settings={settingsWithLocks} services={services} />
+          )}
+
+          {/* AI DESIGN GENERATOR */}
+          {activeSection === 'ai-design-generator' && (
+            <AdminAiDesignPanel settings={settingsWithLocks} services={services} />
+          )}
+
+          {/* FONT MANAGEMENT */}
+          {activeSection === 'font-management' && (
+            <AdminFontManagementPanel settings={settingsWithLocks} />
           )}
 
           {/* 7. WEBSITE PHOTOS */}
           {activeSection === 'website-photos' && (
-            <AdminWebsitePhotosPanel settings={settings} services={services} />
+            <AdminWebsitePhotosPanel
+              settings={settingsWithLocks}
+              services={services}
+              onLockedPhotosUpdated={handleLockedPhotosUpdated}
+            />
           )}
 
           {/* 8. CATEGORIES MANAGEMENT */}
@@ -1352,29 +1526,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <AdminSettingsAndGalleryPanel
               section="categories"
               orders={orders}
-              settings={settings}
+              settings={settingsWithLocks}
               services={services}
+              onLockedPhotosUpdated={handleLockedPhotosUpdated}
             />
           )}
 
           {/* 9. MANAGE PRICES */}
           {activeSection === 'prices' && (
-            <AdminServicesPanel services={services} settings={settings} mode="prices" />
+            <AdminServicesPanel services={services} settings={settingsWithLocks} mode="prices" />
           )}
 
           {/* 10. DISCOUNTS & OFFERS */}
           {activeSection === 'deals' && (
-            <AdminServicesPanel services={services} settings={settings} mode="deals" />
+            <AdminServicesPanel services={services} settings={settingsWithLocks} mode="deals" />
+          )}
+
+          {/* DISCOUNT MANAGEMENT */}
+          {activeSection === 'discount-management' && (
+            <AdminDiscountManagementPanel settings={settingsWithLocks} services={services} />
           )}
 
           {/* OFFER MANAGEMENT */}
           {activeSection === 'offer-management' && (
-            <AdminOfferManagementPanel offers={promoOffers} />
+            <AdminOfferManagementPanel
+              offers={promoOffers}
+              settings={settingsWithLocks}
+              onLockedPhotosUpdated={handleLockedPhotosUpdated}
+            />
           )}
 
           {/* 11. LOGO & IMAGE EDITOR */}
           {activeSection === 'logo-editor' && (
-            <AdminLogoEditorPanel settings={settings} services={services} />
+            <AdminLogoEditorPanel
+              settings={settingsWithLocks}
+              services={services}
+              onLockedPhotosUpdated={handleLockedPhotosUpdated}
+            />
           )}
 
           {/* 12. CUSTOMERS */}
@@ -1382,8 +1570,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <AdminSettingsAndGalleryPanel
               section="customers"
               orders={orders}
-              settings={settings}
+              settings={settingsWithLocks}
               services={services}
+              onLockedPhotosUpdated={handleLockedPhotosUpdated}
             />
           )}
 
@@ -1394,7 +1583,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               services={services}
               statusFilterMode="ALL"
               viewVariant="bookings"
-              settings={settings}
+              settings={settingsWithLocks}
             />
           )}
 
@@ -1405,7 +1594,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               services={services}
               statusFilterMode="ALL"
               viewVariant="payments"
-              settings={settings}
+              settings={settingsWithLocks}
             />
           )}
 
@@ -1422,7 +1611,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <AdminMenuManagementPanel
               menuItems={dynamicMenuItems}
               services={services}
-              settings={settings}
+              settings={settingsWithLocks}
             />
           )}
 
@@ -1431,9 +1620,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <AdminSettingsAndGalleryPanel
               section="website"
               orders={orders}
-              settings={settings}
+              settings={settingsWithLocks}
               services={services}
+              onLockedPhotosUpdated={handleLockedPhotosUpdated}
             />
+          )}
+            </>
           )}
         </main>
       </div>

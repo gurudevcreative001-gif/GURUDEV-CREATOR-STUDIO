@@ -8,6 +8,7 @@ import {
   resolveWhatsAppCommunityMarqueeText,
   resolveWhatsAppCommunityUrl,
 } from '../utils/whatsappConfig';
+import { HomeIconSlot } from './HomeIconSlot';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
 interface WhatsAppCommunitySectionProps {
@@ -78,7 +79,16 @@ export const WhatsAppCommunitySection: React.FC<WhatsAppCommunitySectionProps> =
             className="gd-locked-whatsapp-community-circle w-11 h-11 sm:w-14 sm:h-14 rounded-full text-white flex items-center justify-center shrink-0 border-2 gd-icon-blink-glow-green"
             aria-hidden="true"
           >
-            <WhatsAppIcon animated className="w-6 h-6 sm:w-7 sm:h-7 text-white" />
+            <HomeIconSlot
+              slotId="home-whatsapp-floating"
+              basePx={26}
+              defaultClassName="w-6 h-6 sm:w-7 sm:h-7 text-white"
+              renderDefault={({ className, style }) => (
+                <span className="inline-flex items-center justify-center" style={style}>
+                  <WhatsAppIcon animated className={className} />
+                </span>
+              )}
+            />
           </div>
 
           {/* 4. Middle: Continuous Right-to-Left Scrolling Marquee Text */}

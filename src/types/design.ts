@@ -1,10 +1,9 @@
 export const SERVICE_CATEGORIES = [
   'Instagram Services',
-  'Facebook Services',
-  'YouTube Services',
-  'WhatsApp Services',
-  'Other Designing Services',
   'Video Editing Services',
+  'Designing Services',
+  'Shooting Service',
+  'Digital Marketing & Creative Business',
 ] as const;
 
 export type DefaultServiceCategory = (typeof SERVICE_CATEGORIES)[number];
@@ -19,7 +18,10 @@ export type CategoryIconKey =
   | 'custom'
   | 'video'
   | 'photo'
-  | 'graphic';
+  | 'graphic'
+  | 'marketing'
+  | 'branding'
+  | 'website';
 
 export type ServiceIconKey =
   | 'video'
@@ -34,7 +36,10 @@ export type ServiceIconKey =
   | 'facebook'
   | 'youtube'
   | 'whatsapp'
-  | 'design';
+  | 'design'
+  | 'marketing'
+  | 'branding'
+  | 'website';
 
 export interface ServiceCategoryConfig {
   id: string;
@@ -66,6 +71,25 @@ export const LIVE_ORDER_STEPS = [
 ] as const;
 
 export type LiveOrderStep = (typeof LIVE_ORDER_STEPS)[number];
+
+export const ORDER_TRACKING_STAGES = [
+  'order_confirmed',
+  'processing_started',
+  'editing_started',
+  'editing_in_progress',
+  'completed',
+  'delivered',
+] as const;
+
+export type OrderTrackingStage = (typeof ORDER_TRACKING_STAGES)[number];
+
+export interface OrderTrackingHistoryEntry {
+  stage: OrderTrackingStage;
+  status: OrderStatus;
+  title: string;
+  message: string;
+  timestamp: string;
+}
 
 export const PAYMENT_VERIFICATION_STATUSES = [
   'PAYMENT VERIFICATION PENDING',
@@ -149,12 +173,14 @@ export interface ServiceItem {
   offerEnabled?: boolean;
   offerStartDate?: string;
   offerEndDate?: string;
+  specialOfferBadge?: string;
   description: string;
   imageUrl: string;
   photos?: string[];
   iconKey?: ServiceIconKey;
   enabled: boolean;
   isActive?: boolean;
+  orderEnabled?: boolean;
   status?: 'active' | 'inactive';
   displayOrder: number;
   turnaround: string;
@@ -163,6 +189,19 @@ export interface ServiceItem {
   previousEnabled?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface ServicePackage {
+  id: string;
+  name: string;
+  description?: string;
+  turnaround?: string;
+  price: number;
+  discountEnabled: boolean;
+  discountPercent: number;
+  enabled: boolean;
+  displayOrder: number;
+  isDefault?: boolean;
 }
 
 export interface ServicePricingResult {
@@ -197,6 +236,9 @@ export interface OrderRecord {
   servicePrice?: number;
   discountAmount?: number;
   finalAmount?: number;
+  quantity?: number;
+  startCount?: number;
+  orderLink?: string;
   designSize: string;
   language: DesignLanguage;
   designText: string;
@@ -212,6 +254,8 @@ export interface OrderRecord {
   razorpaySignature?: string;
   paymentStatus?: PaymentVerificationStatus;
   status: OrderStatus;
+  trackingStage?: OrderTrackingStage;
+  trackingHistory?: OrderTrackingHistoryEntry[];
   adminNotes: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -233,13 +277,19 @@ export interface OrderTrackingRecord {
   servicePrice?: number;
   discountAmount?: number;
   finalAmount?: number;
+  quantity?: number;
+  startCount?: number;
+  orderLink?: string;
   paymentMethod?: PaymentMethodOption;
   paymentStatus?: PaymentVerificationStatus;
   status: OrderStatus;
+  trackingStage?: OrderTrackingStage;
+  trackingHistory?: OrderTrackingHistoryEntry[];
   deliveryStatus: string;
   designSize?: string;
   language?: DesignLanguage;
   requirements?: string;
+  referencePhotos?: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -280,11 +330,15 @@ export interface ConfirmedOrderSummary {
   serviceName: string;
   categoryId?: string;
   serviceCategory?: string;
+  quantity?: number;
+  orderLink?: string;
   servicePrice: number;
   discountAmount: number;
   finalAmount: number;
   paymentMethod: PaymentMethodOption;
   paymentReference: string;
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
   paymentStatus: PaymentVerificationStatus;
   orderStatus: OrderStatus;
   orderDateLabel: string;
@@ -387,13 +441,141 @@ export interface LogoEditorSettings {
   exportQuality: 'high' | 'ultra';
 }
 
+export interface PhotoLockEntry {
+  locked: true;
+  url: string;
+  lockedAt: string;
+}
+
+export type PhotoLockMap = Record<string, PhotoLockEntry>;
+
+export type FontScriptType = 'gujarati' | 'english' | 'both';
+export type FontFileFormat = 'ttf' | 'otf' | 'woff' | 'woff2';
+
+export type FontElementRole =
+  | 'heading'
+  | 'serviceName'
+  | 'description'
+  | 'button'
+  | 'price';
+
+export type FontPageKey =
+  | 'home'
+  | 'services'
+  | 'service-detail'
+  | 'order-form'
+  | 'payment'
+  | 'my-orders'
+  | 'profile'
+  | 'info';
+
+export interface CustomFontAsset {
+  id: string;
+  name: string;
+  script: FontScriptType;
+  format: FontFileFormat;
+  fileUrl: string;
+  fileName: string;
+  fileSize: number;
+  enabled: boolean;
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CustomFontSettings {
+  fonts: CustomFontAsset[];
+  defaultFontId: string | null;
+  defaultGujaratiFontId: string | null;
+  defaultEnglishFontId: string | null;
+  roleFonts: Partial<Record<FontElementRole, string>>;
+  pageFonts: Partial<Record<FontPageKey, string>>;
+  updatedAtIso?: string;
+}
+
+export interface CustomEmojiAsset {
+  id: string;
+  name: string;
+  shortcode: string;
+  imageUrl: string;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  enabled: boolean;
+  displayOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FontEmojiSettings {
+  gujaratiFonts: CustomFontAsset[];
+  englishFonts: CustomFontAsset[];
+  defaultGujaratiFontId: string | null;
+  defaultEnglishFontId: string | null;
+  emojis: CustomEmojiAsset[];
+}
+
+export type AiDesignFontFamily =
+  | 'system-sans'
+  | 'plus-jakarta'
+  | 'poppins'
+  | 'inter'
+  | 'manrope'
+  | 'playfair'
+  | 'space-grotesk';
+
+export type AiDesignLayoutMode = 'list' | 'compact' | 'grid';
+
+export type AiDesignButtonStyle = 'pill' | 'rounded' | 'sharp';
+
+export type AiDesignShadowPreset = 'none' | 'soft' | 'medium' | 'strong';
+
+export interface AiDesignTheme {
+  enabled: boolean;
+  version: number;
+  styleName: string;
+  moodSummary: string;
+  headerBgStart: string;
+  headerBgEnd: string;
+  headerTextColor: string;
+  canvasBgStart: string;
+  canvasBgMid: string;
+  canvasBgEnd: string;
+  cardBgColor: string;
+  cardBorderColor: string;
+  cardShadow: AiDesignShadowPreset;
+  cardRadiusPx: number;
+  cardPaddingPx: number;
+  cardGapPx: number;
+  headingColor: string;
+  bodyTextColor: string;
+  priceColor: string;
+  badgeBgColor: string;
+  badgeTextColor: string;
+  buttonBgColor: string;
+  buttonTextColor: string;
+  buttonStyle: AiDesignButtonStyle;
+  buttonRadiusPx: number;
+  displayFont: AiDesignFontFamily;
+  bodyFont: AiDesignFontFamily;
+  headingSizePx: number;
+  cardTitleSizePx: number;
+  priceSizePx: number;
+  layoutMode: AiDesignLayoutMode;
+  quantityHeadingText: string;
+  sourceImageLabel: string;
+  updatedAtIso: string;
+}
+
 export interface SiteSettings {
   brandName: string;
   logoUrl: string;
+  splashLogoUrl?: string;
   ownerName?: string;
   ownerEmail?: string;
   ownerProfilePhotoUrl?: string;
   mediaBackups?: Record<string, string>;
+  lockedPhotos?: PhotoLockMap;
   whatsappNumber: string;
   whatsappCommunityEnabled?: boolean;
   whatsappCommunityUrl?: string;
@@ -430,8 +612,67 @@ export interface SiteSettings {
   logoEditorSettings?: LogoEditorSettings;
   videoEditingSeeded?: boolean;
   defaultPricesSeeded?: boolean;
+  headerOfferButtonEnabled?: boolean;
+  servicePackages?: Record<string, ServicePackage[]>;
+  fontEmojiSettings?: FontEmojiSettings;
+  fontSettings?: CustomFontSettings;
+  aiDesignTheme?: AiDesignTheme;
+  previousAiDesignTheme?: AiDesignTheme;
+  splashScreenSettings?: SplashScreenConfig;
+  iconBackgroundSettings?: IconBackgroundSettings;
   menuVisibility: MenuVisibility;
   updatedAt?: unknown;
+}
+
+export type IconTargetScope = 'service' | 'category' | 'subcategory' | 'home';
+
+export type HomeIconTargetId =
+  | 'home-nav-home'
+  | 'home-nav-orders'
+  | 'home-nav-profile'
+  | 'home-nav-create-order'
+  | 'home-nav-menu'
+  | 'home-notifications-bell'
+  | 'home-category-arrow'
+  | 'home-whatsapp-floating';
+
+export interface CustomIconConfig {
+  sourceType: 'default' | 'custom';
+  customUrl: string;
+  sizePercent: number;
+  color: string;
+}
+
+export type BackgroundCustomMode = 'default' | 'color' | 'image';
+
+export interface BackgroundCustomizationConfig {
+  mode: BackgroundCustomMode;
+  imageUrl: string;
+  color: string;
+  blurPx: number;
+  brightnessPercent: number;
+  overlayColor: string;
+  overlayOpacityPercent: number;
+}
+
+export interface IconBackgroundSettings {
+  icons: Record<string, CustomIconConfig>;
+  background: BackgroundCustomizationConfig;
+  updatedAtIso?: string;
+}
+
+export type SplashScreenLogoSize = 'sm' | 'md' | 'lg' | 'xl' | number;
+
+export interface SplashScreenConfig {
+  enabled: boolean;
+  logoUrl?: string;
+  durationSeconds: number;
+  backgroundColor: string;
+  backgroundGradient?: string;
+  logoSize: SplashScreenLogoSize;
+  glowEffect: boolean;
+  showBrandName: boolean;
+  tagline?: string;
 }
 
 export type ServiceLogoTargetType = 'service' | 'category';
@@ -470,6 +711,7 @@ export type AppView =
   | 'home'
   | 'profile'
   | 'services'
+  | 'service-detail'
   | 'order-form'
   | 'payment'
   | 'confirm'
@@ -481,6 +723,7 @@ export type AppView =
   | 'privacy'
   | 'refund'
   | 'shipping'
+  | 'gmail'
   | 'admin';
 
 export const DYNAMIC_MENU_LINK_TYPES = [

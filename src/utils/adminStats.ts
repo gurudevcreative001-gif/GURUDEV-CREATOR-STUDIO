@@ -114,7 +114,7 @@ export function computeAdminOrderStats(
   let totalRevenue = 0;
   const uniqueCustomers = new Set<string>();
 
-  const safeCategories = normalizeCategoryConfigList(categories);
+  const safeCategories = normalizeCategoryConfigList(categories, { preserveExactList: true });
   const categoryStatsMap = new Map<string, CategoryAnalyticsItem>();
   for (const cat of safeCategories) {
     categoryStatsMap.set(cat.id, {

@@ -4,7 +4,7 @@ import type {
   ServiceItem,
   SiteSettings,
 } from '../types/design.ts';
-import { calculateServicePricing, normalizeServiceDiscountFields } from './pricing.ts';
+import { calculateSelectiveServicePricing, normalizeServiceDiscountFields } from './pricing.ts';
 import {
   sanitizeServiceFeatures,
   sanitizeServicePhotosList,
@@ -17,17 +17,15 @@ export const MAX_CUSTOM_SERVICES = 30;
 
 export const PLATFORM_CATEGORY_IDS = {
   INSTAGRAM: 'cat-instagram',
-  FACEBOOK: 'cat-facebook',
-  YOUTUBE: 'cat-youtube',
-  WHATSAPP: 'cat-whatsapp',
-  OTHER_DESIGNING: 'cat-other-designing',
   VIDEO_EDITING: 'cat-video-editing',
+  DESIGNING: 'cat-other-designing',
+  OTHER_DESIGNING: 'cat-other-designing',
+  SHOOTING: 'cat-shooting',
+  DIGITAL_MARKETING_BUSINESS: 'cat-digital-marketing-business',
 } as const;
 
 export const PERMANENT_CATEGORY_LOGO_BY_KEY: Partial<Record<CategoryIconKey, string>> = {
   instagram: '/assets/aistudio/4c5256619805526f82cbe5dd3a7f4f07_ccd15228.jpg',
-  facebook: '/assets/aistudio/7bed398644d61cae7c4dd853b558a1c9_c51d7f6f.jpg',
-  youtube: '/assets/aistudio/52c7ce2a105f546720f14203a31f0f6d_706bc9bf.jpg',
   video: '/assets/aistudio/8748e66279fec186da3b32b310028755_d5e3d16c.jpg',
   design: '/assets/aistudio/54a8d473c815e07f75b94659b8092591_188bd5ad.jpg',
 };
@@ -44,26 +42,6 @@ export const DEFAULT_PLATFORM_CATEGORIES: ServiceCategoryConfig[] = [
     displayOrder: 1,
   },
   {
-    id: PLATFORM_CATEGORY_IDS.FACEBOOK,
-    name: 'Facebook Services',
-    description: 'Facebook promotional posts, cover banners & business feed creatives.',
-    imageUrl: '',
-    logoUrl: PERMANENT_CATEGORY_LOGO_BY_KEY.facebook || '',
-    iconKey: 'facebook',
-    enabled: true,
-    displayOrder: 2,
-  },
-  {
-    id: PLATFORM_CATEGORY_IDS.YOUTUBE,
-    name: 'YouTube Services',
-    description: 'High-CTR YouTube thumbnails, channel banners & creator graphics.',
-    imageUrl: '',
-    logoUrl: PERMANENT_CATEGORY_LOGO_BY_KEY.youtube || '',
-    iconKey: 'youtube',
-    enabled: true,
-    displayOrder: 3,
-  },
-  {
     id: PLATFORM_CATEGORY_IDS.VIDEO_EDITING,
     name: 'Video Editing Services',
     description: 'Professional video editing for Reels, Shorts, Vlogs, Status, Birthdays & Weddings.',
@@ -71,28 +49,40 @@ export const DEFAULT_PLATFORM_CATEGORIES: ServiceCategoryConfig[] = [
     logoUrl: PERMANENT_CATEGORY_LOGO_BY_KEY.video || '',
     iconKey: 'video',
     enabled: true,
-    displayOrder: 4,
+    displayOrder: 2,
   },
   {
-    id: PLATFORM_CATEGORY_IDS.WHATSAPP,
-    name: 'WhatsApp Services',
-    description: 'WhatsApp status flyers, broadcast promos & festive wish creatives.',
-    imageUrl: '',
-    logoUrl: '',
-    iconKey: 'whatsapp',
-    enabled: true,
-    displayOrder: 5,
-  },
-  {
-    id: PLATFORM_CATEGORY_IDS.OTHER_DESIGNING,
-    name: 'Other Designing Services',
+    id: PLATFORM_CATEGORY_IDS.DESIGNING,
+    name: 'Designing Services',
     description:
-      'Business posters, visiting cards, logos, Gujarati invitations, Shraddhanjali & festival designs.',
+      'Business posters, logos, visiting cards, invitations, Shraddhanjali, Facebook, YouTube & festival designs.',
     imageUrl: '',
     logoUrl: PERMANENT_CATEGORY_LOGO_BY_KEY.design || '',
     iconKey: 'design',
     enabled: true,
-    displayOrder: 6,
+    displayOrder: 3,
+  },
+  {
+    id: PLATFORM_CATEGORY_IDS.SHOOTING,
+    name: 'Shooting Service',
+    description:
+      'Photography, videography, wedding & pre-wedding shoots, product shoots, and event coverage.',
+    imageUrl: '',
+    logoUrl: '',
+    iconKey: 'photo',
+    enabled: true,
+    displayOrder: 4,
+  },
+  {
+    id: PLATFORM_CATEGORY_IDS.DIGITAL_MARKETING_BUSINESS,
+    name: 'Digital Marketing & Creative Business',
+    description:
+      'Account management, Google Business, ad campaigns, websites, digital catalogues & business growth.',
+    imageUrl: '',
+    logoUrl: '',
+    iconKey: 'marketing',
+    enabled: true,
+    displayOrder: 5,
   },
 ];
 
@@ -105,6 +95,16 @@ export const LEGACY_DEFAULT_CATEGORY_IDS = new Set([
   'cat-special',
 ]);
 
+const RETIRED_CONSOLIDATED_CATEGORY_IDS = new Set([
+  'cat-facebook',
+  'cat-youtube',
+  'cat-whatsapp',
+  'cat-social-media-designing',
+  'cat-digital-marketing',
+  'cat-logo-branding',
+  'cat-website-creative',
+]);
+
 export const LEGACY_OTHER_DESIGNING_NAMES = new Set([
   'social media design',
   'business design',
@@ -114,6 +114,9 @@ export const LEGACY_OTHER_DESIGNING_NAMES = new Set([
   'special design',
   'other designing services',
   'other design services',
+  'designing services',
+  'logo & branding design',
+  'social media designing',
 ]);
 
 const VALID_ICON_KEYS: readonly CategoryIconKey[] = [
@@ -126,6 +129,9 @@ const VALID_ICON_KEYS: readonly CategoryIconKey[] = [
   'video',
   'photo',
   'graphic',
+  'marketing',
+  'branding',
+  'website',
 ];
 
 export function inferCategoryIconKey(
@@ -136,7 +142,12 @@ export function inferCategoryIconKey(
   }
   const idLower = String(cat.id || '').toLowerCase();
   const nameLower = String(cat.name || '').toLowerCase();
-  if (idLower.includes('photo') || nameLower.includes('photo')) {
+  if (
+    idLower.includes('shooting') ||
+    nameLower.includes('shooting') ||
+    idLower.includes('photo') ||
+    nameLower.includes('photo')
+  ) {
     return 'photo';
   }
   if (idLower.includes('graphic') || nameLower.includes('graphic')) {
@@ -150,6 +161,12 @@ export function inferCategoryIconKey(
   ) {
     return 'video';
   }
+  if (idLower.includes('marketing') || nameLower.includes('marketing')) return 'marketing';
+  if (idLower.includes('branding') || nameLower.includes('branding') || nameLower.includes('logo')) {
+    return 'branding';
+  }
+  if (idLower.includes('website') || nameLower.includes('website')) return 'website';
+  if (idLower.includes('social-media') || nameLower.includes('social media')) return 'instagram';
   if (idLower.includes('instagram') || nameLower.includes('instagram')) return 'instagram';
   if (idLower.includes('facebook') || nameLower.includes('facebook')) return 'facebook';
   if (idLower.includes('youtube') || nameLower.includes('youtube')) return 'youtube';
@@ -162,22 +179,40 @@ export function getPermanentCategoryLogoUrl(
   cat?: Partial<Pick<ServiceCategoryConfig, 'id' | 'name' | 'iconKey'>> | null
 ): string {
   if (!cat) return '';
-  if (cat.iconKey === 'custom') return '';
+  if (
+    cat.iconKey === 'custom' ||
+    cat.iconKey === 'marketing' ||
+    cat.iconKey === 'branding' ||
+    cat.iconKey === 'website' ||
+    cat.iconKey === 'photo' ||
+    cat.iconKey === 'graphic' ||
+    cat.iconKey === 'whatsapp'
+  ) {
+    return '';
+  }
   if (cat.iconKey && PERMANENT_CATEGORY_LOGO_BY_KEY[cat.iconKey]) {
     return PERMANENT_CATEGORY_LOGO_BY_KEY[cat.iconKey] || '';
   }
   const idLower = String(cat.id || '').toLowerCase();
   const nameLower = String(cat.name || '').toLowerCase();
-  if (idLower.includes('photo') || nameLower.includes('photo')) return '';
-  if (idLower.includes('whatsapp') || nameLower.includes('whatsapp')) return '';
+  if (
+    idLower.includes('marketing') ||
+    nameLower.includes('marketing') ||
+    idLower.includes('branding') ||
+    nameLower.includes('branding') ||
+    idLower.includes('website') ||
+    nameLower.includes('website') ||
+    idLower.includes('shooting') ||
+    nameLower.includes('shooting') ||
+    idLower.includes('photo') ||
+    nameLower.includes('photo') ||
+    idLower.includes('whatsapp') ||
+    nameLower.includes('whatsapp')
+  ) {
+    return '';
+  }
   if (idLower.includes('instagram') || nameLower.includes('instagram')) {
     return PERMANENT_CATEGORY_LOGO_BY_KEY.instagram || '';
-  }
-  if (idLower.includes('facebook') || nameLower.includes('facebook')) {
-    return PERMANENT_CATEGORY_LOGO_BY_KEY.facebook || '';
-  }
-  if (idLower.includes('youtube') || nameLower.includes('youtube')) {
-    return PERMANENT_CATEGORY_LOGO_BY_KEY.youtube || '';
   }
   if (
     idLower.includes('video') ||
@@ -202,16 +237,134 @@ export function isLegacySeedCategorySet(raw: unknown): boolean {
   return ids.every((id) => LEGACY_DEFAULT_CATEGORY_IDS.has(id));
 }
 
-const LEGACY_FIVE_PLATFORM_IDS = new Set<string>([
-  PLATFORM_CATEGORY_IDS.INSTAGRAM,
-  PLATFORM_CATEGORY_IDS.FACEBOOK,
-  PLATFORM_CATEGORY_IDS.YOUTUBE,
-  PLATFORM_CATEGORY_IDS.WHATSAPP,
-  PLATFORM_CATEGORY_IDS.OTHER_DESIGNING,
-]);
-
 export interface NormalizeCategoryOptions {
   allowLegacyVideoUpgrade?: boolean;
+  preserveExactList?: boolean;
+}
+
+function isShootingCategoryConfig(cat: Pick<ServiceCategoryConfig, 'id' | 'name' | 'iconKey'>): boolean {
+  const idLower = String(cat.id || '').toLowerCase();
+  const nameLower = String(cat.name || '').toLowerCase();
+  return (
+    idLower === PLATFORM_CATEGORY_IDS.SHOOTING ||
+    idLower.startsWith('cat-shooting') ||
+    nameLower.includes('shooting') ||
+    cat.iconKey === 'photo'
+  );
+}
+
+function isDigitalMarketingBusinessCategory(cat: Pick<ServiceCategoryConfig, 'id' | 'name'>): boolean {
+  const idLower = String(cat.id || '').toLowerCase();
+  const nameLower = String(cat.name || '').toLowerCase();
+  return (
+    idLower === PLATFORM_CATEGORY_IDS.DIGITAL_MARKETING_BUSINESS ||
+    nameLower.includes('digital marketing')
+  );
+}
+
+export function reconcileFiveMainCategories(
+  mapped: ServiceCategoryConfig[]
+): ServiceCategoryConfig[] {
+  const usedIds = new Set<string>();
+
+  const findMatch = (template: ServiceCategoryConfig): ServiceCategoryConfig | undefined => {
+    if (template.id === PLATFORM_CATEGORY_IDS.INSTAGRAM) {
+      return mapped.find(
+        (c) =>
+          !usedIds.has(c.id) &&
+          (c.id === PLATFORM_CATEGORY_IDS.INSTAGRAM ||
+            c.name.trim().toLowerCase() === 'instagram services')
+      );
+    }
+    if (template.id === PLATFORM_CATEGORY_IDS.VIDEO_EDITING) {
+      return mapped.find(
+        (c) =>
+          !usedIds.has(c.id) &&
+          (c.id === PLATFORM_CATEGORY_IDS.VIDEO_EDITING ||
+            c.name.trim().toLowerCase() === 'video editing services')
+      );
+    }
+    if (template.id === PLATFORM_CATEGORY_IDS.DESIGNING) {
+      return (
+        mapped.find(
+          (c) =>
+            !usedIds.has(c.id) &&
+            (c.id === PLATFORM_CATEGORY_IDS.DESIGNING ||
+              c.name.trim().toLowerCase() === 'designing services' ||
+              c.name.trim().toLowerCase() === 'other designing services' ||
+              c.name.trim().toLowerCase() === 'other design services')
+        ) ||
+        mapped.find(
+          (c) =>
+            !usedIds.has(c.id) &&
+            (c.id === 'cat-logo-branding' || c.id === 'cat-social-media-designing')
+        )
+      );
+    }
+    if (template.id === PLATFORM_CATEGORY_IDS.SHOOTING) {
+      return mapped.find((c) => !usedIds.has(c.id) && isShootingCategoryConfig(c));
+    }
+    return (
+      mapped.find((c) => !usedIds.has(c.id) && isDigitalMarketingBusinessCategory(c)) ||
+      mapped.find(
+        (c) =>
+          !usedIds.has(c.id) &&
+          (c.id === 'cat-digital-marketing' || c.id === 'cat-website-creative')
+      )
+    );
+  };
+
+  const reconciledFive: ServiceCategoryConfig[] = DEFAULT_PLATFORM_CATEGORIES.map(
+    (template, idx) => {
+      const match = findMatch(template);
+      if (match) {
+        usedIds.add(match.id);
+        const keepCustomShootingId =
+          template.id === PLATFORM_CATEGORY_IDS.SHOOTING &&
+          match.id.toLowerCase().startsWith('cat-shooting')
+            ? match.id
+            : template.id;
+        const normalizedName =
+          match.name.trim().toLowerCase() === 'other designing services' ||
+          match.name.trim().toLowerCase() === 'other design services' ||
+          match.name.trim().toLowerCase() === 'logo & branding design' ||
+          match.name.trim().toLowerCase() === 'digital marketing'
+            ? template.name
+            : match.name || template.name;
+
+        return {
+          ...match,
+          id: keepCustomShootingId,
+          name: normalizedName,
+          description: match.description?.trim() ? match.description : template.description,
+          logoUrl: match.logoUrl?.trim()
+            ? match.logoUrl
+            : match.iconKey === 'custom'
+              ? ''
+              : template.logoUrl || '',
+          iconKey: match.iconKey === 'custom' || match.logoUrl ? match.iconKey : template.iconKey,
+          enabled: match.enabled !== false,
+          displayOrder: idx + 1,
+        };
+      }
+      return {
+        ...template,
+        enabled: true,
+        displayOrder: idx + 1,
+      };
+    }
+  );
+
+  // Preserve any Admin-created custom categories beyond the retired legacy platform defaults
+  const extras = mapped
+    .filter((c) => !usedIds.has(c.id) && !RETIRED_CONSOLIDATED_CATEGORY_IDS.has(c.id))
+    .slice(0, MAX_CATEGORIES - reconciledFive.length)
+    .map((c, idx) => ({
+      ...c,
+      displayOrder: reconciledFive.length + idx + 1,
+    }));
+
+  return [...reconciledFive, ...extras];
 }
 
 export function normalizeCategoryConfigList(
@@ -248,24 +401,28 @@ export function normalizeCategoryConfigList(
     })
     .sort((a, b) => a.displayOrder - b.displayOrder);
 
-  // Only upgrade untouched 5-category Firestore docs when explicitly flagged (pre-video migration),
-  // never after Video Editing has been seeded or manually deleted by Admin.
-  if (options?.allowLegacyVideoUpgrade) {
-    const isPreVideoLegacyFive =
-      mapped.length === 5 &&
-      mapped.every((c) => LEGACY_FIVE_PLATFORM_IDS.has(c.id)) &&
-      !mapped.some((c) => c.id === PLATFORM_CATEGORY_IDS.VIDEO_EDITING);
+  if (options?.preserveExactList) {
+    return mapped;
+  }
 
-    if (isPreVideoLegacyFive) {
-      const videoEditingCat = DEFAULT_PLATFORM_CATEGORIES.find(
-        (c) => c.id === PLATFORM_CATEGORY_IDS.VIDEO_EDITING
-      )!;
-      const ytIndex = mapped.findIndex((c) => c.id === PLATFORM_CATEGORY_IDS.YOUTUBE);
-      const insertAt = ytIndex >= 0 ? ytIndex + 1 : 3;
-      const upgraded = [...mapped];
-      upgraded.splice(insertAt, 0, { ...videoEditingCat });
-      return upgraded.map((c, idx) => ({ ...c, displayOrder: idx + 1 }));
-    }
+  const hasRetiredLegacyIds = mapped.some((c) => RETIRED_CONSOLIDATED_CATEGORY_IDS.has(c.id));
+  const hasOtherDesigningAlias = mapped.some(
+    (c) =>
+      c.name.trim().toLowerCase() === 'other designing services' ||
+      c.name.trim().toLowerCase() === 'other design services'
+  );
+  const presentMainSlots = [
+    mapped.some((c) => c.id === PLATFORM_CATEGORY_IDS.INSTAGRAM),
+    mapped.some((c) => c.id === PLATFORM_CATEGORY_IDS.VIDEO_EDITING),
+    mapped.some((c) => c.id === PLATFORM_CATEGORY_IDS.DESIGNING),
+    mapped.some((c) => isShootingCategoryConfig(c)),
+    mapped.some((c) => isDigitalMarketingBusinessCategory(c)),
+  ].filter(Boolean).length;
+
+  // Automatically upgrade partial/legacy Firestore category sets to the 5 Main Categories
+  // while leaving any 4-5 slot Admin customization (single delete, rename, toggle, custom category) untouched.
+  if (hasRetiredLegacyIds || hasOtherDesigningAlias || presentMainSlots < 4) {
+    return reconcileFiveMainCategories(mapped);
   }
 
   return mapped;
@@ -301,9 +458,9 @@ export function resolveServiceCategoryId(
     }
   }
 
-  // Deterministic platform detection for legacy SOCIAL MEDIA DESIGN and unmigrated docs
   const fingerprint = `${service.id || ''} ${service.serviceId || ''} ${service.name || ''} ${service.category || ''}`.toLowerCase();
 
+  // 1. Video Editing Services (check before Instagram so "Instagram Reels Editing" stays in Video Editing)
   if (
     fingerprint.includes('video editing') ||
     fingerprint.includes('reels editing') ||
@@ -312,7 +469,14 @@ export function resolveServiceCategoryId(
     fingerprint.includes('story videos') ||
     fingerprint.includes('birthday video') ||
     fingerprint.includes('anniversary video') ||
-    fingerprint.includes('wedding highlights')
+    fingerprint.includes('wedding highlights') ||
+    fingerprint.includes('teaser editing') ||
+    fingerprint.includes('slideshow video') ||
+    fingerprint.includes('status video') ||
+    fingerprint.includes('promotional video') ||
+    fingerprint.includes('voiceover video') ||
+    fingerprint.includes('invitation video') ||
+    fingerprint.includes('festival video')
   ) {
     const videoCat = safeCategories.find(
       (c) =>
@@ -323,6 +487,49 @@ export function resolveServiceCategoryId(
     if (videoCat) return videoCat.id;
   }
 
+  // 2. Shooting Service
+  if (
+    explicitCategoryId.toLowerCase().startsWith('cat-shooting') ||
+    fingerprint.includes('shooting') ||
+    fingerprint.includes('photography') ||
+    fingerprint.includes('videography') ||
+    fingerprint.includes('drone shoot') ||
+    fingerprint.includes('candid shoot')
+  ) {
+    const shootingCat = safeCategories.find((c) => isShootingCategoryConfig(c));
+    if (shootingCat) return shootingCat.id;
+  }
+
+  // 3. Digital Marketing & Creative Business
+  if (
+    explicitCategoryId === 'cat-digital-marketing' ||
+    explicitCategoryId === 'cat-website-creative' ||
+    fingerprint.includes('digital marketing') ||
+    fingerprint.includes('creative business') ||
+    fingerprint.includes('account management') ||
+    fingerprint.includes('page management') ||
+    fingerprint.includes('post management') ||
+    fingerprint.includes('content planning') ||
+    fingerprint.includes('profile setup') ||
+    fingerprint.includes('bio optimization') ||
+    fingerprint.includes('page setup') ||
+    fingerprint.includes('promotion strategy') ||
+    fingerprint.includes('google business') ||
+    fingerprint.includes('consultation') ||
+    fingerprint.includes('online promotion') ||
+    fingerprint.includes('campaign design') ||
+    fingerprint.includes('website') ||
+    fingerprint.includes('e-commerce') ||
+    fingerprint.includes('ecommerce') ||
+    fingerprint.includes('pwa app') ||
+    fingerprint.includes('catalogue') ||
+    fingerprint.includes('catalog')
+  ) {
+    const dmCat = safeCategories.find((c) => isDigitalMarketingBusinessCategory(c));
+    if (dmCat) return dmCat.id;
+  }
+
+  // 4. Instagram Services
   if (fingerprint.includes('instagram')) {
     const igCat = safeCategories.find(
       (c) =>
@@ -333,45 +540,15 @@ export function resolveServiceCategoryId(
     if (igCat) return igCat.id;
   }
 
-  if (fingerprint.includes('facebook')) {
-    const fbCat = safeCategories.find(
-      (c) =>
-        c.id === PLATFORM_CATEGORY_IDS.FACEBOOK ||
-        c.iconKey === 'facebook' ||
-        c.name.toLowerCase().includes('facebook')
-    );
-    if (fbCat) return fbCat.id;
-  }
-
-  if (fingerprint.includes('youtube')) {
-    const ytCat = safeCategories.find(
-      (c) =>
-        c.id === PLATFORM_CATEGORY_IDS.YOUTUBE ||
-        c.iconKey === 'youtube' ||
-        c.name.toLowerCase().includes('youtube')
-    );
-    if (ytCat) return ytCat.id;
-  }
-
-  if (fingerprint.includes('whatsapp')) {
-    const waCat = safeCategories.find(
-      (c) =>
-        c.id === PLATFORM_CATEGORY_IDS.WHATSAPP ||
-        c.iconKey === 'whatsapp' ||
-        c.name.toLowerCase().includes('whatsapp')
-    );
-    if (waCat) return waCat.id;
-  }
-
-  // Fallback for BUSINESS DESIGN, INVITATION CARD DESIGN, SHRADDHANJALI, FESTIVAL, SPECIAL, social ad poster
-  const otherCat =
-    safeCategories.find((c) => c.id === PLATFORM_CATEGORY_IDS.OTHER_DESIGNING) ||
+  // 5. Designing Services (includes Logo & Branding, Business, Invitation, Festival, Shraddhanjali, Facebook, YouTube, WhatsApp)
+  const designCat =
+    safeCategories.find((c) => c.id === PLATFORM_CATEGORY_IDS.DESIGNING) ||
     safeCategories.find(
       (c) => c.iconKey === 'design' || LEGACY_OTHER_DESIGNING_NAMES.has(c.name.toLowerCase())
     ) ||
     safeCategories[safeCategories.length - 1];
 
-  return otherCat?.id || PLATFORM_CATEGORY_IDS.OTHER_DESIGNING;
+  return designCat?.id || PLATFORM_CATEGORY_IDS.DESIGNING;
 }
 
 export function resolveCategoryBySelection(
@@ -430,7 +607,7 @@ export function normalizeServiceRecord(
     categories
   );
   const matchedCat = categories.find((c) => c.id === resolvedCategoryId);
-  const pricing = calculateServicePricing(
+  const pricing = calculateSelectiveServicePricing(
     {
       ...raw,
       ...discountFields,
@@ -452,13 +629,15 @@ export function normalizeServiceRecord(
     name: safeName,
     serviceName: safeName,
     categoryId: resolvedCategoryId,
-    category: matchedCat?.name || raw.category || 'Other Designing Services',
+    category: matchedCat?.name || raw.category || 'Designing Services',
     imageUrl: syncedMedia.imageUrl,
     photos: syncedMedia.photos,
     features: cleanFeatures,
     originalPrice: discountFields.price,
     discountedPrice: pricing.finalOfferPrice,
     offerEnabled: discountFields.offerEnabled,
+    specialOfferBadge: String(raw.specialOfferBadge || '').trim().slice(0, 60),
+    orderEnabled: raw.orderEnabled !== false,
     enabled: enabledFlag,
     isActive: enabledFlag,
     status: enabledFlag ? 'active' : 'inactive',

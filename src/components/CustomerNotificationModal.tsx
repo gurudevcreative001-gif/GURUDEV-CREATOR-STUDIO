@@ -9,7 +9,10 @@ import {
   X,
 } from 'lucide-react';
 import type { NotificationItem, SiteSettings } from '../types/design';
-import { isNotificationRecentlyPublished, isNotificationUnread } from '../utils/customerNotificationStorage';
+import {
+  formatNotificationDateTime,
+  isNotificationUnread,
+} from '../utils/customerNotificationStorage';
 import { buildWhatsAppUrl } from '../utils/orderUtils';
 
 interface CustomerNotificationModalProps {
@@ -59,6 +62,7 @@ export const CustomerNotificationModal: React.FC<CustomerNotificationModalProps>
       role="dialog"
       aria-modal="true"
       aria-label="Studio Notifications"
+      data-testid="notification-modal"
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5"
     >
       {/* Backdrop */}
@@ -136,28 +140,33 @@ export const CustomerNotificationModal: React.FC<CustomerNotificationModalProps>
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5 bg-[#ACC0ED]/20">
           {activeList.length === 0 ? (
-            <div className="py-12 px-4 text-center space-y-3">
+            <div
+              data-testid="notification-empty-state"
+              className="py-12 px-4 text-center space-y-3"
+            >
               <div className="w-20 h-20 rounded-3xl bg-white border border-[#ACC0ED] shadow-sm mx-auto flex items-center justify-center text-[#4975B9] gd-icon-blink-glow">
                 <Bell className="w-10 h-10 opacity-90" aria-hidden="true" />
               </div>
               <h3 className="font-display font-bold text-base sm:text-lg text-[#000000]">
-                No Active Notifications
+                હાલમાં કોઈ નવી Notification નથી
               </h3>
               <p className="text-xs sm:text-sm text-[#000000]/75 max-w-sm mx-auto leading-relaxed">
-                There are no published announcements or notices at the moment. All future updates, festival offers, and discount codes will appear right here!
+                નવી અપડેટ્સ, ખાસ ઓફર્સ અને મહત્વની જાહેરાતો અહીં તરત દેખાશે.
               </p>
             </div>
           ) : (
             activeList.map((item) => {
               const unread = isNotificationUnread(item, readIds);
-              const isRecent = isNotificationRecentlyPublished(item);
-              const showNewBadge = unread || isRecent;
+              const dateTimeLabel = formatNotificationDateTime(item);
 
               return (
-                <div
+                <button
                   key={item.id}
+                  type="button"
+                  data-testid={`notification-item-${item.id}`}
+                  data-read={unread ? 'false' : 'true'}
                   onClick={() => onMarkSingleAsRead(item.id)}
-                  className={`rounded-2xl p-4 sm:p-5 border transition-all duration-200 relative overflow-hidden ${
+                  className={`w-full text-left rounded-2xl p-4 sm:p-5 border transition-all duration-200 relative overflow-hidden cursor-pointer focus-visible:outline-2 focus-visible:outline-[#4975B9] ${
                     unread
                       ? 'bg-white border-[#4975B9] shadow-[0_4px_16px_rgba(73,117,185,0.18)] ring-1 ring-[#4975B9]'
                       : 'bg-white border-[#ACC0ED] hover:border-[#4975B9] shadow-xs'
@@ -165,9 +174,9 @@ export const CustomerNotificationModal: React.FC<CustomerNotificationModalProps>
                 >
                   <div className="flex items-start justify-between gap-3 mb-2 flex-wrap">
                     <div className="flex items-center gap-2 flex-wrap min-w-0">
-                      {showNewBadge && (
+                      {unread && (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-[#41D181] text-[#000000] shadow-xs tracking-wide">
-                          <Sparkles className="w-4 h-4 text-[#000000] gd-svg-blink-glow" aria-hidden="true" />
+                          <Sparkles className="w-3.5 h-3.5 text-[#000000]" aria-hidden="true" />
                           NEW
                         </span>
                       )}
@@ -176,10 +185,10 @@ export const CustomerNotificationModal: React.FC<CustomerNotificationModalProps>
                       </h3>
                     </div>
 
-                    {item.date && (
+                    {dateTimeLabel && (
                       <span className="inline-flex items-center text-[11px] font-medium text-[#000000] bg-[#ACC0ED]/35 px-2.5 py-1 rounded-lg border border-[#ACC0ED] shrink-0">
-                        <Calendar className="w-4 h-4 mr-1 text-[#4975B9]" aria-hidden="true" />
-                        {item.date}
+                        <Calendar className="w-3.5 h-3.5 mr-1 text-[#4975B9]" aria-hidden="true" />
+                        {dateTimeLabel}
                       </span>
                     )}
                   </div>
@@ -187,7 +196,7 @@ export const CustomerNotificationModal: React.FC<CustomerNotificationModalProps>
                   <p className="text-xs sm:text-sm text-[#000000]/75 whitespace-pre-line leading-relaxed font-normal">
                     {item.message}
                   </p>
-                </div>
+                </button>
               );
             })
           )}

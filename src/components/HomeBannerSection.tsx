@@ -1,5 +1,6 @@
 import React from 'react';
 import type { SiteSettings } from '../types/design';
+import { ImageReveal } from './motion/ImageReveal';
 import { SafeImage } from './SafeImage';
 
 interface HomeBannerSectionProps {
@@ -27,13 +28,15 @@ export const HomeBannerSection: React.FC<HomeBannerSectionProps> = ({ settings, 
   const content = (
     <div className="gd-card rounded-3xl overflow-hidden relative group shadow-xl">
       <div className="relative aspect-[16/9] sm:aspect-[21/8] w-full bg-slate-900 overflow-hidden">
-        <SafeImage
-          src={imageUrl}
-          alt={heading}
-          fallbackLabel="Studio Banner"
-          className={`w-full h-full ${fitStyle} ${positionStyle} group-hover:scale-105 transition-transform duration-500`}
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#121B30]/90 via-black/30 to-transparent" />
+        <ImageReveal variant="curtain" durationMs={900} className="w-full h-full">
+          <SafeImage
+            src={imageUrl}
+            alt={heading}
+            fallbackLabel="Studio Banner"
+            className={`w-full h-full ${fitStyle} ${positionStyle}`}
+          />
+        </ImageReveal>
+        <div className="absolute inset-0 bg-gradient-to-t from-[#121B30]/90 via-black/30 to-transparent pointer-events-none" />
 
         {(heading || subheading) && (
           <div className="absolute bottom-4 left-4 right-4 sm:bottom-6 sm:left-8 sm:right-8 text-white space-y-1.5">

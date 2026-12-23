@@ -7,10 +7,13 @@ import type { SiteSettings } from '../types/design.ts';
 const ALLOWED_TOP_LEVEL_KEYS = new Set([
   'brandName',
   'logoUrl',
+  'splashLogoUrl',
+  'splashScreenSettings',
   'ownerName',
   'ownerEmail',
   'ownerProfilePhotoUrl',
   'mediaBackups',
+  'lockedPhotos',
   'whatsappNumber',
   'whatsappCommunityEnabled',
   'whatsappCommunityUrl',
@@ -48,8 +51,14 @@ const ALLOWED_TOP_LEVEL_KEYS = new Set([
   'sectionPhotos',
   'categories',
   'logoEditorSettings',
+  'servicePackages',
   'videoEditingSeeded',
   'defaultPricesSeeded',
+  'headerOfferButtonEnabled',
+  'fontSettings',
+  'aiDesignTheme',
+  'previousAiDesignTheme',
+  'iconBackgroundSettings',
   'menuVisibility',
 ]);
 
@@ -135,6 +144,19 @@ test('buildSiteSettingsFirestorePayload satisfies every firestore.rules isValidS
 
   for (const menuKey of Object.keys(payload.menuVisibility)) {
     assert.ok(ALLOWED_MENU_KEYS.has(menuKey), `Unexpected menuVisibility key ${menuKey}`);
+  }
+
+  assert.ok(payload.splashScreenSettings);
+  assert.equal(typeof payload.splashScreenSettings.enabled, 'boolean');
+  assert.equal(typeof payload.splashScreenSettings.logoUrl, 'string');
+  assert.ok(
+    payload.splashScreenSettings.durationSeconds >= 0.5 &&
+      payload.splashScreenSettings.durationSeconds <= 6
+  );
+  assert.equal('backgroundGradient' in payload.splashScreenSettings, false);
+  assert.equal('tagline' in payload.splashScreenSettings, false);
+  for (const [k, v] of Object.entries(payload.splashScreenSettings)) {
+    assert.notEqual(v, undefined, `splashScreenSettings.${k} must never be undefined`);
   }
 });
 
@@ -224,10 +246,59 @@ test('buildSiteSettingsFirestorePayload heals blank/whitespace/oversized/ghost i
 
   const codOffPayload = buildSiteSettingsFirestorePayload({
     codEnabled: false,
+    headerOfferButtonEnabled: false,
     whatsappCommunityEnabled: false,
     whatsappCommunityMarqueeText: '  Custom Festive Ticker  ',
   });
   assert.equal(codOffPayload.codEnabled, false);
+  assert.equal(codOffPayload.headerOfferButtonEnabled, false);
   assert.equal(codOffPayload.whatsappCommunityEnabled, false);
   assert.equal(codOffPayload.whatsappCommunityMarqueeText, 'Custom Festive Ticker');
+
+  const packagesPayload = buildSiteSettingsFirestorePayload({
+    servicePackages: {
+      'reel-editing': [
+        {
+          id: 'qty-5k',
+          name: '5k Reel Views : Good Quality',
+          price: 5.16,
+          discountEnabled: true,
+          discountPercent: 4,
+          enabled: true,
+          displayOrder: 0,
+        },
+      ],
+    },
+  });
+  assert.equal(packagesPayload.servicePackages?.['reel-editing']?.[0]?.price, 5.16);
+  assert.equal(packagesPayload.servicePackages?.['reel-editing']?.[0]?.discountPercent, 4);
+
+  const splashDirtyPayload = buildSiteSettingsFirestorePayload({
+    splashScreenSettings: {
+      enabled: false,
+      logoUrl: 'https://cdn.example.com/splash.png?v=123',
+      durationSeconds: 99,
+      backgroundColor: '   ',
+      backgroundGradient: '   ',
+      logoSize: 'xl',
+      glowEffect: false,
+      showBrandName: true,
+      tagline: '   ',
+    },
+  });
+  assert.equal(splashDirtyPayload.splashScreenSettings?.enabled, false);
+  assert.equal(
+    splashDirtyPayload.splashScreenSettings?.logoUrl,
+    'https://cdn.example.com/splash.png?v=123'
+  );
+  assert.equal(splashDirtyPayload.splashScreenSettings?.durationSeconds, 6);
+  assert.equal(splashDirtyPayload.splashScreenSettings?.backgroundColor, '#0B0F19');
+  assert.equal(splashDirtyPayload.splashScreenSettings?.logoSize, 'xl');
+  assert.equal(splashDirtyPayload.splashScreenSettings?.glowEffect, false);
+  assert.equal(splashDirtyPayload.splashScreenSettings?.showBrandName, true);
+  assert.equal(
+    'backgroundGradient' in (splashDirtyPayload.splashScreenSettings || {}),
+    false
+  );
+  assert.equal('tagline' in (splashDirtyPayload.splashScreenSettings || {}), false);
 });

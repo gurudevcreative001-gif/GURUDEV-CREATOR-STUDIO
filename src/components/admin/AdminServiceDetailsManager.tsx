@@ -24,6 +24,7 @@ import {
 import { useLoading } from '../../context/LoadingContext';
 import { upsertService } from '../../services/firebaseService';
 import type {
+  PhotoLockMap,
   ServiceDiscountType,
   ServiceItem,
   SiteSettings,
@@ -44,6 +45,12 @@ import {
 } from '../../utils/mediaUpload';
 import { formatFirestoreUiError } from '../../utils/firestoreUiError';
 import { formatPriceINR } from '../../utils/orderUtils';
+import {
+  formatPhotoLockedWarning,
+  isPhotoLocked,
+  normalizeLockedPhotosMap,
+  servicePhotoLockKey,
+} from '../../utils/photoLockUtils';
 import {
   calculateServicePricing,
   normalizeServiceDiscountFields,
@@ -67,10 +74,16 @@ import { SafeImage } from '../SafeImage';
 import { ServiceIcon } from '../ServiceIcon';
 import { AdminDeleteConfirmModal } from './AdminDeleteConfirmModal';
 import { AdminSavePreviewModal } from './AdminSavePreviewModal';
+import {
+  LOCKED_CARD_CLASS,
+  PhotoLockBadge,
+  PhotoLockToggleButton,
+} from './PhotoLockControls';
 
 interface AdminServiceDetailsManagerProps {
   services: ServiceItem[];
   settings: SiteSettings;
+  onLockedPhotosUpdated?: (nextLocks: PhotoLockMap) => void;
 }
 
 type DetailsPhotoPreview =
@@ -95,6 +108,7 @@ type DetailsPhotoPreview =
 export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProps> = ({
   services,
   settings,
+  onLockedPhotosUpdated,
 }) => {
   const { withLoading } = useLoading();
 
@@ -106,6 +120,13 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedServiceId, setSelectedServiceId] = useState<string>('');
+  const [localLockedPhotos, setLocalLockedPhotos] = useState<PhotoLockMap>(() =>
+    normalizeLockedPhotosMap(settings.lockedPhotos)
+  );
+
+  useEffect(() => {
+    setLocalLockedPhotos(normalizeLockedPhotosMap(settings.lockedPhotos));
+  }, [settings.lockedPhotos]);
 
   // Editable service draft fields
   const [nameInput, setNameInput] = useState('');
@@ -462,7 +483,15 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
   };
 
   const handleTriggerReplacePhoto = (index: number) => {
-    if (isUploadingAny) return;
+    if (isUploadingAny || !activeService) return;
+    const targetUrl = latestPhotosRef.current[index];
+    if (targetUrl && isPhotoLocked(localLockedPhotos, servicePhotoLockKey(activeService.id, targetUrl))) {
+      setFeedback({
+        type: 'error',
+        text: formatPhotoLockedWarning(`Photo #${index + 1}`),
+      });
+      return;
+    }
     replaceTargetIdxRef.current = index;
     replaceInputRef.current?.click();
   };
@@ -472,6 +501,14 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
     const targetIdx = replaceTargetIdxRef.current;
     replaceTargetIdxRef.current = null;
     if (!file || targetIdx === null || !activeService) return;
+    const targetUrl = latestPhotosRef.current[targetIdx];
+    if (targetUrl && isPhotoLocked(localLockedPhotos, servicePhotoLockKey(activeService.id, targetUrl))) {
+      setFeedback({
+        type: 'error',
+        text: formatPhotoLockedWarning(`Photo #${targetIdx + 1}`),
+      });
+      return;
+    }
 
     const validationErr = validateImageFileForUpload(file);
     if (validationErr) {
@@ -599,6 +636,14 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
 
   const handleDeletePhoto = (index: number) => {
     if (!activeService) return;
+    const targetUrl = latestPhotosRef.current[index];
+    if (targetUrl && isPhotoLocked(localLockedPhotos, servicePhotoLockKey(activeService.id, targetUrl))) {
+      setFeedback({
+        type: 'error',
+        text: formatPhotoLockedWarning(`Photo #${index + 1}`),
+      });
+      return;
+    }
     setPendingDeletePhotoIdx(index);
   };
 
@@ -606,6 +651,14 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
     if (pendingDeletePhotoIdx === null || !activeService || deletingPhoto) return;
     const index = pendingDeletePhotoIdx;
     const targetUrl = latestPhotosRef.current[index];
+    if (targetUrl && isPhotoLocked(localLockedPhotos, servicePhotoLockKey(activeService.id, targetUrl))) {
+      setPendingDeletePhotoIdx(null);
+      setFeedback({
+        type: 'error',
+        text: formatPhotoLockedWarning(`Photo #${index + 1}`),
+      });
+      return;
+    }
     setDeletingPhoto(true);
 
     try {
@@ -1105,14 +1158,18 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
                   {photosList.map((url, idx) => {
                     const isPrimary = idx === 0;
                     const isReplacingThis = replacingIndex === idx;
+                    const lockKey = servicePhotoLockKey(activeService.id, url);
+                    const isLocked = isPhotoLocked(localLockedPhotos, lockKey);
 
                     return (
                       <div
                         key={`${url}-${idx}`}
-                        className={`rounded-2xl border p-2.5 space-y-2.5 bg-white transition-all ${
-                          isPrimary
-                            ? 'border-[#4975B9] ring-2 ring-[#4975B9]/20'
-                            : 'border-[#ACC0ED]'
+                        className={`rounded-2xl border p-2.5 space-y-2.5 transition-all ${
+                          isLocked
+                            ? LOCKED_CARD_CLASS
+                            : isPrimary
+                              ? 'bg-white border-[#4975B9] ring-2 ring-[#4975B9]/20'
+                              : 'bg-white border-[#ACC0ED]'
                         }`}
                       >
                         <div className="relative aspect-[16/10] rounded-xl overflow-hidden bg-slate-100 border border-[#ACC0ED]/60">
@@ -1130,11 +1187,36 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
                           >
                             {isPrimary ? 'Primary #1' : `#${idx + 1}`}
                           </span>
+                          <div className="absolute top-2 right-2">
+                            <PhotoLockBadge locked={isLocked} />
+                          </div>
                           {isReplacingThis && (
                             <div className="absolute inset-0 bg-[#121B30]/75 text-white flex flex-col items-center justify-center gap-1 text-xs font-bold">
                               <span>Replacing {replaceProgress}%</span>
                             </div>
                           )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <PhotoLockToggleButton
+                            lockKey={lockKey}
+                            url={url}
+                            locked={isLocked}
+                            label={`Photo #${idx + 1}`}
+                            compact
+                            onError={(text) => setFeedback({ type: 'error', text })}
+                            onChanged={(nextLocks, isNowLocked) => {
+                              const normalized = normalizeLockedPhotosMap(nextLocks);
+                              setLocalLockedPhotos(normalized);
+                              onLockedPhotosUpdated?.(normalized);
+                              setFeedback({
+                                type: 'success',
+                                text: isNowLocked
+                                  ? `Photo #${idx + 1} locked permanently.`
+                                  : `Photo #${idx + 1} unlocked.`,
+                              });
+                            }}
+                          />
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -1176,19 +1258,29 @@ export const AdminServiceDetailsManager: React.FC<AdminServiceDetailsManagerProp
                           <div className="flex items-center gap-1">
                             <button
                               type="button"
-                              disabled={isUploadingAny}
+                              disabled={isUploadingAny || isLocked}
+                              title={
+                                isLocked
+                                  ? 'Unlock this photo before replacing'
+                                  : 'Replace photo'
+                              }
                               onClick={() => handleTriggerReplacePhoto(idx)}
-                              className="px-2 py-1 rounded-lg border border-[#4975B9]/40 text-[10px] font-bold text-[#4975B9] hover:bg-[#4975B9] hover:text-white inline-flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                              className="px-2 py-1 rounded-lg border border-[#4975B9]/40 text-[10px] font-bold text-[#4975B9] hover:bg-[#4975B9] hover:text-white inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                             >
                               <RefreshCw className="w-3 h-3" aria-hidden="true" />
                               <span>Replace</span>
                             </button>
                             <button
                               type="button"
-                              disabled={isUploadingAny}
+                              disabled={isUploadingAny || isLocked}
+                              title={
+                                isLocked
+                                  ? 'Unlock this photo before deleting'
+                                  : 'Delete photo'
+                              }
                               onClick={() => handleDeletePhoto(idx)}
                               aria-label={`Delete photo ${idx + 1}`}
-                              className="p-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 hover:bg-rose-600 hover:text-white cursor-pointer disabled:opacity-45"
+                              className="p-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 hover:bg-rose-600 hover:text-white cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

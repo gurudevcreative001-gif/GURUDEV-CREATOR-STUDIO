@@ -418,6 +418,8 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
             categoryId: resolvedCatId,
             category: matchedCat?.name || editingService.category,
             isActive: Boolean(editingService.enabled),
+            orderEnabled: editingService.orderEnabled !== false,
+            specialOfferBadge: String(editingService.specialOfferBadge || '').trim().slice(0, 60),
             status: editingService.enabled ? 'active' : 'inactive',
             ...normalized,
             originalPrice: normalized.price,
@@ -1204,14 +1206,21 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
                       )}
                     </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <p className="font-mono-tabular font-extrabold text-base text-[#000000]">
-                      {formatPriceINR(preview.finalOfferPrice)}
-                    </p>
-                    {preview.discountAmount > 0 && (
-                      <p className="text-[11px] font-semibold text-[#4975B9]">
-                        {preview.discountPercentage}% OFF
+                  <div className="text-right shrink-0 space-y-0.5">
+                    <div className="flex items-center justify-end gap-1.5">
+                      {preview.discountAmount > 0 && preview.discountPercentage > 0 && (
+                        <span className="inline-block px-2 py-0.5 rounded-full bg-[#E03131] text-[10px] font-extrabold text-white">
+                          -{preview.discountPercentage}%
+                        </span>
+                      )}
+                      <p className="font-mono-tabular font-extrabold text-base text-[#5B4CE6]">
+                        {formatPriceINR(preview.finalOfferPrice)}
                       </p>
+                    </div>
+                    {preview.discountAmount > 0 && (
+                      <span className="font-mono-tabular text-[11px] text-[#64748B] line-through block">
+                        {formatPriceINR(preview.originalPrice)}
+                      </span>
                     )}
                   </div>
                 </div>
@@ -1492,20 +1501,25 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
                           />
                         </div>
                       </td>
-                      <td className="px-3 py-3 min-w-[140px]">
-                        <div className="flex items-baseline gap-1.5">
-                          <p className="font-mono-tabular font-extrabold text-sm text-[#000000]">
+                      <td className="px-3 py-3 min-w-[145px]">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {preview.discountAmount > 0 && preview.discountPercentage > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-[#E03131] text-[10px] font-extrabold text-white whitespace-nowrap">
+                              -{preview.discountPercentage}%
+                            </span>
+                          )}
+                          <p className="font-mono-tabular font-extrabold text-sm text-[#5B4CE6]">
                             {formatPriceINR(preview.finalOfferPrice)}
                           </p>
                           {preview.discountAmount > 0 && (
-                            <span className="font-mono-tabular text-[11px] text-[#000000]/50 line-through">
+                            <span className="font-mono-tabular text-[11px] text-[#64748B] line-through">
                               {formatPriceINR(preview.originalPrice)}
                             </span>
                           )}
                         </div>
                         {preview.discountAmount > 0 && (
-                          <p className="text-[11px] text-[#4975B9] font-semibold">
-                            -{formatPriceINR(preview.discountAmount)} ({preview.discountPercentage}% OFF)
+                          <p className="text-[11px] text-[#E03131] font-semibold mt-0.5">
+                            Save {formatPriceINR(preview.discountAmount)}
                           </p>
                         )}
                         <span
@@ -1568,32 +1582,71 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
       </div>
 
       {/* Category & Search Filter */}
-      <div className="gd-card rounded-2xl p-3.5 grid grid-cols-1 md:grid-cols-2 gap-3">
-        <div className="relative min-w-0">
-          <Search className="w-4 h-4 text-[#4975B9] absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
-          <input
-            type="text"
-            value={serviceSearch}
-            onChange={(e) => setServiceSearch(e.target.value)}
-            placeholder="Search products or services..."
-            className="w-full min-w-0 h-10 pl-10 pr-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white"
-          />
-        </div>
-        <select
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-          aria-label="Filter products by category"
-          className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] font-medium focus:outline-none focus:border-[#4975B9] focus:bg-white"
-        >
-          <option value="ALL" className="bg-white text-[#000000]">
-            All Categories ({services.length})
-          </option>
-          {liveCategories.map((c) => (
-            <option key={c.id} value={c.id} className="bg-white text-[#000000]">
-              {c.name} ({serviceCountsByCategory[c.id]?.total ?? 0})
+      <div className="gd-card rounded-2xl p-3.5 space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="relative min-w-0">
+            <Search className="w-4 h-4 text-[#4975B9] absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+            <input
+              type="text"
+              value={serviceSearch}
+              onChange={(e) => setServiceSearch(e.target.value)}
+              placeholder="Search products or services..."
+              className="w-full min-w-0 h-10 pl-10 pr-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white"
+            />
+          </div>
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            aria-label="Filter products by category"
+            className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] font-medium focus:outline-none focus:border-[#4975B9] focus:bg-white"
+          >
+            <option value="ALL" className="bg-white text-[#000000]">
+              All Categories ({services.length})
             </option>
+            {liveCategories.map((c) => (
+              <option key={c.id} value={c.id} className="bg-white text-[#000000]">
+                {c.name} ({serviceCountsByCategory[c.id]?.total ?? 0})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Separate Quick Tabs per Main Category */}
+        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Main Category Service Lists">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={categoryFilter === 'ALL'}
+            onClick={() => setCategoryFilter('ALL')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+              categoryFilter === 'ALL'
+                ? 'bg-[#121B30] text-white border-[#121B30]'
+                : 'bg-[#EFF6FF] text-[#121B30] border-[#ACC0ED] hover:border-[#4975B9]'
+            }`}
+          >
+            All ({services.length})
+          </button>
+          {liveCategories.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              role="tab"
+              aria-selected={categoryFilter === c.id}
+              data-testid={`admin-svc-cat-tab-${c.id}`}
+              onClick={() => setCategoryFilter(c.id)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                categoryFilter === c.id
+                  ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                  : 'bg-white text-[#121B30] border-[#ACC0ED] hover:border-[#4975B9]'
+              }`}
+            >
+              <span>{c.name}</span>
+              <span className="font-mono-tabular opacity-85">
+                ({serviceCountsByCategory[c.id]?.total ?? 0})
+              </span>
+            </button>
           ))}
-        </select>
+        </div>
       </div>
 
       {isVideoEditingSelected && settings && (
@@ -1837,6 +1890,9 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
                   onChange={(e) => setModalPriceInput(e.target.value)}
                   className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] font-mono-tabular focus:outline-none focus:border-[#4975B9] focus:bg-white"
                 />
+                <p className="text-[10.5px] font-medium text-[#121B30]/60">
+                  Leave 0 to show &quot;Price on Request&quot; (no demo price).
+                </p>
               </div>
 
               <div className="space-y-1 min-w-0">
@@ -2043,6 +2099,54 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
                     }
                     className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9]"
                   />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div className="space-y-1 min-w-0">
+                  <label htmlFor="edit-service-special-badge" className="text-xs font-semibold text-[#000000]">
+                    Special Offer Badge (Optional)
+                  </label>
+                  <input
+                    id="edit-service-special-badge"
+                    type="text"
+                    maxLength={60}
+                    placeholder="e.g. Festival Special, Best Seller"
+                    value={editingService.specialOfferBadge || ''}
+                    onChange={(e) =>
+                      setEditingService({
+                        ...editingService,
+                        specialOfferBadge: e.target.value,
+                      })
+                    }
+                    className="w-full min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/40 focus:outline-none focus:border-[#4975B9]"
+                  />
+                </div>
+
+                <div className="space-y-1 min-w-0">
+                  <label htmlFor="edit-service-order-status" className="text-xs font-semibold text-[#000000]">
+                    Order Button Status
+                  </label>
+                  <button
+                    id="edit-service-order-status"
+                    type="button"
+                    data-testid="edit-service-order-enabled-toggle"
+                    onClick={() =>
+                      setEditingService({
+                        ...editingService,
+                        orderEnabled: editingService.orderEnabled === false,
+                      })
+                    }
+                    className={`w-full h-10 px-3 rounded-xl text-xs sm:text-sm font-extrabold border transition-colors cursor-pointer ${
+                      editingService.orderEnabled !== false
+                        ? 'bg-[#41D181] border-[#2EBB6C] text-[#000000]'
+                        : 'bg-rose-100 border-rose-300 text-rose-800'
+                    }`}
+                  >
+                    {editingService.orderEnabled !== false
+                      ? 'Order Button: Enabled'
+                      : 'Order Button: Paused'}
+                  </button>
                 </div>
               </div>
 
@@ -2530,7 +2634,7 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
         open={Boolean(deleteTarget)}
         title={
           deleteTarget?.kind === 'service'
-            ? 'Delete Product / Service?'
+            ? 'શું તમે ખરેખર આ સર્વિસ ડિલીટ કરવા માંગો છો?'
             : 'Delete Service Photo?'
         }
         itemName={
@@ -2543,9 +2647,10 @@ export const AdminServicesPanel: React.FC<AdminServicesPanelProps> = ({
         itemTypeLabel={deleteTarget?.kind === 'service' ? 'Service' : 'Service Photo'}
         description={
           deleteTarget?.kind === 'service'
-            ? 'This will permanently delete this service from customers and remove any unique Storage photos. Other services remain untouched.'
+            ? 'આ સર્વિસ કસ્ટમર Home અને Sub-Services પેજ પરથી તરત જ હટી જશે. જૂના ઓર્ડર્સ અને Order History 100% સુરક્ષિત રહેશે.'
             : 'This will remove the photo from this service and permanently delete unused Storage files.'
         }
+        confirmLabel={deleteTarget?.kind === 'service' ? 'Yes, Delete' : 'Yes, Delete Permanently'}
         imageUrl={
           deleteTarget?.kind === 'service'
             ? getServiceGalleryPhotos(deleteTarget.svc)[0]

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import {
   deleteUploadedMediaUrl,
   detectImageMagicBytes,
+  detectSvgIconBuffer,
   detectVideoMagicBytes,
   getR2DiagnosticStatus,
   isValidCloudflareAccountId,
@@ -147,4 +148,32 @@ test('saveUploadedMedia and deleteUploadedMediaUrl round-trip PNG, JPG, JPEG, an
     assert.equal(deleted, true);
     assert.equal(fs.existsSync(diskPath!), false);
   }
+});
+
+test('detectSvgIconBuffer permits safe SVG icons and blocks unsafe script/event payloads', async () => {
+  const safeSvg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>');
+  const unsafeScriptSvg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+  const unsafeEventSvg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect width="10" height="10"/></svg>');
+
+  assert.deepEqual(detectSvgIconBuffer(safeSvg), {
+    kind: 'image',
+    ext: 'svg',
+    mime: 'image/svg+xml',
+  });
+  assert.equal(detectSvgIconBuffer(unsafeScriptSvg), null);
+  assert.equal(detectSvgIconBuffer(unsafeEventSvg), null);
+
+  assert.equal(sanitizeMediaFolder('icons'), 'icons');
+  assert.equal(sanitizeMediaFolder('website-bg'), 'website-bg');
+
+  const storedSvg = await saveUploadedMedia({
+    buffer: safeSvg,
+    folderInput: 'icons',
+  });
+  assert.equal(storedSvg.mime, 'image/svg+xml');
+  assert.ok(storedSvg.url.startsWith('/media/icons/'));
+  assert.ok(storedSvg.filename.endsWith('.svg'));
+
+  const deleted = await deleteUploadedMediaUrl(storedSvg.url);
+  assert.equal(deleted, true);
 });

@@ -32,6 +32,7 @@ import {
   updateTargetDisplayName,
 } from '../../services/firebaseService';
 import type {
+  PhotoLockMap,
   ServiceItem,
   ServiceLogoAdjustment,
   ServiceLogoRecord,
@@ -41,6 +42,12 @@ import type {
 import { shouldDeleteStorageMediaUrl } from '../../utils/adminMediaCleanup';
 import { normalizeCategoryConfigList } from '../../utils/categoryUtils';
 import { formatFirestoreUiError } from '../../utils/firestoreUiError';
+import {
+  formatPhotoLockedWarning,
+  isPhotoLocked,
+  normalizeLockedPhotosMap,
+  serviceLogoLockKey,
+} from '../../utils/photoLockUtils';
 import {
   deleteAdminWebsitePhoto,
   uploadAdminWebsitePhoto,
@@ -68,10 +75,16 @@ import { CategoryLogo } from '../CategoryLogo';
 import { BouncingDots } from '../Loaders';
 import { ServiceIcon } from '../ServiceIcon';
 import { AdminDeleteConfirmModal } from './AdminDeleteConfirmModal';
+import {
+  LOCKED_CARD_CLASS,
+  PhotoLockBadge,
+  PhotoLockToggleButton,
+} from './PhotoLockControls';
 
 interface AdminServiceLogoManagerProps {
   services: ServiceItem[];
   settings: SiteSettings;
+  onLockedPhotosUpdated?: (nextLocks: PhotoLockMap) => void;
 }
 
 type EditorStageMode = 'move' | 'crop';
@@ -95,6 +108,7 @@ function loadFileNaturalDimensions(
 export const AdminServiceLogoManager: React.FC<AdminServiceLogoManagerProps> = ({
   services,
   settings,
+  onLockedPhotosUpdated,
 }) => {
   const { withLoading } = useLoading();
   const { serviceLogosById } = useServiceLogos();
@@ -197,13 +211,33 @@ export const AdminServiceLogoManager: React.FC<AdminServiceLogoManagerProps> = (
     };
   }, [pendingBlobUrl]);
 
+  const [localLockedPhotos, setLocalLockedPhotos] = useState<PhotoLockMap>(() =>
+    normalizeLockedPhotosMap(settings.lockedPhotos)
+  );
+
+  useEffect(() => {
+    setLocalLockedPhotos(normalizeLockedPhotosMap(settings.lockedPhotos));
+  }, [settings.lockedPhotos]);
+
   const activePreviewUrl = pendingBlobUrl || draftLogoUrl;
   const hasLogoInDraft = Boolean(activePreviewUrl);
+  const selectedLockKey = selectedTarget ? serviceLogoLockKey(selectedTarget.targetId) : '';
+  const isSelectedLogoLocked = Boolean(
+    selectedLockKey && isPhotoLocked(localLockedPhotos, selectedLockKey)
+  );
+  const selectedLockUrl = savedRecord?.logoUrl || draftLogoUrl || '';
 
   const handleSelectFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || !selectedTarget) return;
+    if (isSelectedLogoLocked) {
+      setFeedback({
+        type: 'error',
+        text: formatPhotoLockedWarning(`${selectedTarget.displayName} logo`),
+      });
+      return;
+    }
 
     const validationError = validateServiceLogoFile(file);
     if (validationError) {
@@ -325,6 +359,9 @@ export const AdminServiceLogoManager: React.FC<AdminServiceLogoManagerProps> = (
         let finalLogoUrl = draftLogoUrl;
 
         if (pendingFile) {
+          if (isSelectedLogoLocked) {
+            throw new Error(formatPhotoLockedWarning(`${selectedTarget.displayName} logo`));
+          }
           setUploadPct(5);
           const uploaded = await uploadAdminWebsitePhoto({
             file: pendingFile,
@@ -380,6 +417,14 @@ export const AdminServiceLogoManager: React.FC<AdminServiceLogoManagerProps> = (
 
   const handleConfirmDelete = async () => {
     if (!selectedTarget) return;
+    if (isSelectedLogoLocked) {
+      setDeleteConfirmOpen(false);
+      setFeedback({
+        type: 'error',
+        text: formatPhotoLockedWarning(`${selectedTarget.displayName} logo`),
+      });
+      return;
+    }
     const oldUrl = savedRecord?.logoUrl || draftLogoUrl;
     setDeleting(true);
     setFeedback(null);
@@ -578,6 +623,10 @@ export const AdminServiceLogoManager: React.FC<AdminServiceLogoManagerProps> = (
               filteredTargets.map((item) => {
                 const isSelected = selectedTarget?.targetId === item.targetId;
                 const hasCustom = Boolean(serviceLogosById[item.targetId]);
+                const isItemLocked = isPhotoLocked(
+                  localLockedPhotos,
+                  serviceLogoLockKey(item.targetId)
+                );
                 return (
                   <button
                     key={`${item.targetType}:${item.targetId}`}
@@ -586,8 +635,12 @@ export const AdminServiceLogoManager: React.FC<AdminServiceLogoManagerProps> = (
                     onClick={() => setSelectedTargetId(item.targetId)}
                     className={`w-full min-h-[58px] p-2.5 rounded-2xl border text-left flex items-center justify-between gap-2.5 transition-all cursor-pointer ${
                       isSelected
-                        ? 'bg-[#121B30] text-white border-[#121B30] shadow-md'
-                        : 'bg-[#F8FAFF] hover:bg-[#EEF3FC] text-[#121B30] border-[#ACC0ED]/70'
+                        ? isItemLocked
+                          ? 'bg-[#121B30] text-white border-amber-400 ring-2 ring-amber-300/60 shadow-md'
+                          : 'bg-[#121B30] text-white border-[#121B30] shadow-md'
+                        : isItemLocked
+                          ? 'bg-amber-50/70 hover:bg-amber-50 text-[#121B30] border-amber-400'
+                          : 'bg-[#F8FAFF] hover:bg-[#EEF3FC] text-[#121B30] border-[#ACC0ED]/70'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -612,19 +665,30 @@ export const AdminServiceLogoManager: React.FC<AdminServiceLogoManagerProps> = (
                       </div>
                     </div>
 
-                    <span
-                      className={`shrink-0 px-2 py-0.5 rounded-lg text-[10px] font-bold ${
-                        hasCustom
-                          ? isSelected
-                            ? 'bg-[#41D181] text-[#121B30]'
-                            : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                          : isSelected
-                            ? 'bg-white/15 text-white/90'
-                            : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {hasCustom ? 'Custom' : 'Default'}
-                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isItemLocked && (
+                        <span
+                          aria-label="Locked logo"
+                          title="Locked — Unlock to edit or delete"
+                          className="inline-flex items-center justify-center w-5 h-5 rounded-md bg-amber-500 text-white shadow-xs"
+                        >
+                          <Lock className="w-3 h-3" aria-hidden="true" />
+                        </span>
+                      )}
+                      <span
+                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${
+                          hasCustom
+                            ? isSelected
+                              ? 'bg-[#41D181] text-[#121B30]'
+                              : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                            : isSelected
+                              ? 'bg-white/15 text-white/90'
+                              : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {hasCustom ? 'Custom' : 'Default'}
+                      </span>
+                    </div>
                   </button>
                 );
               })
@@ -639,16 +703,27 @@ export const AdminServiceLogoManager: React.FC<AdminServiceLogoManagerProps> = (
               સર્વિસ પસંદ કરો.
             </div>
           ) : (
-            <div className="rounded-[28px] bg-white border border-[#ACC0ED]/80 p-4 sm:p-6 shadow-[0_12px_34px_rgba(18,27,48,0.08)] space-y-5">
-              {/* Top Bar: Custom Multilingual Name + Upload / Replace / Delete */}
+            <div
+              className={`rounded-[28px] border p-4 sm:p-6 shadow-[0_12px_34px_rgba(18,27,48,0.08)] space-y-5 transition-colors ${
+                isSelectedLogoLocked
+                  ? LOCKED_CARD_CLASS
+                  : 'bg-white border-[#ACC0ED]/80'
+              }`}
+            >
+              {/* Top Bar: Custom Multilingual Name + Lock / Upload / Replace / Delete */}
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-[#ACC0ED]/50">
                 <div className="flex-1 space-y-1.5">
-                  <label
-                    htmlFor="slm-custom-name"
-                    className="block text-xs font-extrabold text-[#4975B9]"
-                  >
-                    સર્વિસનું નામ · Service Name (Gujarati / English / Any Language)
-                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label
+                      htmlFor="slm-custom-name"
+                      className="block text-xs font-extrabold text-[#4975B9]"
+                    >
+                      સર્વિસનું નામ · Service Name (Gujarati / English / Any Language)
+                    </label>
+                    {selectedLockUrl && (
+                      <PhotoLockBadge locked={isSelectedLogoLocked} />
+                    )}
+                  </div>
                   <input
                     id="slm-custom-name"
                     type="text"
@@ -665,11 +740,46 @@ export const AdminServiceLogoManager: React.FC<AdminServiceLogoManagerProps> = (
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {selectedLockUrl && (
+                    <PhotoLockToggleButton
+                      lockKey={selectedLockKey}
+                      url={selectedLockUrl}
+                      locked={isSelectedLogoLocked}
+                      label={`${selectedTarget.displayName} logo`}
+                      onError={(text) => setFeedback({ type: 'error', text })}
+                      onChanged={(nextLocks, isNowLocked) => {
+                        const normalized = normalizeLockedPhotosMap(nextLocks);
+                        setLocalLockedPhotos(normalized);
+                        onLockedPhotosUpdated?.(normalized);
+                        setFeedback({
+                          type: 'success',
+                          text: isNowLocked
+                            ? `"${selectedTarget.displayName}" logo locked permanently.`
+                            : `"${selectedTarget.displayName}" logo unlocked.`,
+                        });
+                      }}
+                    />
+                  )}
                   <button
                     type="button"
                     data-testid="logo-upload-replace-btn"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#4975B9] hover:bg-[#3A63A4] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 shadow-sm cursor-pointer active:scale-[0.98] transition-all"
+                    disabled={isSelectedLogoLocked}
+                    title={
+                      isSelectedLogoLocked
+                        ? 'Unlock this logo before replacing'
+                        : undefined
+                    }
+                    onClick={() => {
+                      if (isSelectedLogoLocked) {
+                        setFeedback({
+                          type: 'error',
+                          text: formatPhotoLockedWarning(`${selectedTarget.displayName} logo`),
+                        });
+                        return;
+                      }
+                      fileInputRef.current?.click();
+                    }}
+                    className="min-h-[44px] px-4 py-2 rounded-2xl bg-[#4975B9] hover:bg-[#3A63A4] text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 shadow-sm cursor-pointer active:scale-[0.98] transition-all disabled:opacity-45 disabled:cursor-not-allowed"
                   >
                     {hasLogoInDraft ? (
                       <>
@@ -688,8 +798,23 @@ export const AdminServiceLogoManager: React.FC<AdminServiceLogoManagerProps> = (
                     <button
                       type="button"
                       data-testid="logo-delete-btn"
-                      onClick={() => setDeleteConfirmOpen(true)}
-                      className="min-h-[44px] px-3.5 py-2 rounded-2xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      disabled={isSelectedLogoLocked}
+                      title={
+                        isSelectedLogoLocked
+                          ? 'Unlock this logo before deleting'
+                          : undefined
+                      }
+                      onClick={() => {
+                        if (isSelectedLogoLocked) {
+                          setFeedback({
+                            type: 'error',
+                            text: formatPhotoLockedWarning(`${selectedTarget.displayName} logo`),
+                          });
+                          return;
+                        }
+                        setDeleteConfirmOpen(true);
+                      }}
+                      className="min-h-[44px] px-3.5 py-2 rounded-2xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       <Trash2 className="w-4 h-4" aria-hidden="true" />
                       <span>લોગો ડિલીટ કરો</span>
@@ -697,6 +822,11 @@ export const AdminServiceLogoManager: React.FC<AdminServiceLogoManagerProps> = (
                   )}
                 </div>
               </div>
+              {isSelectedLogoLocked && (
+                <p className="text-[11px] font-bold text-amber-900 bg-amber-100/90 border border-amber-300 rounded-xl px-3 py-2">
+                  આ લોગો Locked છે — બદલવા અથવા ડિલીટ કરવા માટે પહેલા Unlock બટન દબાવો.
+                </p>
+              )}
 
               {/* Upload Progress */}
               {saving && uploadPct > 0 && uploadPct < 100 && (

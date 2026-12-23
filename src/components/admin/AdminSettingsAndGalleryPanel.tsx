@@ -14,19 +14,25 @@ import {
   RefreshCw,
   Save,
   Search,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { useLoading } from '../../context/LoadingContext';
 import { DEFAULT_MENU_VISIBILITY } from '../../data/seedCatalog';
+import { buildNonDestructiveCatalogSync } from '../../data/fiveMainCatalog';
 import {
   batchUpdateCategoryAndServices,
   batchUpdateServiceOffers,
+  deleteCategoryAndOptionalServices,
   seedDefaultsIfNeeded,
+  syncFiveMainCatalogNonDestructive,
   updateSiteSettings,
 } from '../../services/firebaseService';
 import {
+  type CategoryIconKey,
   type MenuItemKey,
   type OrderRecord,
+  type PhotoLockMap,
   type ServiceCategoryConfig,
   type ServiceItem,
   type SiteSettings,
@@ -52,6 +58,12 @@ import { formatFirestoreUiError } from '../../utils/firestoreUiError';
 import { MENU_ITEMS, normalizeMenuVisibility } from '../../utils/menuConfig';
 import { buildWhatsAppUrl, formatPriceINR, formatWhatsAppMessage } from '../../utils/orderUtils';
 import {
+  formatPhotoLockedWarning,
+  isPhotoLocked,
+  normalizeLockedPhotosMap,
+  slotLockKey,
+} from '../../utils/photoLockUtils';
+import {
   DEFAULT_WHATSAPP_COMMUNITY_MARQUEE_TEXT,
   WHATSAPP_COMMUNITY_URL,
 } from '../../utils/whatsappConfig';
@@ -60,8 +72,15 @@ import { BouncingDots } from '../Loaders';
 import { SafeImage } from '../SafeImage';
 import { WhatsAppCommunitySection } from '../WhatsAppCommunitySection';
 import { AdminDeleteConfirmModal } from './AdminDeleteConfirmModal';
+import { AdminLogoCropModal } from './AdminLogoCropModal';
 import { AdminNotificationsPanel } from './AdminNotificationsPanel';
 import { AdminSavePreviewModal } from './AdminSavePreviewModal';
+import { SplashLogoManagerCard } from './SplashLogoManagerCard';
+import {
+  LOCKED_CARD_CLASS,
+  PhotoLockBadge,
+  PhotoLockToggleButton,
+} from './PhotoLockControls';
 
 interface CategoryLogoUploadState {
   uploading: boolean;
@@ -76,6 +95,7 @@ interface AdminSettingsAndGalleryPanelProps {
   orders: OrderRecord[];
   settings: SiteSettings;
   services?: ServiceItem[];
+  onLockedPhotosUpdated?: (nextLocks: PhotoLockMap) => void;
 }
 
 type WebsiteSubTab = 'brand' | 'payments-whatsapp' | 'announcements';
@@ -154,10 +174,12 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
   orders,
   settings,
   services = [],
+  onLockedPhotosUpdated,
 }) => {
   const { withLoading } = useLoading();
   const normalizeEditableSettings = (raw: SiteSettings): SiteSettings => ({
     ...raw,
+    lockedPhotos: normalizeLockedPhotosMap(raw.lockedPhotos),
     codEnabled: raw.codEnabled !== false,
     whatsappCommunityEnabled: raw.whatsappCommunityEnabled !== false,
     whatsappCommunityMarqueeText:
@@ -178,10 +200,17 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
   const [uploadPct, setUploadPct] = useState(0);
   const [customerSearch, setCustomerSearch] = useState('');
   const [websiteSubTab, setWebsiteSubTab] = useState<WebsiteSubTab>('brand');
+  const [razorpayServerConfig, setRazorpayServerConfig] = useState<{
+    loading: boolean;
+    configured: boolean;
+    mode: 'live' | 'test' | 'unconfigured';
+    maskedKeyId: string | null;
+  }>({ loading: false, configured: false, mode: 'unconfigured', maskedKeyId: null });
 
   // New Category form state
   const [newCatName, setNewCatName] = useState('');
   const [newCatDesc, setNewCatDesc] = useState('');
+  const [newCatIconKey, setNewCatIconKey] = useState<CategoryIconKey>('custom');
   const [newCatLogoUrl, setNewCatLogoUrl] = useState('');
   const [newCatLogoUpload, setNewCatLogoUpload] = useState<CategoryLogoUploadState | null>(null);
   const [categoryLogoUploads, setCategoryLogoUploads] = useState<
@@ -189,6 +218,9 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
   >({});
   const [pendingDeleteCatId, setPendingDeleteCatId] = useState<string | null>(null);
   const [reassignTargetCatId, setReassignTargetCatId] = useState<string>('');
+  const [deleteCatAlsoSubServices, setDeleteCatAlsoSubServices] = useState(false);
+  const [syncConfirmOpen, setSyncConfirmOpen] = useState(false);
+  const [syncingCatalog, setSyncingCatalog] = useState(false);
   const [pendingPreview, setPendingPreview] = useState<PendingUploadPreview | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PendingDeleteAction | null>(null);
   const [deletingPending, setDeletingPending] = useState(false);
@@ -237,8 +269,44 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
     setBaselineSettings(normalized);
     if (!isFormDirtyRef.current) {
       setFormSettings(normalized);
+    } else {
+      setFormSettings((prev) => ({
+        ...prev,
+        lockedPhotos: normalized.lockedPhotos,
+      }));
     }
   }, [settings]);
+
+  React.useEffect(() => {
+    if (section !== 'website' || websiteSubTab !== 'payments-whatsapp') return;
+    let active = true;
+    setRazorpayServerConfig((prev) => ({ ...prev, loading: true }));
+    fetch('/api/payments/razorpay/config')
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('Config unavailable'))))
+      .then((data: { configured?: boolean; mode?: string; maskedKeyId?: string | null }) => {
+        if (!active) return;
+        const mode =
+          data.mode === 'live' || data.mode === 'test' ? data.mode : 'unconfigured';
+        setRazorpayServerConfig({
+          loading: false,
+          configured: Boolean(data.configured),
+          mode,
+          maskedKeyId: data.maskedKeyId || null,
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setRazorpayServerConfig({
+          loading: false,
+          configured: false,
+          mode: 'unconfigured',
+          maskedKeyId: null,
+        });
+      });
+    return () => {
+      active = false;
+    };
+  }, [section, websiteSubTab]);
 
   const categoriesList: ServiceCategoryConfig[] = useMemo(
     () => normalizeCategoryConfigList(formSettings.categories),
@@ -416,7 +484,7 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
       description: newCatDesc.trim() || 'Custom design category.',
       imageUrl: '',
       logoUrl: newCatLogoUrl.trim(),
-      iconKey: 'custom',
+      iconKey: newCatLogoUrl.trim() ? 'custom' : newCatIconKey,
       enabled: true,
       displayOrder: categoriesList.length + 1,
     };
@@ -427,6 +495,7 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
     if (saved) {
       setNewCatName('');
       setNewCatDesc('');
+      setNewCatIconKey('custom');
       setNewCatLogoUrl('');
       setNewCatLogoUpload(null);
       return true;
@@ -539,6 +608,10 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
   ) => {
     const file = files?.[0];
     if (!file || categoryLogoUploads[cat.id]?.uploading) return;
+    if (isPhotoLocked(formSettings.lockedPhotos, slotLockKey(`categoryLogo:${cat.id}`))) {
+      setErrorMsg(formatPhotoLockedWarning(`${cat.name} logo`));
+      return;
+    }
 
     const validationError = validateCategoryLogoFile(file);
     if (validationError) {
@@ -574,6 +647,10 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
 
   const handleDeleteExistingCategoryLogo = (cat: ServiceCategoryConfig) => {
     if (!cat.logoUrl?.trim()) return;
+    if (isPhotoLocked(formSettings.lockedPhotos, slotLockKey(`categoryLogo:${cat.id}`))) {
+      setErrorMsg(formatPhotoLockedWarning(`${cat.name} logo`));
+      return;
+    }
     setPendingDelete({
       kind: 'existing-cat-logo',
       cat,
@@ -584,6 +661,13 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
   const handleRequestDeleteCategory = (cat: ServiceCategoryConfig) => {
     if (categoriesList.length <= 1) {
       setErrorMsg('At least one category must remain on the website.');
+      return;
+    }
+    if (
+      cat.logoUrl?.trim() &&
+      isPhotoLocked(formSettings.lockedPhotos, slotLockKey(`categoryLogo:${cat.id}`))
+    ) {
+      setErrorMsg(formatPhotoLockedWarning(`${cat.name} logo`));
       return;
     }
     const counts = serviceCountsByCategory[cat.id];
@@ -600,7 +684,84 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
     const fallbackTarget = categoriesList.find((c) => c.id !== cat.id);
     setPendingDeleteCatId(cat.id);
     setReassignTargetCatId(fallbackTarget?.id || '');
+    setDeleteCatAlsoSubServices(false);
     setErrorMsg(null);
+  };
+
+  const handleConfirmDeleteCategoryWithServices = async (cat: ServiceCategoryConfig) => {
+    const remainingCategories = categoriesList
+      .filter((c) => c.id !== cat.id)
+      .map((c, idx) => ({ ...c, displayOrder: idx + 1 }));
+    const affectedIds = services
+      .filter((svc) => resolveServiceCategoryId(svc, categoriesList) === cat.id)
+      .map((svc) => svc.id);
+    const removedLogoUrl = String(cat.logoUrl || '').trim();
+
+    setSaving(true);
+    setMsg(null);
+    setErrorMsg(null);
+    try {
+      await withLoading(async () => {
+        const updatedSettings: SiteSettings = {
+          ...formSettings,
+          categories: remainingCategories,
+          mediaBackups: clearDeletedUrlFromBackups(formSettings.mediaBackups, removedLogoUrl),
+        };
+        await deleteCategoryAndOptionalServices(
+          updatedSettings,
+          deleteCatAlsoSubServices ? affectedIds : []
+        );
+        const savedSnapshot = normalizeEditableSettings(updatedSettings);
+        setBaselineSettings(savedSnapshot);
+        setFormSettings(savedSnapshot);
+        setPendingDeleteCatId(null);
+        setDeleteCatAlsoSubServices(false);
+        setMsg(
+          deleteCatAlsoSubServices
+            ? `Category "${cat.name}" અને તેની ${affectedIds.length} સબ-સર્વિસ ડિલીટ થઈ. જૂના ઓર્ડર્સ 100% સુરક્ષિત છે.`
+            : `Category "${cat.name}" ડિલીટ થઈ. જૂના ઓર્ડર્સ અને સર્વિસ 100% સુરક્ષિત છે.`
+        );
+      }, 'Deleting category safely...');
+    } catch (err) {
+      setErrorMsg(formatFirestoreUiError(err, 'Failed to delete category.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const catalogSyncPlan = useMemo(
+    () => buildNonDestructiveCatalogSync(categoriesList, services),
+    [categoriesList, services]
+  );
+
+  const handleConfirmSyncFiveMainCatalog = async () => {
+    if (syncingCatalog) return;
+    setSyncingCatalog(true);
+    setMsg(null);
+    setErrorMsg(null);
+    try {
+      await withLoading(async () => {
+        await syncFiveMainCatalogNonDestructive(
+          formSettings,
+          catalogSyncPlan.nextCategories,
+          catalogSyncPlan.servicesToAdd
+        );
+        const savedSnapshot = normalizeEditableSettings({
+          ...formSettings,
+          categories: catalogSyncPlan.nextCategories,
+        });
+        setBaselineSettings(savedSnapshot);
+        setFormSettings(savedSnapshot);
+        setSyncConfirmOpen(false);
+        setMsg(
+          `Synced 5 Main Categories & added ${catalogSyncPlan.servicesToAdd.length} missing sub-services (${catalogSyncPlan.preservedServiceCount} existing preserved safely, zero orders touched).`
+        );
+      }, 'Syncing 5 Main Categories & 77 Sub-Services...');
+    } catch (err) {
+      setErrorMsg(formatFirestoreUiError(err, 'Failed to sync 5 Main Categories catalog.'));
+    } finally {
+      setSyncingCatalog(false);
+    }
   };
 
   const handleConfirmReassignAndDeleteCategory = async (cat: ServiceCategoryConfig) => {
@@ -676,6 +837,13 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
     slot: 'brand' | 'qr'
   ) => {
     if (!files || !files[0] || uploadPct > 0) return;
+    const lockKey = slot === 'brand' ? slotLockKey('brandLogo') : slotLockKey('paymentQr');
+    if (isPhotoLocked(formSettings.lockedPhotos, lockKey)) {
+      setErrorMsg(
+        formatPhotoLockedWarning(slot === 'brand' ? 'Brand Logo' : 'Payment QR Code')
+      );
+      return;
+    }
     const file = files[0];
     const validationErr = validateImageFileForUpload(file);
     if (validationErr) {
@@ -706,7 +874,7 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
     });
   };
 
-  const handleConfirmPreviewModal = async () => {
+  const handleConfirmPreviewModal = async (croppedOverrideFile?: File) => {
     if (!pendingPreview || pendingPreview.uploading) return;
 
     if (pendingPreview.kind === 'new-category-card') {
@@ -723,13 +891,14 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
     }
 
     const preview = pendingPreview;
+    const fileToUpload = croppedOverrideFile || preview.file;
     setPendingPreview((prev) => (prev ? { ...prev, uploading: true, percent: 6, error: null } : null));
 
     try {
       if (preview.kind === 'new-cat-logo') {
         const previousUploadedUrl = newCatLogoUrl.trim();
         const res = await uploadAdminWebsitePhoto({
-          file: preview.file,
+          file: fileToUpload,
           folder: 'categories',
           onProgress: (pct) => {
             setPendingPreview((prev) => (prev ? { ...prev, percent: pct } : null));
@@ -737,7 +906,7 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
         });
         setNewCatLogoUrl(res.url);
         setNewCatLogoUpload(null);
-        setMsg('New category logo uploaded to studio storage. Tap "Add Category" to save.');
+        setMsg('New category logo cropped, uploaded & ready. Tap "Add Category" to save.');
         if (
           previousUploadedUrl &&
           previousUploadedUrl !== res.url &&
@@ -748,7 +917,7 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
       } else if (preview.kind === 'existing-cat-logo') {
         const previousLogoUrl = String(preview.cat.logoUrl || '').trim();
         const res = await uploadAdminWebsitePhoto({
-          file: preview.file,
+          file: fileToUpload,
           folder: 'categories',
           onProgress: (pct) => {
             setPendingPreview((prev) => (prev ? { ...prev, percent: pct } : null));
@@ -759,7 +928,7 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
         );
         const savedSettings = await persistCategories(
           updatedCategories,
-          `Logo for "${preview.cat.name}" uploaded & saved live.`
+          `Logo for "${preview.cat.name}" cropped, uploaded & saved live.`
         );
         if (!savedSettings) {
           throw new Error('Failed to save category logo in Firestore.');
@@ -783,7 +952,7 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
             : String(formSettings.paymentQrUrl || '').trim();
         setUploadPct(5);
         const res = await uploadAdminWebsitePhoto({
-          file: preview.file,
+          file: fileToUpload,
           folder: preview.slot === 'brand' ? 'brand' : 'qr',
           onProgress: (pct) => {
             setUploadPct(pct);
@@ -925,6 +1094,66 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
   if (section === 'categories') {
     return (
       <div className="space-y-6">
+        {/* Non-Destructive 5 Main Categories & Sub-Services Sync Banner */}
+        <div className="gd-card rounded-2xl p-5 border-2 border-[#2563EB]/25 bg-gradient-to-r from-[#EFF6FF] via-white to-[#EEF2FF] space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <h3 className="font-display font-extrabold text-base sm:text-lg text-[#121B30]">
+                5 Main Categories &amp; Sub-Services Setup
+              </h3>
+              <p className="text-xs text-[#121B30]/75 leading-relaxed">
+                Safely sync Instagram Services, Video Editing Services, Designing Services, Shooting Service, and Digital Marketing &amp; Creative Business with all sub-services. Existing logos, prices, orders &amp; customer data remain 100% safe.
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="sync-five-main-catalog-btn"
+              disabled={saving || syncingCatalog}
+              onClick={() => setSyncConfirmOpen(true)}
+              className="gd-glow-btn-royal shrink-0 px-4 min-h-[42px] rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${syncingCatalog ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <span>
+                {catalogSyncPlan.servicesToAdd.length > 0 || catalogSyncPlan.newCategoryCount > 0
+                  ? `Sync (${catalogSyncPlan.servicesToAdd.length} New)`
+                  : 'All Synced — Re-Sync'}
+              </span>
+            </button>
+          </div>
+
+          {syncConfirmOpen && (
+            <div className="rounded-xl bg-white border border-[#2563EB]/30 p-3.5 space-y-2.5 text-xs text-[#121B30]">
+              <p className="font-bold">
+                શું તમે 5 Main Categories અને બાકીની {catalogSyncPlan.servicesToAdd.length} Sub-Services સુરક્ષિત રીતે Sync કરવા માંગો છો?
+              </p>
+              <ul className="list-disc pl-5 space-y-0.5 text-[#121B30]/80">
+                <li>{catalogSyncPlan.newCategoryCount} નવી Main Category ઉમેરાશે (Home પર 5 Main Categories દેખાશે).</li>
+                <li>{catalogSyncPlan.servicesToAdd.length} નવી Sub-Service ઉમેરાશે (price: ₹0 → &quot;Price on Request&quot;, કોઈ Demo Price નહીં).</li>
+                <li>{catalogSyncPlan.preservedServiceCount} જૂની Service ની કિંમત, Shooting Service લોગો અને બધા Orders 100% સુરક્ષિત રહેશે.</li>
+              </ul>
+              <div className="flex flex-wrap justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={syncingCatalog}
+                  onClick={() => setSyncConfirmOpen(false)}
+                  className="gd-glow-btn-blue px-3.5 h-9 rounded-lg font-bold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  data-testid="sync-five-main-catalog-confirm-btn"
+                  disabled={syncingCatalog}
+                  onClick={() => void handleConfirmSyncFiveMainCatalog()}
+                  className="px-4 h-9 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-extrabold cursor-pointer disabled:opacity-60"
+                >
+                  {syncingCatalog ? 'Syncing...' : 'Yes, Sync Safely'}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
         <form onSubmit={handleAddCategory} className="gd-card rounded-2xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -932,7 +1161,7 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
                 Manage Service Categories ({categoriesList.length} / {MAX_CATEGORIES})
               </h3>
               <p className="text-xs sm:text-sm text-[#000000]/70">
-                Add up to {MAX_CATEGORIES} categories, edit category names, descriptions, or logos, reorder, or enable/disable live across Homepage and Services.
+                Add up to {MAX_CATEGORIES} categories, edit category names, descriptions, icons or logos, reorder, or enable/disable live across Homepage and Services.
               </p>
             </div>
             <span
@@ -955,12 +1184,12 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
             </p>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             <input
               type="text"
               value={newCatName}
               onChange={(e) => setNewCatName(e.target.value)}
-              placeholder="New Category Name (e.g. Threads Services)"
+              placeholder="New Category Name (e.g. Branding)"
               className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white"
             />
             <input
@@ -970,6 +1199,22 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
               placeholder="Short description"
               className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white"
             />
+            <select
+              value={newCatIconKey}
+              onChange={(e) => setNewCatIconKey(e.target.value as CategoryIconKey)}
+              aria-label="New category icon preset"
+              className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+            >
+              <option value="custom">Custom / Uploaded Logo</option>
+              <option value="instagram">Social Media Icon</option>
+              <option value="video">Video Editing Icon</option>
+              <option value="marketing">Digital Marketing Icon</option>
+              <option value="branding">Logo &amp; Branding Icon</option>
+              <option value="website">Website &amp; Web App Icon</option>
+              <option value="design">Creative Design Icon</option>
+              <option value="photo">Photography Icon</option>
+              <option value="graphic">Graphic Art Icon</option>
+            </select>
           </div>
 
           {/* Custom Category Logo Uploader for New Category (Gallery / Photos / Files) */}
@@ -1090,30 +1335,60 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
               ? { ...cat, logoUrl: logoUpload.previewUrl, iconKey: 'custom' as const }
               : cat;
             const hasLogoSet = Boolean(cat.logoUrl?.trim() || logoUpload?.previewUrl);
+            const catLockKey = slotLockKey(`categoryLogo:${cat.id}`);
+            const isCatLogoLocked = isPhotoLocked(formSettings.lockedPhotos, catLockKey);
 
             return (
               <div
                 key={cat.id}
                 data-testid={`admin-category-card-${cat.id}`}
-                className="gd-card rounded-2xl p-4 space-y-3"
+                className={`rounded-2xl p-4 space-y-3 transition-colors ${
+                  isCatLogoLocked ? `border ${LOCKED_CARD_CLASS}` : 'gd-card'
+                }`}
               >
                 <div className="flex flex-col lg:flex-row lg:items-center gap-4">
-                  {/* Live Logo Preview + Upload / Replace / Delete Controls */}
+                  {/* Live Logo Preview + Upload / Replace / Delete / Lock Controls */}
                   <div className="flex items-center gap-3.5 shrink-0">
                     <CategoryLogo category={previewCategory} size="lg" />
                     <div className="flex flex-col gap-1.5 min-w-[140px]">
-                      <span className="text-[11px] font-bold text-[#4975B9]">
-                        {logoUpload?.uploading
-                          ? `Uploading ${logoUpload.percent}%`
-                          : cat.logoUrl?.trim()
-                            ? 'Custom Logo Uploaded'
-                            : 'No Custom Logo'}
-                      </span>
                       <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-bold text-[#4975B9]">
+                          {logoUpload?.uploading
+                            ? `Uploading ${logoUpload.percent}%`
+                            : cat.logoUrl?.trim()
+                              ? 'Custom Logo Uploaded'
+                              : 'No Custom Logo'}
+                        </span>
+                        {cat.logoUrl?.trim() && <PhotoLockBadge locked={isCatLogoLocked} />}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {cat.logoUrl?.trim() && (
+                          <PhotoLockToggleButton
+                            lockKey={catLockKey}
+                            url={cat.logoUrl.trim()}
+                            locked={isCatLogoLocked}
+                            label={`${cat.name} logo`}
+                            compact
+                            onError={(text) => setErrorMsg(text)}
+                            onChanged={(nextLocks, isNowLocked) => {
+                              const normalized = normalizeLockedPhotosMap(nextLocks);
+                              setFormSettings((prev) => ({ ...prev, lockedPhotos: normalized }));
+                              onLockedPhotosUpdated?.(normalized);
+                              setMsg(
+                                isNowLocked
+                                  ? `${cat.name} logo locked permanently.`
+                                  : `${cat.name} logo unlocked.`
+                              );
+                            }}
+                          />
+                        )}
                         <label
                           data-testid={`cat-upload-logo-${cat.id}`}
+                          title={isCatLogoLocked ? 'Unlock this logo before replacing' : undefined}
                           className={`gd-glow-btn-blue px-3 min-h-[34px] rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                            logoUpload?.uploading ? 'opacity-60 pointer-events-none' : ''
+                            logoUpload?.uploading || isCatLogoLocked
+                              ? 'opacity-45 pointer-events-none'
+                              : ''
                           }`}
                         >
                           <Camera className="w-3.5 h-3.5 text-[#4975B9]" aria-hidden="true" />
@@ -1124,7 +1399,7 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
                           </span>
                           <input
                             type="file"
-                            disabled={Boolean(logoUpload?.uploading)}
+                            disabled={Boolean(logoUpload?.uploading) || isCatLogoLocked}
                             accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
                             onChange={(e) => {
                               void handleUploadExistingCategoryLogo(cat, e.target.files);
@@ -1136,11 +1411,12 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
                         {hasLogoSet && !logoUpload?.uploading && (
                           <button
                             type="button"
-                            disabled={saving}
+                            disabled={saving || isCatLogoLocked}
+                            title={isCatLogoLocked ? 'Unlock this logo before deleting' : undefined}
                             data-testid={`cat-delete-logo-${cat.id}`}
                             onClick={() => void handleDeleteExistingCategoryLogo(cat)}
                             aria-label={`Delete logo for ${cat.name}`}
-                            className="px-2.5 min-h-[34px] rounded-xl bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-700 hover:bg-rose-100 inline-flex items-center justify-center gap-1 cursor-pointer"
+                            className="px-2.5 min-h-[34px] rounded-xl bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-700 hover:bg-rose-100 inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                           >
                             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>Delete</span>
@@ -1202,6 +1478,31 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
                       }
                       className="w-full min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-xs text-[#000000]/80 focus:outline-none focus:border-[#4975B9] focus:bg-white"
                     />
+                    <select
+                      value={cat.iconKey || 'custom'}
+                      aria-label={`Icon preset for ${cat.name}`}
+                      onChange={(e) =>
+                        setFormSettings((prev) => ({
+                          ...prev,
+                          categories: categoriesList.map((c) =>
+                            c.id === cat.id
+                              ? { ...c, iconKey: e.target.value as CategoryIconKey }
+                              : c
+                          ),
+                        }))
+                      }
+                      className="w-full min-w-0 h-9 px-3 rounded-xl bg-[#ACC0ED]/15 border border-[#ACC0ED] text-xs font-semibold text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
+                    >
+                      <option value="custom">Custom / Uploaded Logo</option>
+                      <option value="instagram">Social Media Icon</option>
+                      <option value="video">Video Editing Icon</option>
+                      <option value="marketing">Digital Marketing Icon</option>
+                      <option value="branding">Logo &amp; Branding Icon</option>
+                      <option value="website">Website &amp; Web App Icon</option>
+                      <option value="design">Creative Design Icon</option>
+                      <option value="photo">Photography Icon</option>
+                      <option value="graphic">Graphic Art Icon</option>
+                    </select>
                   </div>
 
                   {/* Order, Visibility, Save & Delete Category Actions */}
@@ -1318,36 +1619,65 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
                 </div>
 
                 {isConfirmingReassign && (
-                  <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 space-y-2.5 text-xs">
-                    <p className="font-semibold text-rose-700">
-                      "{cat.name}" currently has {counts.total} service(s). Choose which category should receive them before deleting:
-                    </p>
+                  <div className="rounded-xl bg-rose-50 border border-rose-300 p-3.5 space-y-3 text-xs">
+                    <div className="space-y-1">
+                      <p className="font-extrabold text-rose-800">
+                        શું તમે ખરેખર &quot;{cat.name}&quot; કેટેગરી ડિલીટ કરવા માંગો છો?
+                      </p>
+                      <p className="font-semibold text-rose-700">
+                        આ કેટેગરીમાં <strong>{counts.total}</strong> સબ-સર્વિસ છે. જૂના ઓર્ડર્સ અને Order History 100% સુરક્ષિત રહેશે.
+                      </p>
+                    </div>
+
+                    <label className="flex items-start gap-2 cursor-pointer text-rose-900 font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={deleteCatAlsoSubServices}
+                        onChange={(e) => setDeleteCatAlsoSubServices(e.target.checked)}
+                        className="mt-0.5 accent-rose-600"
+                      />
+                      <span>
+                        આ કેટેગરીની અંદરની તમામ {counts.total} સબ-સર્વિસ પણ ડિલીટ કરો (અનચેક રાખશો તો નીચેની કેટેગરીમાં મૂવ થશે).
+                      </span>
+                    </label>
+
                     <div className="flex flex-col sm:flex-row gap-2">
-                      <select
-                        value={reassignTargetCatId}
-                        onChange={(e) => setReassignTargetCatId(e.target.value)}
-                        aria-label={`Destination category for services from ${cat.name}`}
-                        className="flex-1 h-9 px-3 rounded-lg bg-white border border-[#ACC0ED] text-[#000000] focus:outline-none focus:border-[#4975B9]"
-                      >
-                        {targetOptions.map((opt) => (
-                          <option key={opt.id} value={opt.id} className="bg-white text-[#000000]">
-                            {opt.name}
-                          </option>
-                        ))}
-                      </select>
+                      {!deleteCatAlsoSubServices && (
+                        <select
+                          value={reassignTargetCatId}
+                          onChange={(e) => setReassignTargetCatId(e.target.value)}
+                          aria-label={`Destination category for services from ${cat.name}`}
+                          className="flex-1 h-9 px-3 rounded-lg bg-white border border-[#ACC0ED] text-[#000000] focus:outline-none focus:border-[#4975B9]"
+                        >
+                          {targetOptions.map((opt) => (
+                            <option key={opt.id} value={opt.id} className="bg-white text-[#000000]">
+                              {opt.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       <button
                         type="button"
-                        disabled={saving || !reassignTargetCatId}
-                        onClick={() => void handleConfirmReassignAndDeleteCategory(cat)}
-                        className="px-3.5 h-9 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-50"
+                        disabled={saving || (!deleteCatAlsoSubServices && !reassignTargetCatId)}
+                        onClick={() =>
+                          deleteCatAlsoSubServices
+                            ? void handleConfirmDeleteCategoryWithServices(cat)
+                            : void handleConfirmReassignAndDeleteCategory(cat)
+                        }
+                        className="px-4 h-9 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-50"
                       >
-                        Move {counts.total} &amp; Delete
+                        {deleteCatAlsoSubServices
+                          ? `Yes, Delete (${counts.total} Sub-Services)`
+                          : 'Yes, Delete'}
                       </button>
                       <button
                         type="button"
                         disabled={saving}
-                        onClick={() => setPendingDeleteCatId(null)}
-                        className="gd-glow-btn-blue px-3 h-9 rounded-lg font-semibold cursor-pointer"
+                        onClick={() => {
+                          setPendingDeleteCatId(null);
+                          setDeleteCatAlsoSubServices(false);
+                        }}
+                        className="gd-glow-btn-blue px-3.5 h-9 rounded-lg font-semibold cursor-pointer"
                       >
                         Cancel
                       </button>
@@ -1359,29 +1689,42 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
           })}
         </div>
 
-        <AdminSavePreviewModal
-          open={Boolean(pendingPreview && (pendingPreview.kind === 'new-cat-logo' || pendingPreview.kind === 'existing-cat-logo' || pendingPreview.kind === 'new-category-card'))}
-          title={pendingPreview?.title || 'Preview Category'}
-          subtitle={pendingPreview?.subtitle}
-          file={
-            pendingPreview && 'file' in pendingPreview ? pendingPreview.file : null
-          }
+        <AdminLogoCropModal
+          open={Boolean(
+            pendingPreview &&
+              (pendingPreview.kind === 'new-cat-logo' || pendingPreview.kind === 'existing-cat-logo')
+          )}
+          title={pendingPreview?.title || 'Crop Category Logo'}
+          subtitle="Crop, zoom, rotate, and preview your category logo before saving."
+          file={pendingPreview && 'file' in pendingPreview ? pendingPreview.file : null}
           previewUrl={
             pendingPreview && 'previewUrl' in pendingPreview ? pendingPreview.previewUrl : undefined
           }
-          isContain
+          defaultMode="square"
+          defaultCirclePreview={false}
           uploading={Boolean(pendingPreview?.uploading)}
           progressPercent={
             pendingPreview && 'percent' in pendingPreview ? pendingPreview.percent : 0
           }
           error={pendingPreview?.error || null}
-          confirmLabel={
-            pendingPreview?.kind === 'new-category-card'
-              ? 'Save & Add Category Live'
-              : 'Confirm & Save Logo Live'
-          }
+          confirmLabel="Confirm Crop"
           onCancel={closePreviewModal}
-          onConfirm={handleConfirmPreviewModal}
+          onConfirm={(croppedFile) => handleConfirmPreviewModal(croppedFile)}
+        />
+
+        <AdminSavePreviewModal
+          open={Boolean(pendingPreview && pendingPreview.kind === 'new-category-card')}
+          title={pendingPreview?.title || 'Preview Category'}
+          subtitle={pendingPreview?.subtitle}
+          file={null}
+          previewUrl={undefined}
+          isContain
+          uploading={Boolean(pendingPreview?.uploading)}
+          progressPercent={0}
+          error={pendingPreview?.error || null}
+          confirmLabel="Save & Add Category Live"
+          onCancel={closePreviewModal}
+          onConfirm={() => handleConfirmPreviewModal()}
         >
           {pendingPreview?.kind === 'new-category-card' && (
             <div className="rounded-2xl bg-[#EEF3FC] border border-[#ACC0ED] p-4 flex items-center gap-3.5">
@@ -1415,7 +1758,7 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
           )}
           title={
             pendingDelete?.kind === 'empty-category'
-              ? 'Delete Service Category?'
+              ? 'શું તમે ખરેખર આ કેટેગરી ડિલીટ કરવા માંગો છો?'
               : 'Delete Category Logo?'
           }
           itemName={
@@ -1432,8 +1775,11 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
           }
           description={
             pendingDelete?.kind === 'empty-category'
-              ? 'This will permanently remove this category from the Home Screen and Admin Panel. Other categories and services remain untouched.'
+              ? 'આ કેટેગરીમાં 0 સબ-સર્વિસ છે. તેને ડિલીટ કરવાથી જૂના ઓર્ડર્સ અને Order History 100% સુરક્ષિત રહેશે.'
               : 'This will permanently delete this logo from Firebase Storage and database records. Other logos remain untouched.'
+          }
+          confirmLabel={
+            pendingDelete?.kind === 'empty-category' ? 'Yes, Delete' : 'Yes, Delete Permanently'
           }
           imageUrl={pendingDelete?.imageUrl}
           deleting={deletingPending}
@@ -1583,9 +1929,32 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
           <div className="rounded-2xl bg-[#ACC0ED]/20 border border-[#ACC0ED] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-sm font-bold text-[#4975B9]">Razorpay Checkout Gateway</p>
-                <p className="text-xs text-[#000000]/70">
-                  Server API keys are kept securely in server environment secrets.
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm font-bold text-[#4975B9]">Razorpay Checkout Gateway</p>
+                  {!razorpayServerConfig.loading && (
+                    <span
+                      data-testid="admin-razorpay-server-status"
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border ${
+                        razorpayServerConfig.configured
+                          ? razorpayServerConfig.mode === 'live'
+                            ? 'bg-[#41D181]/25 border-[#2EBB6C] text-[#0F5132]'
+                            : 'bg-amber-50 border-amber-300 text-amber-900'
+                          : 'bg-rose-50 border-rose-200 text-rose-700'
+                      }`}
+                    >
+                      <ShieldCheck className="w-3 h-3" aria-hidden="true" />
+                      {razorpayServerConfig.configured
+                        ? `${razorpayServerConfig.mode === 'live' ? 'Live Mode Connected' : 'Test Mode Connected'}${
+                            razorpayServerConfig.maskedKeyId
+                              ? ` · ${razorpayServerConfig.maskedKeyId}`
+                              : ''
+                          }`
+                        : 'Server Keys Not Configured'}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[#000000]/70 mt-0.5">
+                  Live API credentials &amp; Key Secret are loaded strictly on the backend and never exposed to the browser.
                 </p>
               </div>
               <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#000000] cursor-pointer shrink-0">
@@ -1664,41 +2033,83 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
             />
           </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-semibold text-[#000000]">Payment QR Code Image</label>
-              {formSettings.paymentQrUrl?.trim() && (
-                <button
-                  type="button"
-                  data-testid="payment-qr-delete-btn"
-                  onClick={() =>
-                    setPendingDelete({
-                      kind: 'payment-qr',
-                      imageUrl: formSettings.paymentQrUrl.trim(),
-                    })
-                  }
-                  className="text-xs font-bold text-rose-600 hover:text-rose-800 inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Delete QR</span>
-                </button>
-              )}
+          {(() => {
+            const qrLocked = isPhotoLocked(formSettings.lockedPhotos, slotLockKey('paymentQr'));
+            const qrUrl = formSettings.paymentQrUrl?.trim() || '';
+            return (
+          <div className={`space-y-1.5 rounded-2xl p-3 border transition-colors ${qrLocked ? LOCKED_CARD_CLASS : 'border-transparent'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="text-xs font-semibold text-[#000000]">Payment QR Code Image</label>
+                {qrUrl && <PhotoLockBadge locked={qrLocked} />}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {qrUrl && (
+                  <PhotoLockToggleButton
+                    lockKey={slotLockKey('paymentQr')}
+                    url={qrUrl}
+                    locked={qrLocked}
+                    label="Payment QR Code"
+                    compact
+                    onError={(text) => setErrorMsg(text)}
+                    onChanged={(nextLocks, isNowLocked) => {
+                      const normalized = normalizeLockedPhotosMap(nextLocks);
+                      setFormSettings((prev) => ({ ...prev, lockedPhotos: normalized }));
+                      onLockedPhotosUpdated?.(normalized);
+                      setMsg(
+                        isNowLocked
+                          ? 'Payment QR Code locked permanently.'
+                          : 'Payment QR Code unlocked.'
+                      );
+                    }}
+                  />
+                )}
+                {qrUrl && (
+                  <button
+                    type="button"
+                    disabled={qrLocked}
+                    title={qrLocked ? 'Unlock Payment QR before deleting' : undefined}
+                    data-testid="payment-qr-delete-btn"
+                    onClick={() => {
+                      if (qrLocked) {
+                        setErrorMsg(formatPhotoLockedWarning('Payment QR Code'));
+                        return;
+                      }
+                      setPendingDelete({
+                        kind: 'payment-qr',
+                        imageUrl: qrUrl,
+                      });
+                    }}
+                    className="text-xs font-bold text-rose-600 hover:text-rose-800 inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Delete QR</span>
+                  </button>
+                )}
+              </div>
             </div>
             <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
+                disabled={qrLocked}
                 value={formSettings.paymentQrUrl}
                 onChange={(e) =>
                   setFormSettings({ ...formSettings, paymentQrUrl: e.target.value })
                 }
                 placeholder="Paste QR image URL or upload..."
-                className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white"
+                className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white disabled:opacity-60 disabled:bg-amber-50/50"
               />
-              <label className="gd-glow-btn-blue px-4 h-10 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0">
+              <label
+                title={qrLocked ? 'Unlock Payment QR before replacing' : undefined}
+                className={`gd-glow-btn-blue px-4 h-10 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 ${
+                  qrLocked ? 'opacity-45 pointer-events-none' : ''
+                }`}
+              >
                 <Camera className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
                 <span>{uploadPct > 0 ? `Uploading ${uploadPct}%` : 'Upload QR'}</span>
                 <input
                   type="file"
+                  disabled={qrLocked}
                   accept="image/*"
                   onChange={(e) => {
                     handleUploadAsset(e.target.files, 'qr');
@@ -1724,6 +2135,8 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
               />
             )}
           </div>
+            );
+          })()}
 
           <div className="space-y-3 pt-2 border-t border-[#ACC0ED]/60">
             <div className="space-y-1.5">
@@ -2093,30 +2506,65 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
           </div>
 
           {/* Quick Logo Upload */}
-          <div className="rounded-2xl bg-[#ACC0ED]/20 border border-[#ACC0ED] p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h4 className="font-display font-bold text-sm text-[#4975B9]">Brand Logo</h4>
+          {(() => {
+            const brandLocked = isPhotoLocked(formSettings.lockedPhotos, slotLockKey('brandLogo'));
+            const brandUrl = formSettings.logoUrl?.trim() || '';
+            return (
+          <div className={`rounded-2xl border p-4 space-y-3 transition-colors ${brandLocked ? LOCKED_CARD_CLASS : 'bg-[#ACC0ED]/20 border-[#ACC0ED]'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="font-display font-bold text-sm text-[#4975B9]">Brand Logo</h4>
+                  {brandUrl && <PhotoLockBadge locked={brandLocked} />}
+                </div>
                 <p className="text-xs text-[#000000]/70">
                   Upload or replace brand logo. Updates Header, Footer, and Admin Console.
                 </p>
               </div>
-              {formSettings.logoUrl?.trim() && (
-                <button
-                  type="button"
-                  data-testid="brand-logo-delete-btn"
-                  onClick={() =>
-                    setPendingDelete({
-                      kind: 'brand-logo',
-                      imageUrl: formSettings.logoUrl.trim(),
-                    })
-                  }
-                  className="text-xs font-bold text-rose-600 hover:text-rose-800 inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Delete Logo</span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {brandUrl && (
+                  <PhotoLockToggleButton
+                    lockKey={slotLockKey('brandLogo')}
+                    url={brandUrl}
+                    locked={brandLocked}
+                    label="Brand Logo"
+                    compact
+                    onError={(text) => setErrorMsg(text)}
+                    onChanged={(nextLocks, isNowLocked) => {
+                      const normalized = normalizeLockedPhotosMap(nextLocks);
+                      setFormSettings((prev) => ({ ...prev, lockedPhotos: normalized }));
+                      onLockedPhotosUpdated?.(normalized);
+                      setMsg(
+                        isNowLocked
+                          ? 'Brand Logo locked permanently.'
+                          : 'Brand Logo unlocked.'
+                      );
+                    }}
+                  />
+                )}
+                {brandUrl && (
+                  <button
+                    type="button"
+                    disabled={brandLocked}
+                    title={brandLocked ? 'Unlock Brand Logo before deleting' : undefined}
+                    data-testid="brand-logo-delete-btn"
+                    onClick={() => {
+                      if (brandLocked) {
+                        setErrorMsg(formatPhotoLockedWarning('Brand Logo'));
+                        return;
+                      }
+                      setPendingDelete({
+                        kind: 'brand-logo',
+                        imageUrl: brandUrl,
+                      });
+                    }}
+                    className="text-xs font-bold text-rose-600 hover:text-rose-800 inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Delete Logo</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-col sm:flex-row items-center gap-4">
@@ -2137,17 +2585,31 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
+                    disabled={brandLocked}
                     value={formSettings.logoUrl}
                     onChange={(e) => setFormSettings({ ...formSettings, logoUrl: e.target.value })}
                     placeholder="Logo image URL or upload file..."
-                    className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-xs text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9]"
+                    className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-white border border-[#ACC0ED] text-xs text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] disabled:opacity-60 disabled:bg-amber-50/50"
                   />
-                  <label className="gd-glow-btn-blue px-4 h-10 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0">
+                  <label
+                    title={brandLocked ? 'Unlock Brand Logo before replacing' : undefined}
+                    data-testid="brand-logo-upload-label"
+                    className={`gd-glow-btn-blue px-4 h-10 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 ${
+                      brandLocked ? 'opacity-45 pointer-events-none' : ''
+                    }`}
+                  >
                     <Camera className="w-4 h-4 text-[#4975B9]" aria-hidden="true" />
-                    <span>{uploadPct > 0 ? `Uploading ${uploadPct}%` : 'Change Photo'}</span>
+                    <span>
+                      {uploadPct > 0
+                        ? `Uploading ${uploadPct}%`
+                        : formSettings.logoUrl?.trim()
+                          ? 'Change Logo'
+                          : 'Add Logo'}
+                    </span>
                     <input
                       type="file"
-                      accept="image/*"
+                      disabled={brandLocked}
+                      accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
                       onChange={(e) => {
                         handleUploadAsset(e.target.files, 'brand');
                         e.target.value = '';
@@ -2167,6 +2629,22 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
               </div>
             </div>
           </div>
+            );
+          })()}
+
+          {/* Splash Screen Logo Management (Upload, Preview, Save, Apply, Lock/Unlock, Restore Default) */}
+          <SplashLogoManagerCard
+            settings={formSettings}
+            onSplashLogoUpdated={(nextUrl) =>
+              setFormSettings((prev) => ({ ...prev, splashLogoUrl: nextUrl }))
+            }
+            onLockedPhotosUpdated={(normalized) => {
+              setFormSettings((prev) => ({ ...prev, lockedPhotos: normalized }));
+              onLockedPhotosUpdated?.(normalized);
+            }}
+            onMessage={(text) => setMsg(text)}
+            onError={(text) => setErrorMsg(text)}
+          />
 
           {/* Website Menu Visibility Controls */}
           <div className="rounded-2xl bg-[#ACC0ED]/20 border border-[#ACC0ED] p-4 space-y-3">
@@ -2245,8 +2723,30 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
         </form>
       )}
 
+      <AdminLogoCropModal
+        open={Boolean(
+          pendingPreview && pendingPreview.kind === 'asset' && pendingPreview.slot === 'brand'
+        )}
+        title={pendingPreview?.title || 'Crop Brand Logo'}
+        subtitle="Crop, zoom, rotate, and inspect square & circle preview before saving Brand Logo."
+        file={pendingPreview && 'file' in pendingPreview ? pendingPreview.file : null}
+        previewUrl={
+          pendingPreview && 'previewUrl' in pendingPreview ? pendingPreview.previewUrl : undefined
+        }
+        defaultMode="square"
+        defaultCirclePreview
+        uploading={Boolean(pendingPreview?.uploading)}
+        progressPercent={pendingPreview && 'percent' in pendingPreview ? pendingPreview.percent : 0}
+        error={pendingPreview?.error || null}
+        confirmLabel="Confirm Crop"
+        onCancel={closePreviewModal}
+        onConfirm={(croppedFile) => handleConfirmPreviewModal(croppedFile)}
+      />
+
       <AdminSavePreviewModal
-        open={Boolean(pendingPreview && pendingPreview.kind === 'asset')}
+        open={Boolean(
+          pendingPreview && pendingPreview.kind === 'asset' && pendingPreview.slot === 'qr'
+        )}
         title={pendingPreview?.title || 'Preview Photo'}
         subtitle={pendingPreview?.subtitle}
         file={pendingPreview && 'file' in pendingPreview ? pendingPreview.file : null}
@@ -2259,7 +2759,7 @@ export const AdminSettingsAndGalleryPanel: React.FC<AdminSettingsAndGalleryPanel
         error={pendingPreview?.error || null}
         confirmLabel="Confirm & Save Live"
         onCancel={closePreviewModal}
-        onConfirm={handleConfirmPreviewModal}
+        onConfirm={() => handleConfirmPreviewModal()}
       />
 
       <AdminDeleteConfirmModal

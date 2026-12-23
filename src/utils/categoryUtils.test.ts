@@ -18,7 +18,7 @@ import {
 import { SEED_SERVICES } from '../data/seedCatalog.ts';
 import type { ServiceCategoryConfig, ServiceItem } from '../types/design.ts';
 
-test('normalizeCategoryConfigList upgrades untouched legacy 6-category seed to the 6 platform categories', () => {
+test('normalizeCategoryConfigList upgrades untouched legacy 6-category seed to the 5 requested Main Categories', () => {
   const legacySix = [
     { id: 'cat-social-media', name: 'SOCIAL MEDIA DESIGN', description: '', imageUrl: 'a.jpg', enabled: true, displayOrder: 1 },
     { id: 'cat-business', name: 'BUSINESS DESIGN', description: '', imageUrl: 'b.jpg', enabled: true, displayOrder: 2 },
@@ -28,46 +28,88 @@ test('normalizeCategoryConfigList upgrades untouched legacy 6-category seed to t
     { id: 'cat-special', name: 'SPECIAL DESIGN', description: '', imageUrl: 'f.jpg', enabled: true, displayOrder: 6 },
   ];
   const upgraded = normalizeCategoryConfigList(legacySix);
-  assert.equal(upgraded.length, 6);
+  assert.equal(upgraded.length, 5);
   assert.deepEqual(
     upgraded.map((c) => c.id),
     [
       PLATFORM_CATEGORY_IDS.INSTAGRAM,
-      PLATFORM_CATEGORY_IDS.FACEBOOK,
-      PLATFORM_CATEGORY_IDS.YOUTUBE,
       PLATFORM_CATEGORY_IDS.VIDEO_EDITING,
-      PLATFORM_CATEGORY_IDS.WHATSAPP,
-      PLATFORM_CATEGORY_IDS.OTHER_DESIGNING,
+      PLATFORM_CATEGORY_IDS.DESIGNING,
+      PLATFORM_CATEGORY_IDS.SHOOTING,
+      PLATFORM_CATEGORY_IDS.DIGITAL_MARKETING_BUSINESS,
+    ]
+  );
+  assert.deepEqual(
+    upgraded.map((c) => c.name),
+    [
+      'Instagram Services',
+      'Video Editing Services',
+      'Designing Services',
+      'Shooting Service',
+      'Digital Marketing & Creative Business',
     ]
   );
   assert.deepEqual(
     upgraded.map((c) => c.iconKey),
-    ['instagram', 'facebook', 'youtube', 'video', 'whatsapp', 'design']
+    ['instagram', 'video', 'design', 'photo', 'marketing']
   );
 });
 
-test('normalizeCategoryConfigList upgrades older 5-category Firestore doc by inserting Video Editing Services after YouTube', () => {
-  const preVideoFive = [
-    { id: PLATFORM_CATEGORY_IDS.INSTAGRAM, name: 'Instagram Services', description: '', imageUrl: '', iconKey: 'instagram', enabled: true, displayOrder: 1 },
-    { id: PLATFORM_CATEGORY_IDS.FACEBOOK, name: 'Facebook Services', description: '', imageUrl: '', iconKey: 'facebook', enabled: true, displayOrder: 2 },
-    { id: PLATFORM_CATEGORY_IDS.YOUTUBE, name: 'YouTube Services', description: '', imageUrl: '', iconKey: 'youtube', enabled: true, displayOrder: 3 },
-    { id: PLATFORM_CATEGORY_IDS.WHATSAPP, name: 'WhatsApp Services', description: '', imageUrl: '', iconKey: 'whatsapp', enabled: true, displayOrder: 4 },
-    { id: PLATFORM_CATEGORY_IDS.OTHER_DESIGNING, name: 'Other Designing Services', description: '', imageUrl: '', iconKey: 'design', enabled: true, displayOrder: 5 },
+test('normalizeCategoryConfigList automatically reconciles partial live 3-category Firestore docs while keeping custom Shooting ID and logos', () => {
+  const partialLiveCategories = [
+    {
+      id: PLATFORM_CATEGORY_IDS.VIDEO_EDITING,
+      name: 'Video Editing Services',
+      description: 'Custom video desc',
+      imageUrl: '',
+      logoUrl: 'https://firebasestorage.googleapis.com/v0/b/demo/o/video.png?alt=media',
+      iconKey: 'custom',
+      enabled: true,
+      displayOrder: 1,
+    },
+    {
+      id: PLATFORM_CATEGORY_IDS.DESIGNING,
+      name: 'Other Designing Services',
+      description: '',
+      imageUrl: '',
+      logoUrl: '',
+      iconKey: 'design',
+      enabled: true,
+      displayOrder: 2,
+    },
+    {
+      id: 'cat-shooting-service-vmkr',
+      name: 'Shooting Service',
+      description: 'Wedding & event shoot',
+      imageUrl: '',
+      logoUrl: 'https://firebasestorage.googleapis.com/v0/b/demo/o/shoot.png?alt=media',
+      iconKey: 'custom',
+      enabled: true,
+      displayOrder: 3,
+    },
   ];
-  const upgraded = normalizeCategoryConfigList(preVideoFive, {
-    allowLegacyVideoUpgrade: true,
-  });
-  assert.equal(upgraded.length, 6);
+  const upgraded = normalizeCategoryConfigList(partialLiveCategories);
+  assert.equal(upgraded.length, 5);
   assert.deepEqual(
-    upgraded.map((c) => c.id),
+    upgraded.map((c) => c.name),
     [
-      PLATFORM_CATEGORY_IDS.INSTAGRAM,
-      PLATFORM_CATEGORY_IDS.FACEBOOK,
-      PLATFORM_CATEGORY_IDS.YOUTUBE,
-      PLATFORM_CATEGORY_IDS.VIDEO_EDITING,
-      PLATFORM_CATEGORY_IDS.WHATSAPP,
-      PLATFORM_CATEGORY_IDS.OTHER_DESIGNING,
+      'Instagram Services',
+      'Video Editing Services',
+      'Designing Services',
+      'Shooting Service',
+      'Digital Marketing & Creative Business',
     ]
+  );
+  const shooting = upgraded.find((c) => c.name === 'Shooting Service');
+  assert.equal(shooting?.id, 'cat-shooting-service-vmkr');
+  assert.equal(
+    shooting?.logoUrl,
+    'https://firebasestorage.googleapis.com/v0/b/demo/o/shoot.png?alt=media'
+  );
+  const video = upgraded.find((c) => c.id === PLATFORM_CATEGORY_IDS.VIDEO_EDITING);
+  assert.equal(
+    video?.logoUrl,
+    'https://firebasestorage.googleapis.com/v0/b/demo/o/video.png?alt=media'
   );
 });
 
@@ -82,28 +124,29 @@ test('normalizeCategoryConfigList preserves custom admin-added categories', () =
       logoUrl: 'https://example.com/logo.png',
       iconKey: 'custom',
       enabled: true,
-      displayOrder: 7,
+      displayOrder: 6,
     },
   ];
   const normalized = normalizeCategoryConfigList(withCustom);
-  assert.equal(normalized.length, 7);
-  assert.equal(normalized[6].id, 'cat-packaging-99');
-  assert.equal(normalized[6].name, 'Packaging Design');
-  assert.equal(normalized[6].logoUrl, 'https://example.com/logo.png');
+  assert.equal(normalized.length, 6);
+  assert.equal(normalized[5].id, 'cat-packaging-99');
+  assert.equal(normalized[5].name, 'Packaging Design');
+  assert.equal(normalized[5].logoUrl, 'https://example.com/logo.png');
 });
 
-test('resolveServiceCategoryId maps all 53 seed services cleanly including 8 Video Editing services', () => {
+test('resolveServiceCategoryId maps all 53 seed services cleanly across the 5 Main Categories', () => {
   const counts: Record<string, number> = {};
   for (const svc of SEED_SERVICES) {
     const cid = resolveServiceCategoryId(svc, DEFAULT_PLATFORM_CATEGORIES);
     counts[cid] = (counts[cid] || 0) + 1;
   }
   assert.equal(counts[PLATFORM_CATEGORY_IDS.INSTAGRAM], 3);
-  assert.equal(counts[PLATFORM_CATEGORY_IDS.FACEBOOK], 1);
-  assert.equal(counts[PLATFORM_CATEGORY_IDS.YOUTUBE], 2);
   assert.equal(counts[PLATFORM_CATEGORY_IDS.VIDEO_EDITING], 8);
-  assert.equal(counts[PLATFORM_CATEGORY_IDS.WHATSAPP], 1);
-  assert.equal(counts[PLATFORM_CATEGORY_IDS.OTHER_DESIGNING], 38);
+  assert.equal(counts[PLATFORM_CATEGORY_IDS.DESIGNING], 42);
+  assert.equal(
+    Object.values(counts).reduce((sum, n) => sum + n, 0),
+    53
+  );
 });
 
 test('resolveServiceCategoryId maps unmigrated legacy Firestore docs without categoryId field', () => {
@@ -149,7 +192,7 @@ test('resolveServiceCategoryId prioritizes explicit custom categoryId when admin
       imageUrl: '',
       iconKey: 'custom',
       enabled: true,
-      displayOrder: 7,
+      displayOrder: 6,
     },
   ];
   const svc: ServiceItem = {
@@ -171,18 +214,17 @@ test('resolveServiceCategoryId prioritizes explicit custom categoryId when admin
   assert.equal(resolveCategoryBySelection('cat-custom-reels', customCategories)?.name, 'Reels Editing');
 });
 
-test('getHomeDisplayCategories returns enabled service categories in exact order with Video Editing after YouTube', () => {
+test('getHomeDisplayCategories returns enabled 5 Main Categories in exact requested order', () => {
   const homeCats = getHomeDisplayCategories(DEFAULT_PLATFORM_CATEGORIES);
-  assert.equal(homeCats.length, 6);
+  assert.equal(homeCats.length, 5);
   assert.deepEqual(
     homeCats.map((c) => c.name),
     [
       'Instagram Services',
-      'Facebook Services',
-      'YouTube Services',
       'Video Editing Services',
-      'WhatsApp Services',
-      'Other Designing Services',
+      'Designing Services',
+      'Shooting Service',
+      'Digital Marketing & Creative Business',
     ]
   );
 
@@ -229,18 +271,18 @@ test('filterActiveServicesForCategory strictly shows active services of that cat
       deliverables: ['PNG'],
     },
     {
-      id: 'fb-1',
-      name: 'Facebook Post',
-      categoryId: PLATFORM_CATEGORY_IDS.FACEBOOK,
-      category: 'Facebook Services',
-      price: 249,
-      description: 'FB post',
+      id: 'shoot-1',
+      name: 'Wedding Candid Shoot',
+      categoryId: PLATFORM_CATEGORY_IDS.SHOOTING,
+      category: 'Shooting Service',
+      price: 5000,
+      description: 'Shooting coverage',
       imageUrl: '',
       enabled: true,
       isActive: true,
       displayOrder: 3,
-      turnaround: '24 hrs',
-      deliverables: ['PNG'],
+      turnaround: '7 Days',
+      deliverables: ['Photos & Video'],
     },
   ];
 
@@ -248,6 +290,11 @@ test('filterActiveServicesForCategory strictly shows active services of that cat
   assert.deepEqual(
     igOnly.map((s) => s.id),
     ['ig-1']
+  );
+  const shootOnly = filterActiveServicesForCategory(sample, PLATFORM_CATEGORY_IDS.SHOOTING);
+  assert.deepEqual(
+    shootOnly.map((s) => s.id),
+    ['shoot-1']
   );
   assert.deepEqual(
     filterActiveServicesForCategory(sample, 'ALL'),
@@ -261,7 +308,7 @@ test('MAX_CATEGORIES (10) & MAX_CUSTOM_SERVICES (30) enforce limits cleanly with
 
   const twelveCategories: ServiceCategoryConfig[] = [
     ...DEFAULT_PLATFORM_CATEGORIES,
-    ...[7, 8, 9, 10, 11, 12].map((num) => ({
+    ...[6, 7, 8, 9, 10, 11, 12].map((num) => ({
       id: `cat-custom-${num}`,
       name: `Custom Category ${num}`,
       description: `Extra category ${num}`,
@@ -276,12 +323,11 @@ test('MAX_CATEGORIES (10) & MAX_CUSTOM_SERVICES (30) enforce limits cleanly with
   assert.equal(normalizedTen.length, 10);
   assert.equal(normalizedTen[9].id, 'cat-custom-10');
 
-  // Adding 30 custom services on top of 53 seeded services should count 30 custom items
   const thirtyCustomServices: ServiceItem[] = Array.from({ length: 30 }, (_, idx) => ({
     id: `custom-svc-${idx + 1}`,
     name: `Custom Service ${idx + 1}`,
-    categoryId: 'cat-custom-7',
-    category: 'Custom Category 7',
+    categoryId: 'cat-custom-6',
+    category: 'Custom Category 6',
     price: 199 + idx,
     description: 'Custom test service',
     imageUrl: '',
@@ -299,8 +345,8 @@ test('MAX_CATEGORIES (10) & MAX_CUSTOM_SERVICES (30) enforce limits cleanly with
   assert.equal(getCustomAddedServiceCount(combined, seedIdSet), 30);
 
   const counts = countServicesByCategory(combined, normalizedTen);
-  assert.equal(counts['cat-custom-7'].total, 30);
-  assert.equal(counts['cat-custom-7'].active, 30);
+  assert.equal(counts['cat-custom-6'].total, 30);
+  assert.equal(counts['cat-custom-6'].active, 30);
   assert.equal(counts[PLATFORM_CATEGORY_IDS.INSTAGRAM].total, 3);
 });
 
@@ -321,7 +367,6 @@ test('hasDuplicateServiceInCategory scopes duplicates strictly by categoryId and
     },
   ];
 
-  // Duplicate inside same category (case/whitespace insensitive)
   assert.equal(
     hasDuplicateServiceInCategory(
       sample,
@@ -331,7 +376,6 @@ test('hasDuplicateServiceInCategory scopes duplicates strictly by categoryId and
     ),
     true
   );
-  // Same service being edited should be excluded
   assert.equal(
     hasDuplicateServiceInCategory(
       sample,
@@ -342,12 +386,11 @@ test('hasDuplicateServiceInCategory scopes duplicates strictly by categoryId and
     ),
     false
   );
-  // Same name in a DIFFERENT category is allowed
   assert.equal(
     hasDuplicateServiceInCategory(
       sample,
       'Instagram Reel Edit',
-      PLATFORM_CATEGORY_IDS.FACEBOOK,
+      PLATFORM_CATEGORY_IDS.DESIGNING,
       DEFAULT_PLATFORM_CATEGORIES
     ),
     false
@@ -355,25 +398,17 @@ test('hasDuplicateServiceInCategory scopes duplicates strictly by categoryId and
 });
 
 test('normalizeCategoryConfigList assigns permanent static logo paths when Firestore categories have empty logoUrl', () => {
-  const firestoreLikeCategories = [
-    { id: PLATFORM_CATEGORY_IDS.INSTAGRAM, name: 'Instagram Services', logoUrl: '', iconKey: 'instagram', enabled: true, displayOrder: 1 },
-    { id: PLATFORM_CATEGORY_IDS.FACEBOOK, name: 'Facebook Services', logoUrl: '', iconKey: 'facebook', enabled: true, displayOrder: 2 },
-    { id: PLATFORM_CATEGORY_IDS.YOUTUBE, name: 'YouTube Services', logoUrl: '', iconKey: 'youtube', enabled: true, displayOrder: 3 },
-    { id: PLATFORM_CATEGORY_IDS.VIDEO_EDITING, name: 'Video Editing Services', logoUrl: '', iconKey: 'video', enabled: true, displayOrder: 4 },
-    { id: PLATFORM_CATEGORY_IDS.OTHER_DESIGNING, name: 'Designing Services', logoUrl: '', iconKey: 'design', enabled: true, displayOrder: 5 },
-  ];
-
-  const normalized = normalizeCategoryConfigList(firestoreLikeCategories);
+  const normalized = normalizeCategoryConfigList(
+    DEFAULT_PLATFORM_CATEGORIES.map((c) => ({ ...c, logoUrl: '' }))
+  );
   assert.equal(normalized[0].logoUrl, '/assets/aistudio/4c5256619805526f82cbe5dd3a7f4f07_ccd15228.jpg');
-  assert.equal(normalized[1].logoUrl, '/assets/aistudio/7bed398644d61cae7c4dd853b558a1c9_c51d7f6f.jpg');
-  assert.equal(normalized[2].logoUrl, '/assets/aistudio/52c7ce2a105f546720f14203a31f0f6d_706bc9bf.jpg');
-  assert.equal(normalized[3].logoUrl, '/assets/aistudio/8748e66279fec186da3b32b310028755_d5e3d16c.jpg');
-  assert.equal(normalized[4].logoUrl, '/assets/aistudio/54a8d473c815e07f75b94659b8092591_188bd5ad.jpg');
+  assert.equal(normalized[1].logoUrl, '/assets/aistudio/8748e66279fec186da3b32b310028755_d5e3d16c.jpg');
+  assert.equal(normalized[2].logoUrl, '/assets/aistudio/54a8d473c815e07f75b94659b8092591_188bd5ad.jpg');
 });
 
 test('custom category services retain exact categoryId and counts when normalized with live categories', () => {
   const customCategories: ServiceCategoryConfig[] = [
-    ...DEFAULT_PLATFORM_CATEGORIES,
+    ...DEFAULT_PLATFORM_CATEGORIES.filter((c) => c.id !== PLATFORM_CATEGORY_IDS.SHOOTING),
     {
       id: 'cat-shooting-service-vmkr',
       name: 'Shooting Service',
@@ -382,7 +417,7 @@ test('custom category services retain exact categoryId and counts when normalize
       logoUrl: '',
       iconKey: 'custom',
       enabled: true,
-      displayOrder: 7,
+      displayOrder: 4,
     },
   ];
   const rawService: ServiceItem = {
@@ -435,19 +470,20 @@ test('custom category logo with empty logoUrl and iconKey custom stays cleared w
   const normalized = normalizeCategoryConfigList(withDeletedInstagramLogo);
   assert.equal(normalized[0].iconKey, 'custom');
   assert.equal(normalized[0].logoUrl, '');
-  assert.equal(normalized[1].iconKey, 'custom');
+  const festivalCat = normalized.find((c) => c.id === 'cat-festival-custom');
+  assert.equal(festivalCat?.iconKey, 'custom');
   assert.equal(
-    normalized[1].logoUrl,
+    festivalCat?.logoUrl,
     'https://firebasestorage.googleapis.com/v0/b/demo/o/custom-festival.webp?alt=media'
   );
 });
 
-test('normalizeCategoryConfigList keeps Video Editing deleted once videoEditingSeeded is true (default)', () => {
+test('normalizeCategoryConfigList keeps Video Editing deleted when Admin deletes it from the 5-category list', () => {
   const afterDeletingVideoEditing = DEFAULT_PLATFORM_CATEGORIES.filter(
     (c) => c.id !== PLATFORM_CATEGORY_IDS.VIDEO_EDITING
   );
   const normalized = normalizeCategoryConfigList(afterDeletingVideoEditing);
-  assert.equal(normalized.length, 5);
+  assert.equal(normalized.length, 4);
   assert.equal(
     normalized.some((c) => c.id === PLATFORM_CATEGORY_IDS.VIDEO_EDITING),
     false

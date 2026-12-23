@@ -24,22 +24,37 @@ export const ALLOWED_MEDIA_FOLDERS = [
   'services',
   'service-logos',
   'menu-icons',
+  'icons',
+  'website-bg',
   'order-uploads',
+  'fonts',
 ] as const;
 
 export type MediaFolder = (typeof ALLOWED_MEDIA_FOLDERS)[number];
 
 export interface DetectedMediaType {
-  kind: 'image' | 'video' | 'pdf';
-  ext: 'png' | 'jpg' | 'webp' | 'gif' | 'mp4' | 'pdf';
-  mime: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif' | 'video/mp4' | 'application/pdf';
+  kind: 'image' | 'video' | 'pdf' | 'font';
+  ext: 'png' | 'jpg' | 'webp' | 'gif' | 'svg' | 'mp4' | 'pdf' | 'ttf' | 'otf' | 'woff' | 'woff2';
+  mime:
+    | 'image/png'
+    | 'image/jpeg'
+    | 'image/webp'
+    | 'image/gif'
+    | 'image/svg+xml'
+    | 'video/mp4'
+    | 'application/pdf'
+    | 'font/ttf'
+    | 'font/otf'
+    | 'font/woff'
+    | 'font/woff2';
 }
 
 export type DetectedImageType = DetectedMediaType;
 
 export const MAX_MEDIA_BYTES = 8 * 1024 * 1024;
 export const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
-const SAFE_FILENAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{2,110}\.(png|jpg|jpeg|webp|gif|mp4|pdf)$/;
+export const MAX_FONT_BYTES = 10 * 1024 * 1024;
+const SAFE_FILENAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{2,110}\.(png|jpg|jpeg|webp|gif|svg|mp4|pdf|ttf|otf|woff|woff2)$/;
 const CLOUDFLARE_ACCOUNT_ID_PATTERN = /^[a-f0-9]{32}$/i;
 
 export function getUploadRootDir(): string {
@@ -90,6 +105,28 @@ export function detectImageMagicBytes(buffer: Buffer): DetectedMediaType | null 
   return null;
 }
 
+export function detectSvgIconBuffer(buffer: Buffer): DetectedMediaType | null {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 20 || buffer.length > 1024 * 1024) {
+    return null;
+  }
+  const text = buffer.toString('utf8').replace(/^\uFEFF/, '').trim();
+  if (!text) return null;
+  const lower = text.toLowerCase();
+  if (!lower.includes('<svg') || !lower.includes('</svg>')) {
+    return null;
+  }
+  // Reject active script/event vectors inside SVG icons
+  if (
+    /<script[\s>]/i.test(text) ||
+    /<foreignobject[\s>]/i.test(text) ||
+    /\son[a-z]+\s*=/i.test(text) ||
+    /javascript\s*:/i.test(text)
+  ) {
+    return null;
+  }
+  return { kind: 'image', ext: 'svg', mime: 'image/svg+xml' };
+}
+
 export function detectVideoMagicBytes(buffer: Buffer): DetectedMediaType | null {
   if (!Buffer.isBuffer(buffer) || buffer.length < 12) {
     return null;
@@ -107,6 +144,34 @@ export function detectPdfMagicBytes(buffer: Buffer): DetectedMediaType | null {
   }
   if (buffer.subarray(0, 5).toString('ascii') === '%PDF-') {
     return { kind: 'pdf', ext: 'pdf', mime: 'application/pdf' };
+  }
+  return null;
+}
+
+export function detectFontMagicBytes(buffer: Buffer): DetectedMediaType | null {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) {
+    return null;
+  }
+  const tag = buffer.subarray(0, 4).toString('ascii');
+  // WOFF2: 'wOF2'
+  if (tag === 'wOF2') {
+    return { kind: 'font', ext: 'woff2', mime: 'font/woff2' };
+  }
+  // WOFF: 'wOFF'
+  if (tag === 'wOFF') {
+    return { kind: 'font', ext: 'woff', mime: 'font/woff' };
+  }
+  // OpenType CFF: 'OTTO'
+  if (tag === 'OTTO') {
+    return { kind: 'font', ext: 'otf', mime: 'font/otf' };
+  }
+  // TrueType SFNT: 0x00010000, 'true', or 'typ1'
+  if (
+    (buffer[0] === 0x00 && buffer[1] === 0x01 && buffer[2] === 0x00 && buffer[3] === 0x00) ||
+    tag === 'true' ||
+    tag === 'typ1'
+  ) {
+    return { kind: 'font', ext: 'ttf', mime: 'font/ttf' };
   }
   return null;
 }
@@ -138,8 +203,13 @@ export function getContentTypeForExtension(filename: string): string {
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
   if (lower.endsWith('.webp')) return 'image/webp';
   if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
   if (lower.endsWith('.mp4')) return 'video/mp4';
   if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.woff2')) return 'font/woff2';
+  if (lower.endsWith('.woff')) return 'font/woff';
+  if (lower.endsWith('.otf')) return 'font/otf';
+  if (lower.endsWith('.ttf')) return 'font/ttf';
   return 'application/octet-stream';
 }
 
@@ -642,10 +712,34 @@ export async function saveUploadedMedia(params: {
     throw new Error('Empty media payload received.');
   }
 
-  const detected = detectImageMagicBytes(buffer) || detectVideoMagicBytes(buffer);
+  const folder = sanitizeMediaFolder(folderInput);
+  if (folder === 'fonts') {
+    const detectedFont = detectFontMagicBytes(buffer);
+    if (!detectedFont) {
+      throw new Error(
+        'Invalid font file. Only valid TTF, OTF, WOFF, and WOFF2 font files are supported.'
+      );
+    }
+    if (buffer.length > MAX_FONT_BYTES) {
+      throw new Error('Font file exceeds the 10MB maximum upload size.');
+    }
+    return persistDetectedMedia({ buffer, folder, detected: detectedFont });
+  }
+
+  const isIconFolder =
+    folder === 'icons' ||
+    folder === 'menu-icons' ||
+    folder === 'service-logos' ||
+    folder === 'categories';
+  const detected =
+    detectImageMagicBytes(buffer) ||
+    (isIconFolder ? detectSvgIconBuffer(buffer) : null) ||
+    detectVideoMagicBytes(buffer);
   if (!detected) {
     throw new Error(
-      'Invalid media file. Only PNG, JPG, JPEG, WEBP, GIF images and MP4 videos are supported.'
+      isIconFolder
+        ? 'Invalid icon file. Only PNG, JPG, JPEG, WEBP, GIF, and safe SVG files are supported.'
+        : 'Invalid media file. Only PNG, JPG, JPEG, WEBP, GIF images and MP4 videos are supported.'
     );
   }
 
@@ -656,7 +750,6 @@ export async function saveUploadedMedia(params: {
     throw new Error('MP4 video exceeds the 50MB maximum upload size.');
   }
 
-  const folder = sanitizeMediaFolder(folderInput);
   return persistDetectedMedia({ buffer, folder, detected });
 }
 
@@ -668,15 +761,23 @@ export async function saveCustomerOrderAttachment(params: {
     throw new Error('Empty attachment payload received.');
   }
 
-  const detected = detectImageMagicBytes(buffer) || detectPdfMagicBytes(buffer);
+  const detected =
+    detectImageMagicBytes(buffer) ||
+    detectVideoMagicBytes(buffer) ||
+    detectPdfMagicBytes(buffer);
   if (!detected) {
     throw new Error(
-      'Invalid attachment file. Only PNG, JPG, JPEG, WEBP, GIF images and PDF files are supported.'
+      'Invalid attachment file. Only PNG, JPG, JPEG, WEBP, GIF images, MP4 videos, and PDF files are supported.'
     );
   }
 
-  if (buffer.length > MAX_MEDIA_BYTES) {
-    throw new Error('Attachment exceeds the 8MB maximum upload size.');
+  const maxAllowed = detected.kind === 'video' ? MAX_VIDEO_BYTES : MAX_MEDIA_BYTES;
+  if (buffer.length > maxAllowed) {
+    throw new Error(
+      detected.kind === 'video'
+        ? 'MP4 video exceeds the 50MB maximum upload size.'
+        : 'Attachment exceeds the 8MB maximum upload size.'
+    );
   }
 
   return persistDetectedMedia({ buffer, folder: 'order-uploads', detected });
@@ -704,7 +805,7 @@ async function persistDetectedMedia(params: {
           Body: buffer,
           ContentLength: buffer.length,
           ContentType: detected.mime,
-          CacheControl: 'public, max-age=31536000, immutable',
+          CacheControl: 'public, max-age=300, stale-while-revalidate=600, must-revalidate',
         })
       );
     } catch (err) {
@@ -744,7 +845,7 @@ async function persistDetectedMedia(params: {
 }
 
 export async function deleteUploadedMediaUrl(rawUrl: string): Promise<boolean> {
-  const trimmed = String(rawUrl || '').trim();
+  const trimmed = String(rawUrl || '').trim().split(/[?#]/)[0];
   if (!trimmed) return false;
 
   const localMatch = /^\/media\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9._-]+)$/.exec(trimmed);

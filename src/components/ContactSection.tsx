@@ -3,6 +3,7 @@ import { Instagram, Mail, MapPin, MessageCircle, Phone, QrCode } from 'lucide-re
 import type { SiteSettings } from '../types/design';
 import { buildWhatsAppUrl } from '../utils/orderUtils';
 import { resolveAssetUrl } from '../utils/assetUrl';
+import { SafeImage } from './SafeImage';
 
 interface ContactSectionProps {
   settings: SiteSettings;
@@ -93,19 +94,15 @@ export const ContactSection: React.FC<ContactSectionProps> = ({ settings, onPlac
           </div>
 
           <div className="flex flex-col sm:flex-row items-center gap-5 bg-[#ACC0ED]/25 border border-[#ACC0ED] rounded-2xl p-4">
-            {resolvedPaymentQrUrl ? (
-              <img
+            <div className="w-28 h-28 rounded-xl bg-white p-1.5 border border-[#ACC0ED] shadow-xs overflow-hidden shrink-0">
+              <SafeImage
                 src={resolvedPaymentQrUrl}
+                fallbackSrc="/assets/aistudio/GURUDEV_CREATOR_STUDIO_qr_code_b55caa3a.png"
                 alt="Payment QR Code"
-                referrerPolicy="no-referrer"
-                className="w-28 h-28 rounded-xl bg-white p-1.5 border border-[#ACC0ED] shadow-xs object-contain shrink-0"
+                fallbackLabel="Studio QR"
+                className="w-full h-full object-contain rounded-lg"
               />
-            ) : (
-              <div className="w-28 h-28 rounded-xl bg-white border border-[#ACC0ED] shadow-xs flex flex-col items-center justify-center text-center p-2 shrink-0">
-                <QrCode className="w-10 h-10 text-[#4975B9] mb-1 gd-svg-blink-glow" aria-hidden="true" />
-                <span className="text-[11px] text-[#000000]/65">QR Configured in Admin</span>
-              </div>
-            )}
+            </div>
 
             <div className="space-y-2 text-center sm:text-left">
               <div>

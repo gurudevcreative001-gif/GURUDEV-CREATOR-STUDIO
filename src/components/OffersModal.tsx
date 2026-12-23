@@ -1,21 +1,29 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Calendar,
   Check,
   Copy,
   Gift,
+  RefreshCw,
   Sparkles,
   Tag,
   X,
 } from 'lucide-react';
 import type { PromotionalOffer } from '../types/design';
-import { formatPromoDiscountBadge } from '../utils/promoOfferUtils';
+import {
+  formatOfferValidityLabel,
+  formatPromoDiscountBadge,
+} from '../utils/promoOfferUtils';
 import { SafeImage } from './SafeImage';
 
 interface OffersModalProps {
   isOpen: boolean;
   onClose: () => void;
   offers: PromotionalOffer[];
+  focusedOfferId?: string | null;
+  loading?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
   onBrowseDeals?: () => void;
   onUseOfferForOrder?: (offer: PromotionalOffer) => void;
 }
@@ -24,10 +32,20 @@ export const OffersModal: React.FC<OffersModalProps> = ({
   isOpen,
   onClose,
   offers,
+  focusedOfferId = null,
+  loading = false,
+  error = null,
+  onRetry,
   onBrowseDeals,
   onUseOfferForOrder,
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showAllDespiteFocus, setShowAllDespiteFocus] = useState(false);
+  const focusedRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    setShowAllDespiteFocus(false);
+  }, [isOpen, focusedOfferId]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -38,7 +56,24 @@ export const OffersModal: React.FC<OffersModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
+  useEffect(() => {
+    if (!isOpen || !focusedOfferId || showAllDespiteFocus) return undefined;
+    const timer = window.setTimeout(() => {
+      focusedRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, focusedOfferId, showAllDespiteFocus]);
+
   if (!isOpen) return null;
+
+  const focusedOffer =
+    focusedOfferId && !showAllDespiteFocus
+      ? offers.find((item) => item.id === focusedOfferId) || null
+      : null;
+
+  const displayedOffers = focusedOffer
+    ? [focusedOffer]
+    : offers;
 
   const handleCopyCode = async (offer: PromotionalOffer) => {
     if (!offer.promoCode) return;
@@ -74,7 +109,7 @@ export const OffersModal: React.FC<OffersModalProps> = ({
                 id="offers-modal-title"
                 className="font-display font-extrabold text-base sm:text-lg text-white flex items-center gap-2 truncate"
               >
-                <span>Promo &amp; Offers</span>
+                <span>{focusedOffer ? 'Offer Details' : 'Promo & Offers'}</span>
                 {offers.length > 0 && (
                   <span className="px-2 py-0.5 rounded-full bg-[#41D181] text-[#000000] text-[10px] font-extrabold shrink-0">
                     {offers.length} Live
@@ -100,7 +135,54 @@ export const OffersModal: React.FC<OffersModalProps> = ({
 
         {/* Scrollable Offers Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
-          {offers.length === 0 ? (
+          {focusedOffer && offers.length > 1 && (
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="text-xs font-bold text-[#121B30]/75">
+                Showing selected offer
+              </span>
+              <button
+                type="button"
+                data-testid="offers-modal-show-all-btn"
+                onClick={() => setShowAllDespiteFocus(true)}
+                className="text-xs font-extrabold text-[#2563EB] hover:underline cursor-pointer"
+              >
+                Show All {offers.length} Active Offers
+              </button>
+            </div>
+          )}
+
+          {loading && offers.length === 0 ? (
+            <div
+              data-testid="offers-modal-loading"
+              className="bg-white rounded-2xl border border-[#ACC0ED] p-6 sm:p-8 text-center space-y-3 animate-pulse"
+            >
+              <div className="w-14 h-14 rounded-2xl bg-[#ACC0ED]/35 mx-auto" />
+              <div className="h-4 w-44 rounded-full bg-[#ACC0ED]/45 mx-auto" />
+              <div className="h-3 w-64 rounded-full bg-[#ACC0ED]/30 mx-auto" />
+            </div>
+          ) : error && offers.length === 0 ? (
+            <div
+              data-testid="offers-modal-error"
+              className="bg-white rounded-2xl border border-amber-300 p-6 sm:p-8 text-center space-y-3"
+            >
+              <h3 className="font-display font-extrabold text-base text-[#121B30]">
+                Unable to load active offers
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto">
+                {error}
+              </p>
+              {onRetry && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="h-10 px-5 rounded-xl bg-[#121B30] hover:bg-[#1E2E52] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                  <span>Retry Sync</span>
+                </button>
+              )}
+            </div>
+          ) : displayedOffers.length === 0 ? (
             <div
               data-testid="offers-modal-empty"
               className="bg-white rounded-2xl border border-[#ACC0ED] p-6 sm:p-8 text-center space-y-3"
@@ -130,15 +212,22 @@ export const OffersModal: React.FC<OffersModalProps> = ({
             </div>
           ) : (
             <div className="space-y-4">
-              {offers.map((offer) => {
+              {displayedOffers.map((offer) => {
                 const badgeText = formatPromoDiscountBadge(offer);
                 const isCopied = copiedId === offer.id;
+                const isFocused = Boolean(focusedOffer && offer.id === focusedOffer.id);
+                const validityLabel = formatOfferValidityLabel(offer);
 
                 return (
                   <article
                     key={offer.id}
+                    ref={isFocused ? focusedRef : undefined}
                     data-testid={`promo-offer-card-${offer.id}`}
-                    className="bg-white rounded-2xl border border-[#4975B9]/25 overflow-hidden shadow-[0_6px_20px_rgba(18,27,48,0.08)]"
+                    className={`bg-white rounded-2xl overflow-hidden shadow-[0_6px_20px_rgba(18,27,48,0.08)] ${
+                      isFocused
+                        ? 'border-2 border-[#2563EB] ring-4 ring-[#2563EB]/10'
+                        : 'border border-[#4975B9]/25'
+                    }`}
                   >
                     {offer.bannerUrl && (
                       <div className="relative aspect-[16/7] w-full bg-slate-900 overflow-hidden border-b border-[#ACC0ED]/40">
@@ -211,16 +300,10 @@ export const OffersModal: React.FC<OffersModalProps> = ({
                           </span>
                         )}
 
-                        {(offer.startDate || offer.expiryDate) && (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600">
-                            <Calendar className="w-3.5 h-3.5 text-[#4975B9]" aria-hidden="true" />
-                            <span>
-                              {offer.expiryDate
-                                ? `Valid till ${offer.expiryDate}`
-                                : `Starts ${offer.startDate}`}
-                            </span>
-                          </span>
-                        )}
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                          <Calendar className="w-3.5 h-3.5 text-[#4975B9]" aria-hidden="true" />
+                          <span>{validityLabel}</span>
+                        </span>
                       </div>
 
                       <div className="pt-2 border-t border-[#ACC0ED]/50 flex flex-wrap items-center justify-end gap-2">

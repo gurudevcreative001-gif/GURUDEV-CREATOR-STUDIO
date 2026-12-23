@@ -31,6 +31,9 @@ export function parseAppViewFromLocation(pathname: string, hash: string): AppVie
   if (path.startsWith('/admin') || cleanHash === '#admin') return 'admin';
   if (cleanHash === '#profile') return 'profile';
   if (cleanHash === '#services') return 'services';
+  if (cleanHash.startsWith('#service/')) return 'service-detail';
+  if (cleanHash.startsWith('#packages/')) return 'service-detail';
+  if (cleanHash === '#packages') return 'services';
   if (cleanHash === '#order' || cleanHash === '#create-order') return 'order-form';
   if (cleanHash === '#payment') return 'payment';
   if (cleanHash === '#confirm') return 'confirm';
@@ -42,6 +45,7 @@ export function parseAppViewFromLocation(pathname: string, hash: string): AppVie
   if (cleanHash === '#terms') return 'terms';
   if (cleanHash === '#refund') return 'refund';
   if (cleanHash === '#shipping') return 'shipping';
+  if (cleanHash === '#gmail') return 'gmail';
   return 'home';
 }
 
@@ -61,6 +65,8 @@ export function getHashForAppView(view: AppView): string {
       return '#profile';
     case 'services':
       return '#services';
+    case 'service-detail':
+      return '#service';
     case 'about':
       return '#about';
     case 'contact':
@@ -75,6 +81,8 @@ export function getHashForAppView(view: AppView): string {
       return '#refund';
     case 'shipping':
       return '#shipping';
+    case 'gmail':
+      return '#gmail';
     case 'admin':
       return '#admin';
     default:
@@ -102,16 +110,26 @@ export function resolveTopOverlayToClose(state: OverlayVisibilityState): Overlay
  * Returns null only when already on the root 'home' view.
  */
 export function getParentBackView(ctx: BackNavigationContext): AppView | null {
-  const { activeView, hasCategoryContext = false, viewStack = [] } = ctx;
+  const {
+    activeView,
+    hasCategoryContext = false,
+    viewStack = [],
+  } = ctx;
   if (activeView === 'home') return null;
 
   // Multi-step flows enforce strict logical step-back before consulting stack
   if (activeView === 'payment') return 'order-form';
   if (activeView === 'confirm') return 'my-orders';
+  if (activeView === 'service-detail') return hasCategoryContext ? 'services' : 'home';
   if (activeView === 'order-form') {
     if (viewStack.length >= 2) {
       const prev = viewStack[viewStack.length - 2];
-      if (prev && prev !== 'payment' && prev !== 'confirm' && prev !== 'order-form') {
+      if (
+        prev &&
+        prev !== 'payment' &&
+        prev !== 'confirm' &&
+        prev !== 'order-form'
+      ) {
         return prev;
       }
     }
@@ -306,6 +324,23 @@ export function resolveInitialBootView(options: {
       shouldNormalizeUrl: pathname !== normalizedBase || hash !== oauthHash,
       targetUrl: `${rootHomeUrl}${oauthHash}`,
     };
+  }
+
+  if (search) {
+    try {
+      const params = new URLSearchParams(search);
+      const rawTrackId = (params.get('track') || params.get('orderId') || '').trim().toUpperCase();
+      if (/^GD-\d{6}-\d{4}$/.test(rawTrackId)) {
+        const myOrdersHash = getHashForAppView('my-orders');
+        return {
+          initialView: 'my-orders',
+          shouldNormalizeUrl: pathname !== normalizedBase || hash !== myOrdersHash,
+          targetUrl: `${rootHomeUrl}${myOrdersHash}`,
+        };
+      }
+    } catch {
+      // Ignore malformed query string
+    }
   }
 
   return {

@@ -142,6 +142,7 @@ export function getActiveMenuKey(activeView: AppView): MenuItemKey {
     case 'profile':
       return 'home';
     case 'services':
+    case 'service-detail':
     case 'order-form':
     case 'payment':
       return 'allServices';
@@ -163,7 +164,11 @@ export function getActiveMenuKey(activeView: AppView): MenuItemKey {
       return 'refund';
     case 'shipping':
       return 'terms';
+    case 'gmail':
+      return 'contact';
     case 'admin':
       return 'admin';
+    default:
+      return 'home';
   }
 }

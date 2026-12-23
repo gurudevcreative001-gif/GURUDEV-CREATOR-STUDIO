@@ -9,6 +9,7 @@ export const CUSTOMER_MOBILE_STORAGE_KEY = 'gd_last_order_mobile';
 export interface CustomerLocalProfile {
   name: string;
   mobile: string;
+  socialMediaAccount?: string;
 }
 
 export interface OfficialOwnerProfileInfo {
@@ -44,9 +45,11 @@ export function sanitizeCustomerProfileInput(
 ): CustomerLocalProfile {
   const name = String(input?.name || '').trim().slice(0, 80);
   const digits = String(input?.mobile || '').replace(/\D/g, '').slice(-10);
+  const socialMediaAccount = String(input?.socialMediaAccount || '').trim().slice(0, 150);
   return {
     name,
     mobile: digits,
+    socialMediaAccount,
   };
 }
 
@@ -96,3 +99,19 @@ export function clearCustomerLocalSession(): void {
     // Ignore storage errors
   }
 }
+
+export const CUSTOMER_WALLET_STORAGE_KEY = 'gd_wallet_balance';
+
+export function loadCustomerWalletBalance(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(CUSTOMER_WALLET_STORAGE_KEY);
+    if (!raw) return 0;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed < 0) return 0;
+    return Math.round(parsed * 100) / 100;
+  } catch {
+    return 0;
+  }
+}
+

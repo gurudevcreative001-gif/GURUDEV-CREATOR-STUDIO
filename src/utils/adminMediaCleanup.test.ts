@@ -85,3 +85,25 @@ test('clearDeletedUrlFromBackups removes only backup slots pointing to the delet
   );
   assert.deepEqual(cleaned, { homeBanner: FIREBASE_PHOTO_B });
 });
+
+test('shouldDeleteStorageMediaUrl never deletes a photo URL while it is locked', () => {
+  const settings: SiteSettings = {
+    ...DEFAULT_SITE_SETTINGS,
+    logoUrl: '',
+    ownerProfilePhotoUrl: '',
+    sliderImages: [],
+    galleryImages: [],
+    lockedPhotos: {
+      brandLogo: {
+        locked: true,
+        url: FIREBASE_PHOTO_A,
+        lockedAt: '2026-12-18T10:00:00.000Z',
+      },
+    },
+  };
+
+  assert.equal(isMediaUrlStillReferenced(FIREBASE_PHOTO_A, settings, []), true);
+  assert.equal(shouldDeleteStorageMediaUrl(FIREBASE_PHOTO_A, settings, []), false);
+  assert.equal(shouldDeleteStorageMediaUrl(FIREBASE_PHOTO_B, settings, []), true);
+});
+

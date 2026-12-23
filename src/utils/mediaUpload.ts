@@ -2,6 +2,8 @@ import { deleteObject, ref } from 'firebase/storage';
 import { auth, BOOTSTRAPPED_ADMIN_EMAIL, storage } from '../lib/firebase';
 import { uploadFileWithProgress } from '../services/firebaseService';
 import { resolveAssetUrl } from './assetUrl';
+import { validateCustomFontFile } from './customFontUtils';
+import { detectFontFormatFromName, getFontMimeType } from './fontEmojiUtils';
 
 export type AdminMediaFolder =
   | 'banner'
@@ -16,7 +18,10 @@ export type AdminMediaFolder =
   | 'services'
   | 'service-logos'
   | 'menu-icons'
-  | 'offers';
+  | 'icons'
+  | 'website-bg'
+  | 'offers'
+  | 'fonts';
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
@@ -125,6 +130,38 @@ export function validateCategoryLogoFile(file: File): string | null {
   return null;
 }
 
+const ALLOWED_ICON_MIME_TYPES = new Set([
+  'image/png',
+  'image/x-png',
+  'image/jpeg',
+  'image/jpg',
+  'image/pjpeg',
+  'image/webp',
+  'image/svg+xml',
+]);
+
+export function validateIconAssetFile(file: File): string | null {
+  if (!file) return 'Please select an icon file.';
+  if (file.size === 0) return 'Selected icon file is empty.';
+  if (file.size > MAX_IMAGE_BYTES) {
+    return 'Icon file is larger than 15 MB. Please choose a smaller file.';
+  }
+  const type = (file.type || '').toLowerCase();
+  const extOk = /\.(png|jpe?g|webp|svg)$/i.test(file.name || '');
+  if (type && !ALLOWED_ICON_MIME_TYPES.has(type) && !extOk) {
+    return 'Only PNG, JPG, JPEG, WebP, and SVG icons are supported.';
+  }
+  if (!type && !extOk) {
+    return 'Only PNG, JPG, JPEG, WebP, and SVG icons are supported.';
+  }
+  return null;
+}
+
+function isSvgAssetFile(file: File): boolean {
+  const type = (file.type || '').toLowerCase();
+  return type === 'image/svg+xml' || /\.svg$/i.test(file.name || '');
+}
+
 export function validateVideoFileForUpload(file: File): string | null {
   if (!file) return 'Please select an MP4 video file.';
   if (file.size === 0) return 'Selected video file is empty.';
@@ -143,11 +180,16 @@ export function getDefaultMaxWidthForFolder(folder: AdminMediaFolder): number {
   if (
     folder === 'brand' ||
     folder === 'categories' ||
-    folder === 'services' ||
     folder === 'service-logos' ||
     folder === 'menu-icons' ||
-    folder === 'qr'
+    folder === 'icons'
   ) {
+    return folder === 'icons' ? 512 : 1024;
+  }
+  if (folder === 'website-bg') {
+    return 1920;
+  }
+  if (folder === 'services' || folder === 'qr') {
     return 900;
   }
   if (folder === 'owner') {
@@ -312,7 +354,13 @@ export async function compressAndOptimizeImage(
   quality = 0.84,
   preserveTransparentPng = false
 ): Promise<File> {
-  if (!file || file.type === 'image/gif' || file.type === 'video/mp4') {
+  if (
+    !file ||
+    file.type === 'image/gif' ||
+    file.type === 'image/svg+xml' ||
+    /\.svg$/i.test(file.name || '') ||
+    file.type === 'video/mp4'
+  ) {
     return file;
   }
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -651,6 +699,18 @@ export async function fetchAdminMediaStorageStatus(probe = false): Promise<Media
   };
 }
 
+export function appendCacheBustVersion(rawUrl: string, version = Date.now()): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
+    return trimmed;
+  }
+  const cleanVer = String(Math.max(1, Math.round(version)));
+  if (/[?&]v=[^&]*/i.test(trimmed)) {
+    return trimmed.replace(/([?&])v=[^&]*/i, `$1v=${cleanVer}`);
+  }
+  return trimmed.includes('?') ? `${trimmed}&v=${cleanVer}` : `${trimmed}?v=${cleanVer}`;
+}
+
 export async function uploadAdminWebsiteMedia(params: {
   file: File;
   folder: AdminMediaFolder;
@@ -666,9 +726,11 @@ export async function uploadAdminWebsiteMedia(params: {
 
   const validationError = isVideo
     ? validateVideoFileForUpload(file)
-    : folder === 'categories' || folder === 'service-logos' || folder === 'menu-icons'
-      ? validateCategoryLogoFile(file)
-      : validateImageFileForUpload(file);
+    : folder === 'icons'
+      ? validateIconAssetFile(file)
+      : folder === 'categories' || folder === 'service-logos' || folder === 'menu-icons'
+        ? validateCategoryLogoFile(file)
+        : validateImageFileForUpload(file);
   if (validationError) {
     throw new Error(validationError);
   }
@@ -683,15 +745,23 @@ export async function uploadAdminWebsiteMedia(params: {
   }
 
   const targetWidth = maxWidth ?? getDefaultMaxWidthForFolder(folder);
+  const isLogoFolder =
+    folder === 'brand' ||
+    folder === 'categories' ||
+    folder === 'service-logos' ||
+    folder === 'menu-icons' ||
+    folder === 'icons';
+  const isSvg = isSvgAssetFile(file);
   onProgress?.(12);
-  const processedFile = isVideo
-    ? file
-    : await compressAndOptimizeImage(
-        file,
-        targetWidth,
-        0.88,
-        folder === 'service-logos' || folder === 'menu-icons'
-      );
+  const processedFile =
+    isVideo || isSvg
+      ? file
+      : await compressAndOptimizeImage(
+          file,
+          targetWidth,
+          isLogoFolder ? 0.94 : 0.88,
+          isLogoFolder
+        );
   onProgress?.(20);
 
   const bucketReady = await checkFirebaseStorageBucketAvailable();
@@ -711,7 +781,7 @@ export async function uploadAdminWebsiteMedia(params: {
       if (fbUrl && (fbUrl.startsWith('https://') || fbUrl.startsWith('http://'))) {
         onProgress?.(100);
         return {
-          url: fbUrl,
+          url: isVideo ? fbUrl : appendCacheBustVersion(fbUrl),
           storage: 'firebase',
           mediaType: isVideo ? 'video' : 'photo',
         };
@@ -736,7 +806,7 @@ export async function uploadAdminWebsiteMedia(params: {
 
     onProgress?.(100);
     return {
-      url: serverRes.url,
+      url: isVideo ? serverRes.url : appendCacheBustVersion(serverRes.url),
       storage: serverRes.storage,
       mediaType: isVideo ? 'video' : 'photo',
       folder: serverRes.folder,
@@ -762,6 +832,92 @@ export async function uploadAdminWebsitePhoto(params: {
     ...params,
     kind: 'photo',
   });
+}
+
+export async function uploadAdminCustomFont(params: {
+  file: File;
+  onProgress?: (percent: number) => void;
+}): Promise<UploadMediaResponse> {
+  const { file, onProgress } = params;
+  const validationError = validateCustomFontFile(file);
+  if (validationError) {
+    throw new Error(validationError);
+  }
+  const format = detectFontFormatFromName(file.name);
+  if (!format) {
+    throw new Error('Unsupported format. Please select a .ttf, .otf, .woff, or .woff2 font file.');
+  }
+
+  onProgress?.(5);
+
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.emailVerified) {
+    throw new Error(
+      `Sign in with verified owner account ${BOOTSTRAPPED_ADMIN_EMAIL} before uploading custom fonts.`
+    );
+  }
+
+  const mimeType = getFontMimeType(format);
+  const uploadFile =
+    file.type && file.type.startsWith('font/')
+      ? file
+      : new File([file], file.name, { type: mimeType });
+
+  onProgress?.(15);
+
+  const bucketReady = await checkFirebaseStorageBucketAvailable();
+  if (bucketReady) {
+    try {
+      const uniqueName = buildUniqueStorageFileName(uploadFile.name || `font.${format}`, format);
+      const storagePath = `public-assets/fonts/${uniqueName}`;
+      const fbUrl = await uploadFileWithProgress(uploadFile, storagePath, (pct) => {
+        const mapped = pct >= 100 ? 100 : Math.min(99, Math.max(18, Math.round(18 + pct * 0.82)));
+        onProgress?.(mapped);
+      });
+      if (fbUrl && (fbUrl.startsWith('https://') || fbUrl.startsWith('http://'))) {
+        onProgress?.(100);
+        return {
+          url: fbUrl,
+          storage: 'firebase',
+          folder: 'fonts',
+          filename: uniqueName,
+          mime: mimeType,
+          bytes: uploadFile.size,
+          uploadedAt: new Date().toISOString(),
+        };
+      }
+    } catch (err) {
+      if (isCanceledStorageError(err)) {
+        throw new Error(formatStorageUploadError(err));
+      }
+      console.warn('[mediaUpload] Firebase Storage font upload failed, falling back to server storage:', err);
+    }
+  }
+
+  try {
+    const idToken = await currentUser.getIdToken();
+    const serverRes = await uploadBinaryViaServerEndpoint({
+      endpointPath: '/api/admin/media/upload',
+      file: uploadFile,
+      folder: 'fonts',
+      authToken: idToken,
+      onProgress,
+    });
+    onProgress?.(100);
+    return {
+      url: serverRes.url,
+      storage: serverRes.storage,
+      folder: serverRes.folder || 'fonts',
+      filename: serverRes.filename,
+      objectKey: serverRes.objectKey,
+      mime: serverRes.mime || mimeType,
+      bytes: serverRes.bytes ?? uploadFile.size,
+      uploadedAt: serverRes.uploadedAt,
+    };
+  } catch (err) {
+    console.error('[mediaUpload] Custom font upload failed:', err);
+    throw new Error(formatStorageUploadError(err));
+  }
 }
 
 export async function uploadCustomerOrderMedia(params: {

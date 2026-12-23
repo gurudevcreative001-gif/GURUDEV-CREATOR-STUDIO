@@ -1,8 +1,10 @@
 import React, { useEffect, useId, useState } from 'react';
+import { useIconCustomization } from '../context/IconCustomizationContext';
 import { useServiceLogos } from '../context/ServiceLogosContext';
 import type { CategoryIconKey, ServiceCategoryConfig, ServiceLogoRecord } from '../types/design';
 import { getPermanentCategoryLogoUrl, inferCategoryIconKey } from '../utils/categoryUtils';
 import { resolveAssetUrl } from '../utils/assetUrl';
+import { resolveIconOverrideForCategory } from '../utils/iconBackgroundUtils';
 import { AdjustedServiceLogo } from './AdjustedServiceLogo';
 
 export interface CategoryLogoProps {
@@ -61,9 +63,16 @@ export const CategoryLogo: React.FC<CategoryLogoProps> = ({
 }) => {
   const uid = useId().replace(/:/g, '');
   const { serviceLogosById } = useServiceLogos();
+  const iconBgSettings = useIconCustomization();
   const [imgFailed, setImgFailed] = useState(false);
   const [permanentImgFailed, setPermanentImgFailed] = useState(false);
   const [dynamicLogoFailed, setDynamicLogoFailed] = useState(false);
+  const [iconOverrideFailed, setIconOverrideFailed] = useState(false);
+
+  const iconOverride = resolveIconOverrideForCategory(iconBgSettings, category?.id);
+  const resolvedIconOverrideUrl = iconOverride?.customUrl
+    ? resolveAssetUrl(iconOverride.customUrl)
+    : '';
 
   const activeDynamicLogo =
     logoOverride !== undefined
@@ -94,7 +103,12 @@ export const CategoryLogo: React.FC<CategoryLogoProps> = ({
     setDynamicLogoFailed(false);
   }, [activeDynamicLogo?.logoUrl]);
 
+  useEffect(() => {
+    setIconOverrideFailed(false);
+  }, [resolvedIconOverrideUrl]);
+
   const config = SIZE_CONFIG[size];
+  const hasOverrideLogo = Boolean(resolvedIconOverrideUrl) && !iconOverrideFailed;
   const hasAdjustedLogo = Boolean(activeDynamicLogo?.logoUrl) && !dynamicLogoFailed;
   const hasPrimaryLogo = Boolean(resolvedPrimaryLogoUrl) && !imgFailed;
   const activeLogoUrl = hasPrimaryLogo
@@ -105,6 +119,10 @@ export const CategoryLogo: React.FC<CategoryLogoProps> = ({
   const hasCustomLogo = Boolean(activeLogoUrl);
 
   const animationClass = disableAnimation ? '' : 'gd-icon-blink-glow';
+  const overrideScale = iconOverride
+    ? Math.max(0.5, Math.min(2.0, iconOverride.sizePercent / 100))
+    : 1;
+  const overrideColor = iconOverride?.color || '';
 
   const renderPresetSvg = (key: CategoryIconKey) => {
     switch (key) {
@@ -320,6 +338,99 @@ export const CategoryLogo: React.FC<CategoryLogoProps> = ({
         );
       }
 
+      case 'marketing': {
+        const mktGrad = `mktGrad_${uid}`;
+        return (
+          <svg
+            viewBox="0 0 24 24"
+            className="w-full h-full drop-shadow-xs"
+            preserveAspectRatio="xMidYMid meet"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient id={mktGrad} x1="0" y1="0" x2="24" y2="24">
+                <stop offset="0%" stopColor="#0EA5E9" />
+                <stop offset="100%" stopColor="#2563EB" />
+              </linearGradient>
+            </defs>
+            <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" fill={`url(#${mktGrad})`} />
+            <path
+              d="M6.5 14.5l3.2-3.2 2.4 2.2 5-5.2"
+              fill="none"
+              stroke="#FFFFFF"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M14.2 8.3h3v3"
+              fill="none"
+              stroke="#FFFFFF"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M6.5 17.5h11"
+              stroke="#FFD369"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+          </svg>
+        );
+      }
+
+      case 'branding': {
+        const brdGrad = `brdGrad_${uid}`;
+        return (
+          <svg
+            viewBox="0 0 24 24"
+            className="w-full h-full drop-shadow-xs"
+            preserveAspectRatio="xMidYMid meet"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient id={brdGrad} x1="0" y1="0" x2="24" y2="24">
+                <stop offset="0%" stopColor="#F59E0B" />
+                <stop offset="100%" stopColor="#EC4899" />
+              </linearGradient>
+            </defs>
+            <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" fill={`url(#${brdGrad})`} />
+            <path
+              d="M12 5.5l5.5 5.5-5.5 7.5L6.5 11 12 5.5Z"
+              fill="none"
+              stroke="#FFFFFF"
+              strokeWidth="1.8"
+              strokeLinejoin="round"
+            />
+            <circle cx="12" cy="11.5" r="1.7" fill="#FFD369" />
+          </svg>
+        );
+      }
+
+      case 'website': {
+        const webGrad = `webGrad_${uid}`;
+        return (
+          <svg
+            viewBox="0 0 24 24"
+            className="w-full h-full drop-shadow-xs"
+            preserveAspectRatio="xMidYMid meet"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient id={webGrad} x1="0" y1="0" x2="24" y2="24">
+                <stop offset="0%" stopColor="#10B981" />
+                <stop offset="100%" stopColor="#0284C7" />
+              </linearGradient>
+            </defs>
+            <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" fill={`url(#${webGrad})`} />
+            <circle cx="12" cy="12" r="5.6" fill="none" stroke="#FFFFFF" strokeWidth="1.6" />
+            <ellipse cx="12" cy="12" rx="2.5" ry="5.6" fill="none" stroke="#FFFFFF" strokeWidth="1.4" />
+            <path d="M6.6 12h10.8" stroke="#FFFFFF" strokeWidth="1.4" strokeLinecap="round" />
+          </svg>
+        );
+      }
+
       case 'design':
       default: {
         const designGrad = `designGrad_${uid}`;
@@ -357,12 +468,35 @@ export const CategoryLogo: React.FC<CategoryLogoProps> = ({
       data-testid="category-logo-container"
       data-category-icon={resolvedKey}
       className={`gd-logo-container ${config.container} ${config.padding} ${animationClass} inline-flex items-center justify-center shrink-0 overflow-hidden select-none ${className}`}
+      style={
+        overrideColor
+          ? {
+              borderColor: overrideColor,
+              backgroundColor: `${overrideColor}18`,
+              boxShadow: `0 4px 12px ${overrideColor}33`,
+            }
+          : undefined
+      }
       title={category?.name || 'Category logo'}
     >
       <div
         className="w-full h-full relative flex items-center justify-center pointer-events-none overflow-hidden rounded-xl"
+        style={
+          overrideScale !== 1
+            ? { transform: `scale(${overrideScale})` }
+            : undefined
+        }
       >
-        {hasAdjustedLogo && activeDynamicLogo ? (
+        {hasOverrideLogo ? (
+          <img
+            src={resolvedIconOverrideUrl}
+            alt={category?.name ? `${category.name} icon` : 'Category icon'}
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            onError={() => setIconOverrideFailed(true)}
+            className="w-full h-full object-contain rounded-xl select-none pointer-events-none"
+          />
+        ) : hasAdjustedLogo && activeDynamicLogo ? (
           <AdjustedServiceLogo
             logoUrl={activeDynamicLogo.logoUrl}
             adjustment={activeDynamicLogo}

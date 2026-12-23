@@ -2,10 +2,82 @@ import type { OfferStatus, PromotionalOffer } from '../types/design.ts';
 import { getTodayIST } from './discountOfferUtils.ts';
 import { sanitizePersistedMediaUrl } from './permanentMediaUtils.ts';
 
+function formatDateInIST(date: Date): string {
+  try {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    const parts = formatter.formatToParts(date);
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // Fallback to UTC ISO slice
+  }
+  return date.toISOString().slice(0, 10);
+}
+
 function cleanDateValue(raw: unknown): string {
-  if (typeof raw !== 'string') return '';
-  const trimmed = raw.trim();
-  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : '';
+  if (!raw) return '';
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    const isoPrefix = trimmed.match(/^(\d{4}-\d{2}-\d{2})T/);
+    if (isoPrefix) {
+      const parsed = Date.parse(trimmed);
+      if (Number.isFinite(parsed)) return formatDateInIST(new Date(parsed));
+      return isoPrefix[1];
+    }
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed)) return formatDateInIST(new Date(parsed));
+    return '';
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return formatDateInIST(new Date(raw));
+  }
+  if (typeof raw === 'object') {
+    const obj = raw as { toDate?: unknown; seconds?: unknown; _seconds?: unknown };
+    if (typeof obj.toDate === 'function') {
+      try {
+        const d = obj.toDate() as Date;
+        if (d instanceof Date && Number.isFinite(d.getTime())) {
+          return formatDateInIST(d);
+        }
+      } catch {
+        return '';
+      }
+    }
+    const secs = Number(obj.seconds ?? obj._seconds);
+    if (Number.isFinite(secs) && secs > 0) {
+      return formatDateInIST(new Date(secs * 1000));
+    }
+  }
+  return '';
+}
+
+function resolveOfferEnabledFlag(raw: Record<string, unknown>): boolean {
+  if (raw.enabled === false) return false;
+  if (raw.isLive === false) return false;
+  if (raw.isActive === false) return false;
+  if (typeof raw.status === 'string') {
+    const status = raw.status.trim().toLowerCase();
+    if (
+      status === 'inactive' ||
+      status === 'disabled' ||
+      status === 'draft' ||
+      status === 'paused' ||
+      status === 'expired' ||
+      status === 'archived' ||
+      status === 'off'
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function sanitizePromoOfferId(rawId?: string): string {
@@ -26,33 +98,71 @@ export function sanitizePromoCode(rawCode?: string): string {
     .slice(0, 40);
 }
 
+type LegacyPromoOfferInput = Partial<PromotionalOffer> & {
+  offerTitle?: unknown;
+  name?: unknown;
+  offerDescription?: unknown;
+  details?: unknown;
+  imageUrl?: unknown;
+  offerImage?: unknown;
+  image?: unknown;
+  discountPercentage?: unknown;
+  discount?: unknown;
+  flatDiscount?: unknown;
+  code?: unknown;
+  validFrom?: unknown;
+  endDate?: unknown;
+  validUntil?: unknown;
+  validTill?: unknown;
+  isLive?: unknown;
+  isActive?: unknown;
+  status?: unknown;
+};
+
 export function normalizePromoOffer(
-  raw: Partial<PromotionalOffer>,
+  raw: LegacyPromoOfferInput,
   fallbackId = ''
 ): PromotionalOffer {
-  const id = sanitizePromoOfferId(raw.id || fallbackId);
-  const rawPct = Number(raw.discountPercent);
+  const safeRaw = (raw && typeof raw === 'object' ? raw : {}) as LegacyPromoOfferInput;
+  const id = sanitizePromoOfferId(
+    typeof safeRaw.id === 'string' && safeRaw.id.trim() ? safeRaw.id : fallbackId
+  );
+
+  const rawPct = Number(
+    safeRaw.discountPercent ?? safeRaw.discountPercentage ?? safeRaw.discount
+  );
   const discountPercent = Number.isFinite(rawPct)
     ? Math.max(0, Math.min(100, Math.round(rawPct)))
     : 0;
-  const rawAmt = Number(raw.discountAmount);
+
+  const rawAmt = Number(safeRaw.discountAmount ?? safeRaw.flatDiscount);
   const discountAmount = Number.isFinite(rawAmt)
     ? Math.max(0, Math.min(10_000_000, Math.round(rawAmt)))
     : 0;
 
+  const rawTitle = safeRaw.title ?? safeRaw.offerTitle ?? safeRaw.name ?? '';
+  const rawDescription =
+    safeRaw.description ?? safeRaw.offerDescription ?? safeRaw.details ?? '';
+  const rawBanner =
+    safeRaw.bannerUrl ?? safeRaw.imageUrl ?? safeRaw.offerImage ?? safeRaw.image ?? '';
+  const rawPromoCode = safeRaw.promoCode ?? safeRaw.code ?? '';
+  const rawStart = safeRaw.startDate ?? safeRaw.validFrom ?? '';
+  const rawExpiry =
+    safeRaw.expiryDate ?? safeRaw.endDate ?? safeRaw.validUntil ?? safeRaw.validTill ?? '';
+
   return {
     id,
-    title: String(raw.title || '').trim().slice(0, 150) || 'Special Studio Offer',
-    description: String(raw.description || '').trim().slice(0, 1200),
+    title: String(rawTitle || '').trim().slice(0, 150) || 'Special Studio Offer',
+    description: String(rawDescription || '').trim().slice(0, 1200),
     discountPercent,
     discountAmount,
-    bannerUrl: sanitizePersistedMediaUrl(raw.bannerUrl, 1000),
-    promoCode: sanitizePromoCode(raw.promoCode),
-    startDate: cleanDateValue(raw.startDate),
-    expiryDate: cleanDateValue(raw.expiryDate),
-    enabled: raw.enabled !== false,
-    createdAt: raw.createdAt,
-    updatedAt: raw.updatedAt,
+    bannerUrl: sanitizePersistedMediaUrl(typeof rawBanner === 'string' ? rawBanner : '', 1000),
+    promoCode: sanitizePromoCode(typeof rawPromoCode === 'string' ? rawPromoCode : ''),
+    startDate: cleanDateValue(rawStart),
+    expiryDate: cleanDateValue(rawExpiry),
+    enabled: resolveOfferEnabledFlag(safeRaw as Record<string, unknown>),
+    createdAt: safeRaw.createdAt,
+    updatedAt: safeRaw.updatedAt,
   };
 }
 
@@ -66,6 +176,26 @@ export function getPromoOfferScheduleStatus(
   if (start && referenceDateStr < start) return 'scheduled';
   if (expiry && referenceDateStr > expiry) return 'expired';
   return 'active';
+}
+
+export function formatOfferValidityLabel(
+  offer: Pick<PromotionalOffer, 'startDate' | 'expiryDate'>
+): string {
+  const start = cleanDateValue(offer.startDate);
+  const expiry = cleanDateValue(offer.expiryDate);
+  if (start && expiry) return `${start} – ${expiry}`;
+  if (expiry) return `Valid till ${expiry}`;
+  if (start) return `From ${start}`;
+  return 'Limited Time Offer';
+}
+
+export function findOfferById(
+  offers: ReadonlyArray<PromotionalOffer>,
+  offerId: string | null | undefined
+): PromotionalOffer | null {
+  const target = String(offerId || '').trim();
+  if (!target) return null;
+  return offers.find((item) => item.id === target) || null;
 }
 
 function offerTimestampScore(offer: PromotionalOffer): number {
@@ -183,6 +313,9 @@ export function findActiveOfferByPromoCode(
   return active.find((item) => sanitizePromoCode(item.promoCode) === cleanCode) || null;
 }
 
+const roundCurrency2 = (value: number): number =>
+  Math.round((Number(value) || 0) * 100) / 100;
+
 export function applyPromoOfferToPayable(
   payableBeforePromo: number,
   offer: Pick<PromotionalOffer, 'discountPercent' | 'discountAmount'> | null
@@ -190,17 +323,17 @@ export function applyPromoOfferToPayable(
   promoDiscount: number;
   finalAmount: number;
 } {
-  const safeBase = Math.max(0, Math.round(Number(payableBeforePromo) || 0));
+  const safeBase = Math.max(0, roundCurrency2(Number(payableBeforePromo) || 0));
   if (!offer || safeBase <= 0) {
     return { promoDiscount: 0, finalAmount: safeBase };
   }
-  const pct = Math.max(0, Math.min(100, Math.round(Number(offer.discountPercent) || 0)));
-  const flat = Math.max(0, Math.round(Number(offer.discountAmount) || 0));
-  const pctDiscount = pct > 0 ? Math.round((safeBase * pct) / 100) : 0;
-  const promoDiscount = Math.min(safeBase, pctDiscount + flat);
+  const pct = Math.max(0, Math.min(100, roundCurrency2(Number(offer.discountPercent) || 0)));
+  const flat = Math.max(0, roundCurrency2(Number(offer.discountAmount) || 0));
+  const pctDiscount = pct > 0 ? roundCurrency2((safeBase * pct) / 100) : 0;
+  const promoDiscount = Math.min(safeBase, roundCurrency2(pctDiscount + flat));
   return {
     promoDiscount,
-    finalAmount: Math.max(0, safeBase - promoDiscount),
+    finalAmount: Math.max(0, roundCurrency2(safeBase - promoDiscount)),
   };
 }
 

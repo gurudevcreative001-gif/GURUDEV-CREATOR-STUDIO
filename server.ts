@@ -15,6 +15,15 @@ import {
 } from './server/securityUtils.ts';
 import { resolveAuthoritativePricing } from './server/firestoreRest.ts';
 import {
+  buildRazorpayOrderPayload,
+  convertInrToPaise,
+  detectRazorpayKeyMode,
+  evaluateVerifiedRazorpayPayment,
+  isValidRazorpayOrderId,
+  isValidRazorpayPaymentId,
+  maskRazorpayKeyId,
+} from './server/razorpayUtils.ts';
+import {
   deleteUploadedMediaUrl,
   getContentTypeForExtension,
   getR2DiagnosticStatus,
@@ -27,6 +36,8 @@ import {
   UpstreamStorageError,
 } from './server/mediaStorage.ts';
 import { isAllowedProxyMediaUrl } from './server/mediaProxy.ts';
+import { analyzeReferenceDesignImage } from './server/aiDesignAnalyzer.ts';
+import { parseReferenceImageDataUrl } from './src/utils/aiDesignTheme.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const BOOTSTRAPPED_ADMIN_EMAIL = 'shubhpatel909455@gmail.com';
@@ -88,7 +99,15 @@ const LIVE_BUILD_ID = computeLiveBuildId();
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '64kb' }));
+
+  const standardJsonParser = express.json({ limit: '256kb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/admin/ai-design/analyze') {
+      next();
+      return;
+    }
+    standardJsonParser(req, res, next);
+  });
 
   const configuredOrigins = (process.env.ALLOWED_CORS_ORIGINS || '')
     .split(',')
@@ -154,9 +173,11 @@ async function startServer() {
 
   app.get('/api/health', (_req: Request, res: Response) => {
     const { keyId, keySecret } = getRazorpayCredentials();
+    const configured = Boolean(keyId && keySecret);
     res.json({
       ok: true,
-      razorpayConfigured: Boolean(keyId && keySecret),
+      razorpayConfigured: configured,
+      razorpayMode: configured ? detectRazorpayKeyMode(keyId) : 'unconfigured',
     });
   });
 
@@ -255,7 +276,7 @@ async function startServer() {
 
   // Centralized server-side pricing calculation endpoint (reads live Firestore catalog & settings)
   app.post('/api/pricing/calculate', async (req: Request, res: Response) => {
-    const body = (req.body || {}) as { serviceId?: string };
+    const body = (req.body || {}) as { serviceId?: string; promoCode?: string };
     const serviceId = String(body.serviceId || '').trim();
     if (!serviceId || !/^[a-zA-Z0-9_\-]+$/.test(serviceId)) {
       res.status(400).json({ error: 'Valid serviceId is required.' });
@@ -266,6 +287,7 @@ async function startServer() {
       projectId: FIREBASE_PROJECT_ID,
       databaseId: FIREBASE_DATABASE_ID,
       serviceId,
+      promoCode: typeof body.promoCode === 'string' ? body.promoCode : '',
     });
 
     if (!resolved) {
@@ -277,6 +299,10 @@ async function startServer() {
       serviceId: resolved.service.id,
       serviceName: resolved.service.name,
       pricing: resolved.pricing,
+      promoCode: resolved.promoOffer?.promoCode || '',
+      promoDiscount: resolved.promoDiscount,
+      finalPayableInr: resolved.finalPayableInr,
+      totalDiscountInr: resolved.totalDiscountInr,
       source: resolved.source,
     });
   });
@@ -284,9 +310,12 @@ async function startServer() {
   // Publishable Razorpay capability check (never exposes keySecret)
   app.get('/api/payments/razorpay/config', (_req: Request, res: Response) => {
     const { keyId, keySecret } = getRazorpayCredentials();
+    const configured = Boolean(keyId && keySecret);
     res.json({
-      configured: Boolean(keyId && keySecret),
-      keyId: keyId && keySecret ? keyId : '',
+      configured,
+      mode: configured ? detectRazorpayKeyMode(keyId) : 'unconfigured',
+      keyId: configured ? keyId : '',
+      maskedKeyId: configured ? maskRazorpayKeyId(keyId) : '',
     });
   });
 
@@ -315,46 +344,52 @@ async function startServer() {
       receipt?: string;
       serviceId?: string;
       serviceName?: string;
+      packageId?: string;
       customerName?: string;
+      promoCode?: string;
     };
 
-    const clientAmount = Math.round(Number(body.amountInInr) || 0);
+    const clientAmount = Math.round((Number(body.amountInInr) || 0) * 100) / 100;
     let amountInInr = clientAmount;
     const serviceId = String(body.serviceId || '').trim();
+    const packageId = typeof body.packageId === 'string' ? body.packageId.trim() : '';
+    const promoCode = typeof body.promoCode === 'string' ? body.promoCode.trim() : '';
 
     if (serviceId) {
       const resolved = await resolveAuthoritativePricing({
         projectId: FIREBASE_PROJECT_ID,
         databaseId: FIREBASE_DATABASE_ID,
         serviceId,
+        packageId,
+        promoCode,
       });
       if (!resolved) {
         res.status(404).json({ error: 'Selected design service could not be verified.' });
         return;
       }
-      amountInInr = resolved.pricing.finalOfferPrice;
-      if (clientAmount > 0 && clientAmount !== amountInInr) {
+      amountInInr = resolved.finalPayableInr;
+      if (clientAmount > 0 && Math.round(clientAmount * 100) !== Math.round(amountInInr * 100)) {
         res.status(409).json({
           error: `Service price updated to ₹${amountInInr}. Please review the updated payable amount before paying.`,
           authoritativePricing: resolved.pricing,
+          finalPayableInr: resolved.finalPayableInr,
+          promoDiscount: resolved.promoDiscount,
         });
         return;
       }
     }
 
-    if (amountInInr < 1 || amountInInr > 1_000_000) {
-      res.status(400).json({ error: 'Invalid payable amount for Razorpay checkout.' });
-      return;
-    }
+    const orderPayload = buildRazorpayOrderPayload({
+      amountInInr,
+      receipt: String(body.receipt || ''),
+      serviceId,
+      serviceName: body.serviceName,
+      customerName: body.customerName,
+      promoCode,
+    });
 
-    const receipt = String(body.receipt || '')
-      .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9\-_]/g, '')
-      .slice(0, 40);
-
-    if (receipt.length < 4) {
-      res.status(400).json({ error: 'Valid order receipt ID is required.' });
+    if (!orderPayload) {
+      res.status(400).json({ error: 'Invalid payable amount or receipt ID for Razorpay checkout.' });
       return;
     }
 
@@ -365,37 +400,37 @@ async function startServer() {
           'Content-Type': 'application/json',
           Authorization: buildRazorpayAuthHeader(keyId, keySecret),
         },
-        body: JSON.stringify({
-          amount: amountInInr * 100,
-          currency: 'INR',
-          receipt,
-          payment_capture: 1,
-          notes: {
-            serviceName: String(body.serviceName || '').slice(0, 100),
-            customerName: String(body.customerName || '').slice(0, 80),
-          },
-        }),
+        body: JSON.stringify(orderPayload),
+        signal: AbortSignal.timeout(15_000),
       });
 
       const rzpJson = (await rzpRes.json()) as {
         id?: string;
         amount?: number;
         currency?: string;
+        receipt?: string;
         error?: { description?: string };
       };
 
       if (!rzpRes.ok || !rzpJson.id) {
+        const upstreamMsg = rzpJson.error?.description || 'Failed to initialize Razorpay order.';
         res.status(502).json({
-          error: rzpJson.error?.description || 'Failed to initialize Razorpay order.',
+          error:
+            rzpRes.status === 401
+              ? 'Razorpay API authentication failed. Please verify RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in server environment variables, or pay via Scan & Pay QR.'
+              : upstreamMsg,
         });
         return;
       }
 
       res.json({
         razorpayOrderId: rzpJson.id,
-        amountPaise: rzpJson.amount ?? amountInInr * 100,
+        amountInInr,
+        amountPaise: rzpJson.amount ?? orderPayload.amount,
         currency: rzpJson.currency || 'INR',
+        receipt: rzpJson.receipt || orderPayload.receipt,
         keyId,
+        mode: detectRazorpayKeyMode(keyId),
       });
     } catch {
       res.status(502).json({ error: 'Unable to reach Razorpay payment gateway right now.' });
@@ -408,13 +443,21 @@ async function startServer() {
     const limit = rateLimiter.check(`rzp-verify:${ip}`, 25, 60_000);
     if (!limit.allowed) {
       res.setHeader('Retry-After', String(limit.retryAfterSeconds));
-      res.status(429).json({ error: 'Too many verification attempts. Please wait a moment.' });
+      res.status(429).json({
+        verified: false,
+        paymentStatus: 'PAYMENT FAILED',
+        error: 'Too many verification attempts. Please wait a moment.',
+      });
       return;
     }
 
     const { keyId, keySecret } = getRazorpayCredentials();
     if (!keyId || !keySecret) {
-      res.status(503).json({ error: 'Razorpay verification is not configured on the server.' });
+      res.status(503).json({
+        verified: false,
+        paymentStatus: 'PAYMENT FAILED',
+        error: 'Razorpay verification is not configured on the server.',
+      });
       return;
     }
 
@@ -424,33 +467,48 @@ async function startServer() {
       razorpaySignature?: string;
       expectedAmountInInr?: number;
       serviceId?: string;
+      packageId?: string;
+      promoCode?: string;
     };
 
     const razorpayOrderId = String(body.razorpayOrderId || '').trim();
     const razorpayPaymentId = String(body.razorpayPaymentId || '').trim();
     const razorpaySignature = String(body.razorpaySignature || '').trim();
-    let expectedAmountInInr = Math.round(Number(body.expectedAmountInInr) || 0);
+    let expectedAmountInInr = Math.round((Number(body.expectedAmountInInr) || 0) * 100) / 100;
     const serviceId = String(body.serviceId || '').trim();
+    const packageId = typeof body.packageId === 'string' ? body.packageId.trim() : '';
+    const promoCode = typeof body.promoCode === 'string' ? body.promoCode.trim() : '';
 
     if (serviceId) {
       const resolved = await resolveAuthoritativePricing({
         projectId: FIREBASE_PROJECT_ID,
         databaseId: FIREBASE_DATABASE_ID,
         serviceId,
+        packageId,
+        promoCode,
       });
       if (!resolved) {
-        res.status(404).json({ error: 'Selected design service could not be verified.' });
+        res.status(404).json({
+          verified: false,
+          paymentStatus: 'PAYMENT FAILED',
+          error: 'Selected design service could not be verified.',
+        });
         return;
       }
-      expectedAmountInInr = resolved.pricing.finalOfferPrice;
+      expectedAmountInInr = resolved.finalPayableInr;
     }
 
+    const expectedAmountPaise = convertInrToPaise(expectedAmountInInr);
     if (
-      !/^order_[A-Za-z0-9]{6,40}$/.test(razorpayOrderId) ||
-      !/^pay_[A-Za-z0-9]{6,40}$/.test(razorpayPaymentId) ||
-      expectedAmountInInr < 1
+      !isValidRazorpayOrderId(razorpayOrderId) ||
+      !isValidRazorpayPaymentId(razorpayPaymentId) ||
+      !expectedAmountPaise
     ) {
-      res.status(400).json({ error: 'Invalid Razorpay payment verification payload.' });
+      res.status(400).json({
+        verified: false,
+        paymentStatus: 'PAYMENT FAILED',
+        error: 'Invalid Razorpay payment verification payload.',
+      });
       return;
     }
 
@@ -462,7 +520,11 @@ async function startServer() {
     });
 
     if (!sigValid) {
-      res.status(400).json({ error: 'Razorpay signature verification failed.' });
+      res.status(400).json({
+        verified: false,
+        paymentStatus: 'PAYMENT FAILED',
+        error: 'Payment Failed: Razorpay signature verification failed.',
+      });
       return;
     }
 
@@ -470,10 +532,15 @@ async function startServer() {
       const authHeader = buildRazorpayAuthHeader(keyId, keySecret);
       const payRes = await fetch(`https://api.razorpay.com/v1/payments/${razorpayPaymentId}`, {
         headers: { Authorization: authHeader },
+        signal: AbortSignal.timeout(15_000),
       });
 
       if (!payRes.ok) {
-        res.status(502).json({ error: 'Unable to confirm payment status with Razorpay API.' });
+        res.status(502).json({
+          verified: false,
+          paymentStatus: 'PAYMENT FAILED',
+          error: 'Unable to confirm payment status with Razorpay API.',
+        });
         return;
       }
 
@@ -487,15 +554,11 @@ async function startServer() {
       };
 
       if (
-        paymentData.order_id !== razorpayOrderId ||
-        paymentData.currency !== 'INR' ||
-        paymentData.amount !== expectedAmountInInr * 100
+        paymentData.order_id === razorpayOrderId &&
+        paymentData.currency === 'INR' &&
+        paymentData.amount === expectedAmountPaise &&
+        paymentData.status === 'authorized'
       ) {
-        res.status(400).json({ error: 'Razorpay payment details do not match order amount.' });
-        return;
-      }
-
-      if (paymentData.status === 'authorized') {
         const capRes = await fetch(
           `https://api.razorpay.com/v1/payments/${razorpayPaymentId}/capture`,
           {
@@ -505,9 +568,10 @@ async function startServer() {
               Authorization: authHeader,
             },
             body: JSON.stringify({
-              amount: expectedAmountInInr * 100,
+              amount: expectedAmountPaise,
               currency: 'INR',
             }),
+            signal: AbortSignal.timeout(15_000),
           }
         );
         if (capRes.ok) {
@@ -515,9 +579,17 @@ async function startServer() {
         }
       }
 
-      if (paymentData.status !== 'captured') {
+      const verificationCheck = evaluateVerifiedRazorpayPayment({
+        paymentData,
+        expectedOrderId: razorpayOrderId,
+        expectedAmountPaise,
+      });
+
+      if (!verificationCheck.ok) {
         res.status(400).json({
-          error: `Payment is not captured yet (current status: ${paymentData.status || 'unknown'}).`,
+          verified: false,
+          paymentStatus: 'PAYMENT FAILED',
+          error: verificationCheck.reason || 'Razorpay payment could not be confirmed.',
         });
         return;
       }
@@ -528,10 +600,16 @@ async function startServer() {
         razorpayOrderId,
         razorpayPaymentId,
         razorpaySignature,
+        amountInInr: expectedAmountInInr,
+        currency: 'INR',
         method: paymentData.method || 'razorpay',
       });
     } catch {
-      res.status(502).json({ error: 'Payment gateway verification request failed.' });
+      res.status(502).json({
+        verified: false,
+        paymentStatus: 'PAYMENT FAILED',
+        error: 'Payment gateway verification request failed.',
+      });
     }
   });
 
@@ -561,7 +639,7 @@ async function startServer() {
 
     const body = (req.body || {}) as { razorpayPaymentId?: string };
     const paymentId = String(body.razorpayPaymentId || '').trim();
-    if (!/^pay_[A-Za-z0-9]{6,40}$/.test(paymentId)) {
+    if (!isValidRazorpayPaymentId(paymentId)) {
       res.status(400).json({ error: 'Invalid Razorpay Payment ID.' });
       return;
     }
@@ -569,10 +647,13 @@ async function startServer() {
     try {
       const payRes = await fetch(`https://api.razorpay.com/v1/payments/${paymentId}`, {
         headers: { Authorization: buildRazorpayAuthHeader(keyId, keySecret) },
+        signal: AbortSignal.timeout(15_000),
       });
       const payData = (await payRes.json()) as {
         id?: string;
+        order_id?: string;
         status?: string;
+        captured?: boolean;
         amount?: number;
         currency?: string;
         method?: string;
@@ -586,10 +667,13 @@ async function startServer() {
       }
       res.json({
         id: payData.id,
+        orderId: payData.order_id || '',
         status: payData.status,
+        captured: Boolean(payData.captured || payData.status === 'captured'),
         amountInInr: Math.round((Number(payData.amount) || 0) / 100),
         currency: payData.currency || 'INR',
         method: payData.method || '',
+        mode: detectRazorpayKeyMode(keyId),
       });
     } catch {
       res.status(502).json({ error: 'Unable to reach Razorpay API.' });
@@ -608,13 +692,22 @@ async function startServer() {
     if (contentType === 'application/pdf') {
       res.setHeader('Content-Disposition', 'attachment');
     }
+    if (contentType === 'image/svg+xml') {
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+      );
+    }
+    if (contentType.startsWith('font/')) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    }
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300, must-revalidate');
     res.sendFile(safePath);
   });
 
-  // Rate-limited customer payment screenshot / attachment upload endpoint (image or PDF up to 8MB)
+  // Rate-limited customer photo, MP4 video, payment screenshot, or PDF attachment upload endpoint
   app.post(
     '/api/orders/media/upload',
     express.raw({
@@ -626,10 +719,11 @@ async function startServer() {
         'image/pjpeg',
         'image/webp',
         'image/gif',
+        'video/mp4',
         'application/pdf',
         'application/octet-stream',
       ],
-      limit: MAX_MEDIA_BYTES + 1024 * 1024,
+      limit: MAX_VIDEO_BYTES + 2 * 1024 * 1024,
     }),
     async (req: Request, res: Response) => {
       const ip = getClientIp(req);
@@ -642,7 +736,7 @@ async function startServer() {
 
       const rawBody = req.body;
       if (!Buffer.isBuffer(rawBody) || rawBody.length === 0) {
-        res.status(400).json({ error: 'Please select a valid screenshot image or PDF.' });
+        res.status(400).json({ error: 'Please select a valid photo, MP4 video, or PDF.' });
         return;
       }
 
@@ -692,21 +786,7 @@ async function startServer() {
   // Admin-only authenticated binary media upload endpoint (images + MP4 videos)
   app.post(
     '/api/admin/media/upload',
-    express.raw({
-      type: [
-        'image/png',
-        'image/x-png',
-        'image/jpeg',
-        'image/jpg',
-        'image/pjpeg',
-        'image/webp',
-        'image/gif',
-        'video/mp4',
-        'application/octet-stream',
-      ],
-      limit: MAX_VIDEO_BYTES + 2 * 1024 * 1024,
-    }),
-    async (req: Request, res: Response) => {
+    async (req: Request, res: Response, next) => {
       const ip = getClientIp(req);
       const limit = rateLimiter.check(`admin-upload:${ip}`, 40, 60_000);
       if (!limit.allowed) {
@@ -724,13 +804,38 @@ async function startServer() {
 
       try {
         await verifyFirebaseAdminIdToken(token, FIREBASE_PROJECT_ID, BOOTSTRAPPED_ADMIN_EMAIL);
+        next();
       } catch (err) {
         res.status(403).json({
           error: err instanceof Error ? err.message : 'Admin verification failed.',
         });
-        return;
       }
-
+    },
+    express.raw({
+      type: [
+        'image/png',
+        'image/x-png',
+        'image/jpeg',
+        'image/jpg',
+        'image/pjpeg',
+        'image/webp',
+        'image/gif',
+        'image/svg+xml',
+        'video/mp4',
+        'font/ttf',
+        'font/otf',
+        'font/woff',
+        'font/woff2',
+        'application/font-woff',
+        'application/font-woff2',
+        'application/x-font-ttf',
+        'application/x-font-otf',
+        'application/vnd.ms-opentype',
+        'application/octet-stream',
+      ],
+      limit: MAX_VIDEO_BYTES + 2 * 1024 * 1024,
+    }),
+    async (req: Request, res: Response) => {
       const rawBody = req.body;
       if (!Buffer.isBuffer(rawBody) || rawBody.length === 0) {
         res.status(400).json({ error: 'Please select a valid image file to upload.' });
@@ -791,6 +896,78 @@ async function startServer() {
     }
   });
 
+  // Admin-only AI Design Generator: analyzes uploaded reference screenshot via Gemini Vision
+  app.post(
+    '/api/admin/ai-design/analyze',
+    async (req: Request, res: Response, next) => {
+      const ip = getClientIp(req);
+      const limit = rateLimiter.check(`ai-design:${ip}`, 12, 60_000);
+      if (!limit.allowed) {
+        res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+        res.status(429).json({
+          error: `Too many design analysis requests. Please wait ${limit.retryAfterSeconds} seconds and try again.`,
+        });
+        return;
+      }
+
+      const authHeader = req.headers.authorization || '';
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!token) {
+        res.status(401).json({ error: 'Admin authentication required to run AI Design Generator.' });
+        return;
+      }
+
+      try {
+        await verifyFirebaseAdminIdToken(token, FIREBASE_PROJECT_ID, BOOTSTRAPPED_ADMIN_EMAIL);
+        next();
+      } catch (err) {
+        res.status(403).json({
+          error: err instanceof Error ? err.message : 'Admin verification failed.',
+        });
+      }
+    },
+    express.json({ limit: '10mb' }),
+    async (req: Request, res: Response) => {
+
+      const body = (req.body || {}) as { imageDataUrl?: unknown; fileName?: unknown };
+      const parsedImage = parseReferenceImageDataUrl(body.imageDataUrl);
+      if (!parsedImage) {
+        res.status(400).json({
+          error: 'Please upload a valid PNG, JPG, or WebP screenshot (under 3 MB).',
+        });
+        return;
+      }
+
+      const sourceImageLabel =
+        typeof body.fileName === 'string'
+          ? body.fileName.replace(/[\u0000-\u001F\u007F<>]/g, '').trim().slice(0, 100)
+          : '';
+
+      try {
+        const draftTheme = await analyzeReferenceDesignImage({
+          mimeType: parsedImage.mimeType,
+          base64Data: parsedImage.base64Data,
+          sourceImageLabel,
+        });
+        res.json({
+          theme: draftTheme,
+          analyzedAt: draftTheme.updatedAtIso,
+        });
+      } catch (err) {
+        const rawMessage = err instanceof Error ? err.message : 'AI design analysis failed.';
+        const isMissingKey = /GEMINI_API_KEY|API_KEY_INVALID|PERMISSION_DENIED/i.test(rawMessage);
+        const isRateLimit = /RESOURCE_EXHAUSTED|429/i.test(rawMessage);
+        res.status(isRateLimit ? 429 : isMissingKey ? 503 : 502).json({
+          error: isMissingKey
+            ? 'AI Design Analyzer is unavailable. Please verify GEMINI_API_KEY in Settings > Secrets.'
+            : isRateLimit
+              ? 'AI quota limit reached. Please retry shortly or check your API billing tier.'
+              : rawMessage,
+        });
+      }
+    }
+  );
+
   // Same-origin image proxy for Canvas rendering/export (Firebase Storage & configured R2 CDN only)
   app.get('/api/media/proxy', async (req: Request, res: Response) => {
     const rawUrl = String(req.query.url || '').trim();
@@ -828,6 +1005,36 @@ async function startServer() {
     }
   });
 
+  app.use(
+    ['/api', '/media'],
+    (
+      err: { type?: string; status?: number; statusCode?: number; message?: string },
+      _req: Request,
+      res: Response,
+      next: express.NextFunction
+    ) => {
+      if (!err) {
+        next();
+        return;
+      }
+      if (err.type === 'entity.too.large' || err.status === 413 || err.statusCode === 413) {
+        res.status(413).json({
+          error: 'Uploaded file or request payload is too large. Please choose a smaller image or video.',
+        });
+        return;
+      }
+      if (err.type === 'entity.parse.failed' || err.status === 400 || err.statusCode === 400) {
+        res.status(400).json({
+          error: 'Invalid JSON request payload.',
+        });
+        return;
+      }
+      res.status(500).json({
+        error: 'Unexpected server request error.',
+      });
+    }
+  );
+
   app.use(['/api', '/media'], (_req: Request, res: Response) => {
     res.status(404).json({ error: 'Endpoint or media asset not found.' });
   });
@@ -854,7 +1061,11 @@ async function startServer() {
         etag: true,
         lastModified: true,
         setHeaders: (res, filePath) => {
-          if (filePath.endsWith('.html')) {
+          if (
+            filePath.endsWith('.html') ||
+            filePath.endsWith(`${path.sep}sw.js`) ||
+            filePath.endsWith(`${path.sep}manifest.webmanifest`)
+          ) {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
             res.setHeader('Pragma', 'no-cache');
             res.setHeader('Expires', '0');

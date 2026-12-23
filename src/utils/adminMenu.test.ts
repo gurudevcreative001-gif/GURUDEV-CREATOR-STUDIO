@@ -22,6 +22,12 @@ test('ADMIN_MENU_ITEMS exposes all navigation sections including Analytics, Repo
   assert.equal(ids.includes('menu-management'), true);
   assert.equal(ids.includes('offer-management'), true);
   assert.equal(ids.includes('home-banner'), true);
+  assert.equal(ids.includes('splash-screen'), true);
+  assert.equal(ids.includes('icon-background'), true);
+  assert.equal(ids.includes('discount-management'), true);
+  assert.equal(ids.includes('ai-design-generator'), true);
+  assert.equal(ids.includes('font-management'), true);
+  assert.equal(ids.includes('design-gallery'), false);
 
   assert.deepEqual(
     ADMIN_MENU_ITEMS.map((item) => item.label),
@@ -35,10 +41,15 @@ test('ADMIN_MENU_ITEMS exposes all navigation sections including Analytics, Repo
       'MENU MANAGEMENT',
       'OFFER MANAGEMENT',
       'HOME BANNER IMAGE MANAGER',
+      'SPLASH SCREEN SETTINGS',
+      'Icon & Background',
+      'AI Design Generator',
+      'Font Management',
       'Website Photos',
       'Categories Management',
       'Manage Prices',
       'Discounts & Offers',
+      'DISCOUNT MANAGEMENT',
       'Logo & Image Editor',
       'Customers',
       'Bookings',
@@ -49,6 +60,6 @@ test('ADMIN_MENU_ITEMS exposes all navigation sections including Analytics, Repo
     ]
   );
 
-  assert.equal(ADMIN_MENU_ITEMS.length, 20);
+  assert.equal(ADMIN_MENU_ITEMS.length, 25);
 });
 

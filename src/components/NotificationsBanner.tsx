@@ -1,7 +1,10 @@
 import React from 'react';
 import { Bell, Calendar, ChevronRight, Sparkles } from 'lucide-react';
 import type { NotificationItem } from '../types/design';
-import { isNotificationRecentlyPublished, isNotificationUnread } from '../utils/customerNotificationStorage';
+import {
+  formatNotificationDateTime,
+  isNotificationUnread,
+} from '../utils/customerNotificationStorage';
 
 interface NotificationsBannerProps {
   notifications: NotificationItem[];
@@ -24,8 +27,7 @@ export const NotificationsBanner: React.FC<NotificationsBannerProps> = ({
 
   const latest = activeList[0];
   const isUnread = isNotificationUnread(latest, readIds);
-  const isRecent = isNotificationRecentlyPublished(latest);
-  const showNewBadge = isUnread || isRecent;
+  const dateTimeLabel = formatNotificationDateTime(latest);
 
   const handleClick = () => {
     if (onMarkAsRead && latest.id) {
@@ -57,7 +59,7 @@ export const NotificationsBanner: React.FC<NotificationsBannerProps> = ({
 
             <div className="min-w-0 space-y-0.5">
               <div className="flex items-center gap-1.5 flex-wrap">
-                {showNewBadge && (
+                {isUnread && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase bg-[#41D181] text-[#000000] shadow-xs tracking-wide">
                     <Sparkles className="w-3 h-3 text-[#000000]" aria-hidden="true" />
                     NEW
@@ -66,10 +68,10 @@ export const NotificationsBanner: React.FC<NotificationsBannerProps> = ({
                 <h3 className="font-display font-bold text-[11.5px] sm:text-sm text-[#000000] group-hover:text-[#4975B9] transition-colors leading-snug">
                   {latest.title}
                 </h3>
-                {latest.date && (
+                {dateTimeLabel && (
                   <span className="hidden sm:inline-flex items-center text-[10px] font-medium text-[#000000] bg-[#ACC0ED]/35 px-1.5 py-0.5 rounded-md border border-[#ACC0ED]">
                     <Calendar className="w-3 h-3 mr-1 text-[#4975B9]" aria-hidden="true" />
-                    {latest.date}
+                    {dateTimeLabel}
                   </span>
                 )}
               </div>

@@ -17,9 +17,10 @@ import {
   resolveServiceCategoryId,
 } from '../utils/categoryUtils';
 import { formatPriceINR } from '../utils/orderUtils';
-import { calculateServicePricing } from '../utils/pricing';
+import { calculateSelectiveServicePricing } from '../utils/pricing';
 import { getServiceGalleryPhotos, stepGalleryIndex } from '../utils/serviceDetailsUtils';
 import { CategoryLogo } from './CategoryLogo';
+import { ImageReveal } from './motion/ImageReveal';
 import { SafeImage } from './SafeImage';
 import { ServiceIcon } from './ServiceIcon';
 
@@ -68,7 +69,7 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
 
   if (!service) return null;
 
-  const pricing = calculateServicePricing(service, settings);
+  const pricing = calculateSelectiveServicePricing(service, settings);
   const hasPrice = pricing.originalPrice > 0 || pricing.finalOfferPrice > 0;
   const categories = normalizeCategoryConfigList(settings?.categories);
   const resolvedCatId = resolveServiceCategoryId(service, categories);
@@ -174,13 +175,22 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
                 onTouchEnd={handleTouchEnd}
                 className="relative rounded-[24px] overflow-hidden bg-[#121B30] border border-[#4975B9]/30 aspect-[16/10] flex items-center justify-center shadow-inner select-none touch-pan-y"
               >
-                <SafeImage
-                  src={activePhotoUrl}
-                  alt={`${service.name} photo ${activePhotoIdx + 1}`}
-                  fallbackLabel={service.name}
-                  eager
+                <ImageReveal
+                  key={activePhotoUrl}
+                  variant="fade"
+                  immediate
+                  durationMs={420}
+                  sheen={false}
                   className="w-full h-full"
-                />
+                >
+                  <SafeImage
+                    src={activePhotoUrl}
+                    alt={`${service.name} photo ${activePhotoIdx + 1}`}
+                    fallbackLabel={service.name}
+                    eager
+                    className="w-full h-full"
+                  />
+                </ImageReveal>
 
                 {allPhotos.length > 1 && (
                   <>
@@ -289,28 +299,30 @@ export const ServiceDetailModal: React.FC<ServiceDetailModalProps> = ({
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
                   {pricing.discountAmount > 0 ? 'Final Offer Price' : 'Service Price'}
                 </span>
-                {pricing.discountAmount > 0 && pricing.discountPercentage > 0 && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#41D181] text-xs font-extrabold text-[#000000] shadow-xs">
-                    <Sparkles className="w-4 h-4 gd-svg-blink-glow" aria-hidden="true" />
-                    {pricing.discountPercentage}% OFF
+                {pricing.isOfferActive && pricing.discountAmount > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#E03131] text-xs font-extrabold text-white shadow-[0_2px_8px_rgba(224,49,49,0.28)]">
+                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                    {pricing.discountPercentage > 0
+                      ? `-${pricing.discountPercentage}%`
+                      : `-₹${pricing.discountAmount}`}
                   </span>
                 )}
               </div>
 
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div className="flex items-baseline gap-2.5">
-                  <span className="font-mono-tabular text-2xl sm:text-3xl font-extrabold text-[#000000]">
+                  <span className="font-mono-tabular text-2xl sm:text-3xl font-extrabold text-[#5B4CE6]">
                     {formatPriceINR(pricing.finalOfferPrice)}
                   </span>
                   {pricing.discountAmount > 0 && (
-                    <span className="font-mono-tabular text-sm sm:text-base text-slate-500 line-through">
+                    <span className="font-mono-tabular text-sm sm:text-base text-[#64748B] line-through">
                       {formatPriceINR(pricing.originalPrice)}
                     </span>
                   )}
                 </div>
 
                 {pricing.discountAmount > 0 && (
-                  <span className="text-xs sm:text-sm font-bold text-[#121B30] bg-[#41D181]/25 px-2.5 py-0.5 rounded-lg">
+                  <span className="text-xs sm:text-sm font-bold text-[#E03131] bg-[#FEE2E2] px-2.5 py-0.5 rounded-full">
                     Save {formatPriceINR(pricing.discountAmount)}
                   </span>
                 )}

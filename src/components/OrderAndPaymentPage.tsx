@@ -4,10 +4,10 @@ import {
   ArrowRight,
   Banknote,
   Check,
+  CheckCircle2,
   Copy,
   CreditCard,
   Edit3,
-  Image as ImageIcon,
   QrCode,
   ReceiptText,
   RefreshCw,
@@ -17,12 +17,14 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  XCircle,
 } from 'lucide-react';
 import { useLoading } from '../context/LoadingContext';
 import { DESIGN_SIZE_PRESETS } from '../data/seedCatalog';
 import { submitCustomerOrder } from '../services/firebaseService';
 import { uploadCustomerOrderMedia } from '../utils/mediaUpload';
 import { BouncingDots } from './Loaders';
+import { SafeImage } from './SafeImage';
 import { ServiceIcon } from './ServiceIcon';
 import {
   DESIGN_LANGUAGES,
@@ -50,7 +52,8 @@ import {
   validateOrderInput,
   type OrderValidationErrors,
 } from '../utils/orderUtils';
-import { calculateServicePricing } from '../utils/pricing';
+import { calculateSelectiveServicePricing } from '../utils/pricing';
+import { formatPriceExactINR } from '../utils/servicePackages';
 import {
   applyPromoOfferToPayable,
   findActiveOfferByPromoCode,
@@ -165,11 +168,12 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
   const [customSize, setCustomSize] = useState('');
   const [language, setLanguage] = useState<DesignLanguage>('Gujarati');
   const [designText, setDesignText] = useState('');
-  const [requirements, setRequirements] = useState('');
+  const requirements = 'Details will be shared on WhatsApp';
   const [specialInstructions, setSpecialInstructions] = useState('');
 
-  // File Uploads (Step 2 Payment Screenshot only; design photos/videos are sent via WhatsApp after order)
+  // File Uploads (Step 2 Payment Screenshot)
   const [razorpayServerReady, setRazorpayServerReady] = useState<boolean | null>(null);
+  const [razorpayGatewayMode, setRazorpayGatewayMode] = useState<'live' | 'test' | 'unknown' | 'unconfigured'>('unconfigured');
   const razorpayEnabled = settings.razorpayEnabled !== false && razorpayServerReady !== false;
   const codEnabled = settings.codEnabled !== false;
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodOption>(
@@ -183,6 +187,13 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
   const [promoCodeInput, setPromoCodeInput] = useState(() => sanitizePromoCode(initialPromoCode));
   const [appliedPromoCode, setAppliedPromoCode] = useState(() => sanitizePromoCode(initialPromoCode));
   const [promoFeedback, setPromoFeedback] = useState<string | null>(null);
+  const [paymentFeedback, setPaymentFeedback] = useState<{
+    status: 'success' | 'failed';
+    title: string;
+    message: string;
+    paymentId?: string;
+    orderId?: string;
+  } | null>(null);
 
 
   // Validation & Submit
@@ -192,6 +203,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const pendingOrderIdRef = useRef<string | null>(null);
+  const submittedOrderIdsRef = useRef<Set<string>>(new Set());
   const sessionFolderRef = useRef<string>(
     `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
   );
@@ -250,11 +262,17 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
     let active = true;
     fetch('/api/payments/razorpay/config')
       .then((res) => res.json())
-      .then((data: { configured?: boolean }) => {
-        if (active) setRazorpayServerReady(Boolean(data.configured));
+      .then((data: { configured?: boolean; mode?: 'live' | 'test' | 'unknown' | 'unconfigured' }) => {
+        if (active) {
+          setRazorpayServerReady(Boolean(data.configured));
+          setRazorpayGatewayMode(data.mode || (data.configured ? 'live' : 'unconfigured'));
+        }
       })
       .catch(() => {
-        if (active) setRazorpayServerReady(false);
+        if (active) {
+          setRazorpayServerReady(false);
+          setRazorpayGatewayMode('unconfigured');
+        }
       });
     return () => {
       active = false;
@@ -296,7 +314,10 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
     }
   }, [initialPromoCode]);
 
-  const pricing = calculateServicePricing(activeService, settings);
+  const pricing = useMemo(
+    () => calculateSelectiveServicePricing(activeService, settings),
+    [activeService, settings]
+  );
   const hasPrice = pricing.originalPrice > 0 || pricing.finalOfferPrice > 0;
   const isQuoteRequest = !hasPrice;
   const appliedPromoOffer = useMemo(
@@ -315,6 +336,10 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
   );
   const finalPayableAmount = hasPrice ? promoMath.finalAmount : 0;
   const totalDiscountAmount = hasPrice ? pricing.discountAmount + promoMath.promoDiscount : 0;
+  const formatDisplayPrice = (amount: number): string =>
+    Math.abs(amount - Math.round(amount)) >= 0.005
+      ? formatPriceExactINR(amount)
+      : formatPriceINR(amount);
 
   const handleApplyPromoCode = (rawInput = promoCodeInput) => {
     const clean = sanitizePromoCode(rawInput);
@@ -463,7 +488,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
   }) => {
     const latestService =
       enabledServices.find((s) => s.id === (activeService?.id || serviceId)) || activeService;
-    const finalPricing = calculateServicePricing(latestService, settings);
+    const finalPricing = calculateSelectiveServicePricing(latestService, settings);
     const activePromo = appliedPromoCode
       ? findActiveOfferByPromoCode(activePromoOffers, appliedPromoCode)
       : null;
@@ -486,7 +511,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
       .filter(Boolean)
       .join(' | ')
       .slice(0, 1490);
-    const serviceName = latestService?.name || '';
+    const serviceName = String(latestService?.name || '').trim();
     const resolvedCategoryId = latestService
       ? resolveServiceCategoryId(latestService, liveCategories)
       : selectedCategoryId;
@@ -497,35 +522,47 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
       'Design Service';
     const stableOrderId = pendingOrderIdRef.current || generateOrderId();
     pendingOrderIdRef.current = stableOrderId;
+    if (submittedOrderIdsRef.current.has(stableOrderId)) {
+      return;
+    }
+    submittedOrderIdsRef.current.add(stableOrderId);
+
     const normalizedMobile = formatIndianWhatsAppNumber(mobile);
-
     const resolvedEditedLogoUrl = '';
+    const orderQuantity = 1;
 
-    const saved = await submitCustomerOrder({
-      orderId: stableOrderId,
-      customerName,
-      mobile: normalizedMobile,
-      serviceId: latestService?.id || serviceId,
-      serviceName,
-      categoryId: resolvedCategoryId,
-      serviceCategory: resolvedCategoryName,
-      servicePrice: finalPricing.originalPrice,
-      discountAmount: finalTotalDiscount,
-      finalAmount: finalComputedPayable,
-      designSize: effectiveDesignSize,
-      language,
-      designText,
-      requirements,
-      specialInstructions: effectiveInstructions,
-      referencePhotos: resolvedEditedLogoUrl ? [resolvedEditedLogoUrl] : [],
-      logoUrl: resolvedEditedLogoUrl,
-      paymentMethod: opts.method,
-      paymentReference: opts.paymentRef,
-      paymentScreenshotUrl: opts.paymentShotUrl,
-      razorpayOrderId: opts.razorpayOrderId,
-      razorpayPaymentId: opts.razorpayPaymentId,
-      razorpaySignature: opts.razorpaySignature,
-    });
+    let saved: Awaited<ReturnType<typeof submitCustomerOrder>>;
+    try {
+      saved = await submitCustomerOrder({
+        orderId: stableOrderId,
+        customerName,
+        mobile: normalizedMobile,
+        serviceId: latestService?.id || serviceId,
+        serviceName,
+        categoryId: resolvedCategoryId,
+        serviceCategory: resolvedCategoryName,
+        servicePrice: finalPricing.originalPrice,
+        discountAmount: finalTotalDiscount,
+        finalAmount: finalComputedPayable,
+        quantity: orderQuantity,
+        designSize: effectiveDesignSize,
+        language,
+        designText,
+        requirements,
+        specialInstructions: effectiveInstructions,
+        referencePhotos: [],
+        logoUrl: resolvedEditedLogoUrl,
+        paymentMethod: opts.method,
+        paymentReference: opts.paymentRef,
+        paymentScreenshotUrl: opts.paymentShotUrl,
+        razorpayOrderId: opts.razorpayOrderId,
+        razorpayPaymentId: opts.razorpayPaymentId,
+        razorpaySignature: opts.razorpaySignature,
+      });
+    } catch (err) {
+      submittedOrderIdsRef.current.delete(stableOrderId);
+      throw err;
+    }
 
     const whatsappMessage = formatWhatsAppMessage({
       brandName: settings.brandName || 'Gurudev Studio',
@@ -563,11 +600,14 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
       serviceName,
       categoryId: resolvedCategoryId,
       serviceCategory: resolvedCategoryName,
+      quantity: orderQuantity,
       servicePrice: finalPricing.originalPrice,
       discountAmount: finalTotalDiscount,
       finalAmount: finalComputedPayable,
       paymentMethod: opts.method,
       paymentReference: opts.paymentRef,
+      ...(opts.razorpayOrderId ? { razorpayOrderId: opts.razorpayOrderId } : {}),
+      ...(opts.razorpayPaymentId ? { razorpayPaymentId: opts.razorpayPaymentId } : {}),
       paymentStatus: saved.paymentStatus,
       orderStatus: saved.orderStatus,
       orderDateLabel: new Date().toLocaleString('en-IN', {
@@ -587,6 +627,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
   const handleRazorpayPayNow = async () => {
     if (isSubmitting) return;
     setSubmitError(null);
+    setPaymentFeedback(null);
 
     const validation = validateOrderInput({
       customerName,
@@ -608,13 +649,32 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
     }
 
     if (finalPayableAmount < 1) {
-      setSubmitError('Payable amount must be at least ₹1 for Razorpay checkout.');
+      const msg = 'Payable amount must be at least ₹1 for Razorpay checkout.';
+      setSubmitError(msg);
+      setPaymentFeedback({
+        status: 'failed',
+        title: 'Payment Failed',
+        message: msg,
+      });
       return;
     }
 
     setIsSubmitting(true);
     const loadId = startLoading('Opening Razorpay checkout...');
     let handedOffToModal = false;
+    let paymentOutcomeSettled = false;
+
+    const failPayment = (reason: string) => {
+      paymentOutcomeSettled = true;
+      setSubmitError(null);
+      setPaymentFeedback({
+        status: 'failed',
+        title: 'Payment Failed',
+        message: reason,
+      });
+      setIsSubmitting(false);
+    };
+
     try {
       const stableOrderId = pendingOrderIdRef.current || generateOrderId();
       pendingOrderIdRef.current = stableOrderId;
@@ -628,11 +688,13 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
           serviceId: activeService?.id || serviceId,
           serviceName: activeService?.name || 'Design Service',
           customerName: customerName.trim(),
+          promoCode: appliedPromoOffer?.promoCode || '',
         }),
       });
 
       const createData = (await createRes.json()) as {
         razorpayOrderId?: string;
+        amountInInr?: number;
         amountPaise?: number;
         currency?: string;
         keyId?: string;
@@ -640,20 +702,18 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
       };
 
       if (!createRes.ok || !createData.razorpayOrderId || !createData.keyId) {
-        setSubmitError(
+        failPayment(
           createData.error ||
-            'Razorpay checkout is unavailable right now. Please use Scan & Pay QR or UPI Payment.'
+            'Razorpay checkout could not be started right now. Please retry or use Scan & Pay QR.'
         );
-        setIsSubmitting(false);
         return;
       }
 
       const loaded = await loadRazorpayCheckoutScript();
       if (!loaded || !window.Razorpay) {
-        setSubmitError(
+        failPayment(
           'Unable to load Razorpay Checkout script. Check your internet connection or pay via Scan & Pay QR.'
         );
-        setIsSubmitting(false);
         return;
       }
 
@@ -673,7 +733,11 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
         },
         modal: {
           ondismiss: () => {
-            setIsSubmitting(false);
+            if (!paymentOutcomeSettled) {
+              failPayment(
+                'Payment was not completed before closing Razorpay Checkout. Your order has not been charged or confirmed.'
+              );
+            }
           },
         },
         handler: async (response: RazorpayCheckoutResponse) => {
@@ -686,23 +750,39 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                 razorpayOrderId: response.razorpay_order_id,
                 razorpayPaymentId: response.razorpay_payment_id,
                 razorpaySignature: response.razorpay_signature,
-                expectedAmountInr: finalPayableAmount,
+                expectedAmountInInr: createData.amountInInr || finalPayableAmount,
                 serviceId: activeService?.id || serviceId,
+                promoCode: appliedPromoOffer?.promoCode || '',
               }),
             });
 
             const verifyJson = (await verifyRes.json()) as {
               verified?: boolean;
+              paymentStatus?: string;
+              razorpayOrderId?: string;
+              razorpayPaymentId?: string;
               error?: string;
             };
 
             if (!verifyRes.ok || !verifyJson.verified) {
-              setSubmitError(
-                verifyJson.error || 'Payment verification failed. Contact studio support if debited.'
+              failPayment(
+                verifyJson.error ||
+                  'Payment verification failed on the server. Your order was not marked paid.'
               );
-              setIsSubmitting(false);
               return;
             }
+
+            paymentOutcomeSettled = true;
+            setSubmitError(null);
+            setPaymentFeedback({
+              status: 'success',
+              title: 'Payment Successful',
+              message: `Payment of ${formatDisplayPrice(
+                createData.amountInInr || finalPayableAmount
+              )} verified securely with Razorpay.`,
+              paymentId: verifyJson.razorpayPaymentId || response.razorpay_payment_id,
+              orderId: verifyJson.razorpayOrderId || response.razorpay_order_id,
+            });
 
             await finalizeAndSaveOrder({
               method: 'Razorpay',
@@ -713,10 +793,10 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
               razorpaySignature: response.razorpay_signature,
             });
           } catch (err) {
-            setSubmitError(
+            failPayment(
               err instanceof Error
                 ? err.message
-                : 'Payment was verified, but saving order failed. Please contact WhatsApp support.'
+                : 'Payment verification succeeded, but saving the order encountered an issue. Please contact support with your Payment ID.'
             );
           } finally {
             stopLoading(verifyLoadId);
@@ -726,18 +806,19 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
       });
 
       rzp.on('payment.failed', (failure) => {
-        setSubmitError(
-          failure.error?.description || 'Razorpay payment did not complete. You can retry or use UPI QR.'
+        failPayment(
+          failure.error?.description ||
+            'Razorpay payment did not complete. Please click Pay Now to retry or choose another payment method.'
         );
-        setIsSubmitting(false);
       });
 
       handedOffToModal = true;
       stopLoading(loadId);
       rzp.open();
     } catch {
-      setSubmitError('Unable to launch Razorpay payment gateway. Try Scan & Pay QR or UPI Payment.');
-      setIsSubmitting(false);
+      failPayment(
+        'Unable to launch Razorpay payment gateway right now. Please retry or use Scan & Pay QR.'
+      );
     } finally {
       if (!handedOffToModal) {
         stopLoading(loadId);
@@ -918,6 +999,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
         <div className="space-y-1">
           <button
             type="button"
+            data-testid="order-step-back-btn"
             onClick={step === 'payment' ? onBackToOrderForm : onBackToServices}
             className="text-xs font-bold text-[#4975B9] hover:text-[#121B30] inline-flex items-center gap-1.5 cursor-pointer mb-1"
           >
@@ -960,17 +1042,19 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
               <div className="flex items-baseline sm:justify-end gap-2">
                 {hasPrice ? (
                   <>
-                    <span className="font-mono-tabular text-lg font-extrabold text-[#000000]">
-                      {formatPriceINR(pricing.finalOfferPrice)}
+                    <span className="font-mono-tabular text-lg font-extrabold text-[#5B4CE6]">
+                      {formatDisplayPrice(finalPayableAmount)}
                     </span>
-                    {pricing.discountAmount > 0 && (
+                    {totalDiscountAmount > 0 && (
                       <>
-                        <span className="text-xs text-[#000000]/45 line-through font-mono-tabular">
-                          {formatPriceINR(pricing.originalPrice)}
+                        <span className="text-xs text-[#64748B] line-through font-mono-tabular">
+                          {formatDisplayPrice(pricing.originalPrice)}
                         </span>
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#41D181] text-[#000000]">
-                          {pricing.discountPercentage}% OFF
-                        </span>
+                        {pricing.discountPercentage > 0 && (
+                          <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#E03131] text-white whitespace-nowrap shadow-[0_2px_6px_rgba(224,49,49,0.25)]">
+                            -{pricing.discountPercentage}%
+                          </span>
+                        )}
                       </>
                     )}
                   </>
@@ -1092,7 +1176,9 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
               <select
                 id="order-service"
                 value={activeService?.id || ''}
-                onChange={(e) => setServiceId(e.target.value)}
+                onChange={(e) => {
+                  setServiceId(e.target.value);
+                }}
                 disabled={servicesInSelectedCategory.length === 0}
                 className="w-full min-w-0 h-12 px-4 rounded-2xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] focus:outline-none focus:border-[#4975B9] focus:ring-2 focus:ring-[#4975B9]/20 transition-all disabled:opacity-60"
               >
@@ -1102,7 +1188,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                   </option>
                 ) : (
                   servicesInSelectedCategory.map((svc) => {
-                    const svcPricing = calculateServicePricing(svc, settings);
+                    const svcPricing = calculateSelectiveServicePricing(svc, settings);
                     const svcHasPrice =
                       svcPricing.originalPrice > 0 || svcPricing.finalOfferPrice > 0;
                     const optionLabel = !svcHasPrice
@@ -1131,7 +1217,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                 id="order-service-price"
                 type="text"
                 readOnly
-                value={hasPrice ? formatPriceINR(finalPayableAmount) : 'Quote on Request'}
+                value={hasPrice ? formatDisplayPrice(finalPayableAmount) : 'Quote on Request'}
                 className="w-full min-w-0 h-12 px-4 rounded-2xl bg-[#ACC0ED]/35 border border-[#4975B9]/50 text-base font-mono-tabular font-extrabold text-[#000000]"
               />
             </div>
@@ -1160,16 +1246,19 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                       totalDiscountAmount > 0 ? 'line-through text-[#000000]/45' : 'text-[#000000]'
                     }`}
                   >
-                    {formatPriceINR(pricing.originalPrice)}
+                    {formatDisplayPrice(pricing.originalPrice)}
                   </span>
                 </div>
                 {pricing.discountAmount > 0 && (
                   <div className="flex items-center justify-between gap-2 text-[#000000] font-semibold">
-                    <span>
-                      Service Discount ({pricing.discountPercentage}% OFF)
+                    <span className="inline-flex items-center gap-1.5 flex-wrap">
+                      <span>Service Discount</span>
+                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#E03131] text-white">
+                        -{pricing.discountPercentage}%
+                      </span>
                     </span>
-                    <span className="font-mono-tabular font-bold px-2 py-0.5 rounded-lg bg-[#41D181]/25 border border-[#41D181]">
-                      -{formatPriceINR(pricing.discountAmount)}
+                    <span className="font-mono-tabular font-bold px-2 py-0.5 rounded-full bg-[#FEE2E2] text-[#E03131]">
+                      -{formatDisplayPrice(pricing.discountAmount)}
                     </span>
                   </div>
                 )}
@@ -1177,7 +1266,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                   <div className="flex items-center justify-between gap-2 text-[#121B30] font-semibold">
                     <span>Promo Code ({appliedPromoOffer.promoCode})</span>
                     <span className="font-mono-tabular font-bold px-2 py-0.5 rounded-lg bg-[#2563EB]/15 border border-[#2563EB]/40 text-[#1D4ED8]">
-                      -{formatPriceINR(promoMath.promoDiscount)}
+                      -{formatDisplayPrice(promoMath.promoDiscount)}
                     </span>
                   </div>
                 )}
@@ -1238,9 +1327,9 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                   <span className="font-bold text-[#000000]">Final Payable Price</span>
                   <span
                     data-testid="step1-final-payable"
-                    className="font-mono-tabular text-lg font-extrabold text-[#4975B9]"
+                    className="font-mono-tabular text-lg font-extrabold text-[#5B4CE6]"
                   >
-                    {formatPriceINR(finalPayableAmount)}
+                    {formatDisplayPrice(finalPayableAmount)}
                   </span>
                 </div>
               </>
@@ -1257,26 +1346,6 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
             )}
           </div>
 
-          {/* Requirements */}
-          <div className="space-y-1.5">
-            <label htmlFor="order-requirements" className="block text-xs sm:text-sm font-semibold text-[#000000]">
-              Requirements / Description <span className="text-[#4975B9]">*</span>
-            </label>
-            <textarea
-              id="order-requirements"
-              rows={4}
-              required
-              value={requirements}
-              onChange={(e) => setRequirements(e.target.value)}
-              placeholder="Write your design requirements here..."
-              className="w-full min-w-0 p-4 rounded-2xl bg-[#ACC0ED]/20 border border-[#ACC0ED] text-sm text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:ring-2 focus:ring-[#4975B9]/20 transition-all"
-            />
-            {errors.requirements && (
-              <p className="text-xs text-rose-600 font-medium">{errors.requirements}</p>
-            )}
-          </div>
-
-
           {/* Gujarati Photo / Video WhatsApp Instructions */}
           <div
             data-testid="whatsapp-photo-instructions"
@@ -1289,10 +1358,10 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
             </div>
             <div className="space-y-0.5 min-w-0">
               <p className="text-sm font-bold text-[#000000] leading-snug">
-                ઓર્ડર કર્યા પછી ફોટા કે વિડિયો WhatsApp માં મોકલવામાં આવશે.
+                ઓર્ડર કર્યા પછી ફોટા કે વિડિયો WhatsApp માં પણ મોકલી શકાશે.
               </p>
               <p className="text-xs text-[#000000]/75">
-                After placing your order, you can share your photos or videos directly on WhatsApp.
+                Share your photos and videos directly on WhatsApp after placing your order.
               </p>
             </div>
           </div>
@@ -1302,12 +1371,12 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
               {hasPrice ? (
                 <>
                   Final Payable:{' '}
-                  <strong className="font-mono-tabular text-[#000000] text-base font-extrabold">
-                    {formatPriceINR(finalPayableAmount)}
+                  <strong className="font-mono-tabular text-[#5B4CE6] text-base font-extrabold">
+                    {formatDisplayPrice(finalPayableAmount)}
                   </strong>
                   {totalDiscountAmount > 0 && (
-                    <span className="ml-2 px-2 py-0.5 rounded-full bg-[#41D181]/30 text-[#000000] font-semibold">
-                      Save {formatPriceINR(totalDiscountAmount)}
+                    <span className="ml-2 px-2 py-0.5 rounded-full bg-[#FEE2E2] text-[#E03131] text-xs font-bold">
+                      Save {formatDisplayPrice(totalDiscountAmount)}
                     </span>
                   )}
                 </>
@@ -1334,99 +1403,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
 
       {/* STEP 2: PAYMENT SCREEN */}
       {step === 'payment' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Summary Column (Editable before payment) */}
-          <div className="lg:col-span-5 bg-white border border-[#ACC0ED] rounded-3xl p-5 sm:p-6 space-y-4 shadow-[0_4px_20px_rgba(18,27,48,0.08)]">
-            <div className="flex items-center gap-2 border-b border-[#ACC0ED] pb-3 justify-between">
-              <h2 className="font-display font-bold text-lg text-[#000000]">Order Summary</h2>
-              <button
-                type="button"
-                onClick={onBackToOrderForm}
-                className="gd-glow-btn-blue px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Edit3 className="w-[18px] h-[18px] text-[#4975B9]" aria-hidden="true" />
-                Edit Details
-              </button>
-            </div>
-
-            <div className="space-y-2.5 text-xs sm:text-sm">
-              <div className="flex justify-between gap-2 min-w-0">
-                <span className="text-[#000000]/65 shrink-0">Customer</span>
-                <span className="font-bold text-[#000000] text-right min-w-0 break-words">
-                  {customerName}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2 min-w-0">
-                <span className="text-[#000000]/65 shrink-0">WhatsApp</span>
-                <span className="font-mono-tabular font-semibold text-[#000000] text-right min-w-0 break-all">
-                  {mobile}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2 min-w-0">
-                <span className="text-[#000000]/65 shrink-0">Category</span>
-                <span className="font-semibold text-[#000000] text-right min-w-0 break-words">
-                  {activeCategoryObj?.name || activeService?.category || '—'}
-                </span>
-              </div>
-              <div className="flex justify-between gap-2 min-w-0">
-                <span className="text-[#000000]/65 shrink-0">Selected Service</span>
-                <span className="font-bold text-[#000000] text-right min-w-0 break-words">
-                  {activeService?.name}
-                </span>
-              </div>
-
-            </div>
-
-            {/* Price Breakdown Card */}
-            <div className="rounded-2xl bg-[#ACC0ED]/25 border border-[#ACC0ED] p-4 space-y-2.5 text-sm">
-              {hasPrice ? (
-                <>
-                  <div className="flex items-center justify-between text-[#000000]/75">
-                    <span>Original Price</span>
-                    <span className="font-mono-tabular font-semibold text-[#000000]">
-                      {formatPriceINR(pricing.originalPrice)}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between text-[#000000] font-semibold">
-                    <span>
-                      Discount
-                      {pricing.offerLabel ? ` (${pricing.offerLabel})` : ''}
-                      {appliedPromoOffer ? ` + ${appliedPromoOffer.promoCode}` : ''}
-                    </span>
-                    <span className="font-mono-tabular text-[#4975B9]">
-                      {totalDiscountAmount > 0
-                        ? `-${formatPriceINR(totalDiscountAmount)}`
-                        : '₹0'}
-                    </span>
-                  </div>
-
-                  <div className="border-t border-[#ACC0ED] pt-2.5 flex items-center justify-between">
-                    <span className="font-bold text-[#000000]">Final Payable</span>
-                    <span
-                      data-testid="step2-final-payable"
-                      className="font-mono-tabular text-2xl font-extrabold text-[#4975B9]"
-                    >
-                      {formatPriceINR(finalPayableAmount)}
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-[#000000]">Service Pricing</span>
-                  <span
-                    data-testid="step2-final-payable"
-                    className="text-base font-extrabold text-[#4975B9]"
-                  >
-                    Custom Quote on Request
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Right Payment Methods / Quote Confirmation Column */}
-          <div className="lg:col-span-7 bg-white border border-[#ACC0ED] rounded-3xl p-5 sm:p-6 space-y-5 shadow-[0_4px_20px_rgba(18,27,48,0.08)]">
+        <div className="max-w-2xl mx-auto bg-white border border-[#ACC0ED] rounded-3xl p-5 sm:p-8 space-y-6 shadow-[0_4px_20px_rgba(18,27,48,0.08)]">
             {isQuoteRequest ? (
               <div className="space-y-5">
                 <div className="space-y-4">
@@ -1488,6 +1465,44 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
               </div>
             ) : (
               <>
+            {/* INR Order Amount Summary on Payment Screen */}
+            <div
+              data-testid="payment-inr-summary"
+              className="rounded-2xl bg-[#F4F8FF] border border-[#ACC0ED] p-4 space-y-2 text-xs sm:text-sm"
+            >
+              <div className="flex items-center justify-between gap-2 text-[#000000]/75">
+                <span>Service Price ({activeService?.name || 'Service'})</span>
+                <span
+                  className={`font-mono-tabular font-semibold ${
+                    totalDiscountAmount > 0 ? 'line-through text-slate-400' : 'text-[#000000]'
+                  }`}
+                >
+                  {formatDisplayPrice(pricing.originalPrice)}
+                </span>
+              </div>
+              {pricing.discountAmount > 0 && (
+                <div className="flex items-center justify-between gap-2 text-[#E03131] font-semibold">
+                  <span>Service Discount (-{pricing.discountPercentage}%)</span>
+                  <span className="font-mono-tabular">-{formatDisplayPrice(pricing.discountAmount)}</span>
+                </div>
+              )}
+              {appliedPromoOffer && promoMath.promoDiscount > 0 && (
+                <div className="flex items-center justify-between gap-2 text-[#1D4ED8] font-semibold">
+                  <span>Promo Code ({appliedPromoOffer.promoCode})</span>
+                  <span className="font-mono-tabular">-{formatDisplayPrice(promoMath.promoDiscount)}</span>
+                </div>
+              )}
+              <div className="pt-2 border-t border-[#ACC0ED] flex items-center justify-between gap-2">
+                <span className="font-extrabold text-[#121B30]">Total Payable Amount (INR)</span>
+                <span
+                  data-testid="step2-final-payable"
+                  className="font-mono-tabular text-lg font-extrabold text-[#5B4CE6]"
+                >
+                  {formatDisplayPrice(finalPayableAmount)}
+                </span>
+              </div>
+            </div>
+
             <div className="flex items-center gap-2.5 border-b border-[#ACC0ED] pb-3">
               <CreditCard className="w-6 h-6 text-[#4975B9] gd-svg-blink-glow" aria-hidden="true" />
               <h2 className="font-display font-bold text-lg sm:text-xl text-[#000000]">
@@ -1507,6 +1522,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                     onClick={() => {
                       setPaymentMethod(option);
                       setSubmitError(null);
+                      setPaymentFeedback(null);
                     }}
                     className={`min-h-[46px] px-3 py-2 rounded-2xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-95 ${
                       active
@@ -1533,16 +1549,23 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
             {paymentMethod === 'Razorpay' && (
               <div className="rounded-2xl bg-[#ACC0ED]/25 border border-[#ACC0ED] p-5 space-y-4">
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="font-display font-bold text-base sm:text-lg text-[#000000]">
                       Instant Razorpay Online Payment
                     </h3>
-                    <span className="text-[11px] font-bold text-[#4975B9]">
-                      UPI · Cards · NetBanking
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {razorpayGatewayMode === 'live' && (
+                        <span className="px-2 py-0.5 rounded-md bg-[#41D181]/25 border border-[#2EBB6C] text-[10px] font-extrabold text-[#0F5132] uppercase tracking-wider">
+                          Live Gateway
+                        </span>
+                      )}
+                      <span className="text-[11px] font-bold text-[#4975B9]">
+                        UPI · Cards · NetBanking
+                      </span>
+                    </div>
                   </div>
                   <p className="text-xs sm:text-sm text-[#000000]/75 leading-relaxed">
-                    Pay <strong className="text-[#000000]">{formatPriceINR(finalPayableAmount)}</strong> securely via Razorpay. Your payment is verified server-side and your order starts immediately.
+                    Pay <strong className="text-[#000000] font-mono-tabular">{formatDisplayPrice(finalPayableAmount)}</strong> (INR) securely via Razorpay. Your order is marked paid only after server-side signature verification.
                   </p>
                 </div>
 
@@ -1555,6 +1578,53 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                       <strong className="text-[#000000]">UPI Payment</strong>, or{' '}
                       <strong className="text-[#000000]">Cash on Delivery (COD)</strong> to complete your order right now.
                     </span>
+                  </div>
+                )}
+
+                {paymentFeedback && (
+                  <div
+                    role={paymentFeedback.status === 'failed' ? 'alert' : 'status'}
+                    aria-live="polite"
+                    data-testid="razorpay-payment-status-banner"
+                    className={`rounded-2xl border p-4 space-y-2 ${
+                      paymentFeedback.status === 'success'
+                        ? 'bg-[#E8F8EF] border-[#41D181] text-[#0F5132]'
+                        : 'bg-rose-50 border-rose-300 text-rose-800'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5">
+                      {paymentFeedback.status === 'success' ? (
+                        <CheckCircle2 className="w-5 h-5 text-[#16A34A] shrink-0 mt-0.5" aria-hidden="true" />
+                      ) : (
+                        <XCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+                      )}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className="font-display font-extrabold text-sm">
+                          {paymentFeedback.title}
+                        </p>
+                        <p className="text-xs leading-relaxed">
+                          {paymentFeedback.message}
+                        </p>
+                        {paymentFeedback.paymentId && (
+                          <p className="font-mono-tabular text-[11px] font-bold">
+                            Payment ID: {paymentFeedback.paymentId}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    {paymentFeedback.status === 'failed' && !isSubmitting && (
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          onClick={handleRazorpayPayNow}
+                          data-testid="razorpay-retry-btn"
+                          className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Retry Payment</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1573,7 +1643,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                   ) : (
                     <>
                       <CreditCard className="w-6 h-6 gd-svg-blink-glow" aria-hidden="true" />
-                      <span>PAY NOW — {formatPriceINR(finalPayableAmount)}</span>
+                      <span>Pay Now — {formatDisplayPrice(finalPayableAmount)}</span>
                     </>
                   )}
                 </button>
@@ -1599,7 +1669,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                   <p className="text-xs sm:text-sm text-[#000000]/75 leading-relaxed">
                     Place your order now without paying online. Pay{' '}
                     <strong className="font-mono-tabular text-[#000000]">
-                      {formatPriceINR(finalPayableAmount)}
+                      {formatDisplayPrice(finalPayableAmount)}
                     </strong>{' '}
                     upon delivery once your service is ready.
                   </p>
@@ -1635,7 +1705,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                   ) : (
                     <>
                       <Banknote className="w-6 h-6 gd-svg-blink-glow" aria-hidden="true" />
-                      <span>Place Order (Cash on Delivery) — {formatPriceINR(finalPayableAmount)}</span>
+                      <span>Place Order (Cash on Delivery) — {formatDisplayPrice(finalPayableAmount)}</span>
                     </>
                   )}
                 </button>
@@ -1654,7 +1724,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                       data-testid="manual-payment-amount"
                       className="font-mono-tabular text-lg font-extrabold text-[#4975B9]"
                     >
-                      {formatPriceINR(finalPayableAmount)}
+                      {formatDisplayPrice(finalPayableAmount)}
                     </span>
                   </div>
 
@@ -1692,10 +1762,10 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                     <div className="flex flex-col items-center text-center gap-2.5 pt-1">
                       {resolvedQr ? (
                         <div className="w-48 h-48 rounded-2xl bg-white p-1.5 border-2 border-[#4975B9] shadow-sm flex items-center justify-center overflow-hidden">
-                          <img
+                          <SafeImage
                             src={resolvedQr}
                             alt="Official Studio Payment QR Code"
-                            referrerPolicy="no-referrer"
+                            fallbackLabel="Official Studio QR Code"
                             className="w-full h-full object-contain rounded-xl"
                           />
                         </div>
@@ -1707,7 +1777,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                       <p className="text-xs text-[#000000]/75">
                         {resolvedQr ? 'Scan QR & pay ' : 'Pay '}
                         <strong className="text-[#000000] font-mono-tabular">
-                          {formatPriceINR(finalPayableAmount)}
+                          {formatDisplayPrice(finalPayableAmount)}
                         </strong>{' '}
                         using GPay, PhonePe, Paytm, or any UPI app.
                       </p>
@@ -1718,7 +1788,7 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
                   {paymentMethod === 'UPI Payment' && (
                     <p className="text-xs text-[#000000]/75 leading-relaxed">
                       Send{' '}
-                      <strong className="text-[#000000]">{formatPriceINR(finalPayableAmount)}</strong>{' '}
+                      <strong className="text-[#000000]">{formatDisplayPrice(finalPayableAmount)}</strong>{' '}
                       to{' '}
                       <strong className="font-mono-tabular text-[#000000]">
                         {settings.upiId || 'gurudevdesigns@upi'}
@@ -1893,7 +1963,6 @@ export const OrderAndPaymentPage: React.FC<OrderAndPaymentPageProps> = ({
             )}
               </>
             )}
-          </div>
         </div>
       )}
     </section>

@@ -6,6 +6,7 @@ import {
   ImagePlus,
   Images,
   Link2,
+  Lock,
   Plus,
   QrCode,
   RefreshCw,
@@ -19,6 +20,7 @@ import {
 import { useLoading } from '../../context/LoadingContext';
 import { updateSiteSettings } from '../../services/firebaseService';
 import type {
+  PhotoLockMap,
   ServiceItem,
   SiteSettings,
   WebsiteGalleryItem,
@@ -53,17 +55,34 @@ import {
   getPersistedSlotUrl,
   restoreSlotFromBackup,
 } from '../../utils/permanentMediaUtils';
+import {
+  countLockedPhotos,
+  formatPhotoLockedWarning,
+  galleryLockKey,
+  isPhotoLocked,
+  normalizeLockedPhotosMap,
+  sliderLockKey,
+  slotLockKey,
+} from '../../utils/photoLockUtils';
 import { OFFICIAL_OWNER_EMAIL, OFFICIAL_OWNER_NAME } from '../../utils/profileUtils';
 import { CategoryLogo } from '../CategoryLogo';
 import { BouncingDots } from '../Loaders';
 import { SafeImage } from '../SafeImage';
 import { AdminDeleteConfirmModal } from './AdminDeleteConfirmModal';
+import {
+  LOCKED_CARD_CLASS,
+  PhotoLockBadge,
+  PhotoLockToggleButton,
+  UNLOCKED_CARD_CLASS,
+} from './PhotoLockControls';
+import { AdminLogoCropModal } from './AdminLogoCropModal';
 import { AdminSavePreviewModal } from './AdminSavePreviewModal';
 
 interface AdminWebsitePhotosPanelProps {
   mode?: 'website-photos';
   settings: SiteSettings;
   services?: ServiceItem[];
+  onLockedPhotosUpdated?: (nextLocks: PhotoLockMap) => void;
 }
 
 interface SlotUploadStatus {
@@ -188,6 +207,7 @@ function cleanSectionPhotos(photos: WebsiteSectionPhotos | undefined): WebsiteSe
 function normalizeFormSettings(raw: SiteSettings): SiteSettings {
   return {
     ...raw,
+    lockedPhotos: normalizeLockedPhotosMap(raw.lockedPhotos),
     sliderImages: cleanSliderItems(raw.sliderImages),
     galleryImages: cleanGalleryItems(raw.galleryImages),
     sectionPhotos: cleanSectionPhotos(raw.sectionPhotos),
@@ -198,6 +218,7 @@ function normalizeFormSettings(raw: SiteSettings): SiteSettings {
 export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = ({
   settings,
   services = [],
+  onLockedPhotosUpdated,
 }) => {
   const { startLoading, stopLoading } = useLoading();
   const [formSettings, setFormSettings] = useState<SiteSettings>(() =>
@@ -263,6 +284,10 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
     latestSettingsRef.current = normalized;
     setFormSettings(normalized);
   }, [settings]);
+
+  useEffect(() => {
+    latestSettingsRef.current = formSettings;
+  }, [formSettings]);
 
   const sliderList = useMemo(
     () => cleanSliderItems(formSettings.sliderImages),
@@ -349,7 +374,7 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
     setPreviewProgress(0);
   };
 
-  const handleConfirmPreview = async () => {
+  const handleConfirmPreview = async (croppedOverrideFile?: File) => {
     if (!pendingPreview || previewBusy) return;
     setPreviewBusy(true);
     setPreviewProgress(5);
@@ -360,9 +385,10 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
     try {
       if (pendingPreview.kind === 'slot-file') {
         const { file, folder, slotKey, label } = pendingPreview;
+        const fileToUpload = croppedOverrideFile || file;
         const prevUrl = getPersistedSlotUrl(latestSettingsRef.current, slotKey);
         const res = await uploadAdminWebsiteMedia({
-          file,
+          file: fileToUpload,
           folder,
           kind: 'photo',
           onProgress: (pct) => setPreviewProgress(pct),
@@ -670,6 +696,10 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
     label: string,
     isContain?: boolean
   ) => {
+    if (isPhotoLocked(latestSettingsRef.current.lockedPhotos, slotLockKey(slotKey))) {
+      setErrorMsg(formatPhotoLockedWarning(label));
+      return;
+    }
     const raw = (urlInputs[slotKey] ?? '').trim();
     if (!raw) {
       const existing = getPersistedSlotUrl(latestSettingsRef.current, slotKey);
@@ -700,6 +730,10 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
   };
 
   const handleRestoreBackupSlot = async (slotKey: string, label: string) => {
+    if (isPhotoLocked(latestSettingsRef.current.lockedPhotos, slotLockKey(slotKey))) {
+      setErrorMsg(formatPhotoLockedWarning(label));
+      return;
+    }
     const backupUrl = String(latestSettingsRef.current.mediaBackups?.[slotKey] || '').trim();
     if (!backupUrl || saving) return;
 
@@ -1000,27 +1034,57 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
     const backupUrl = String(formSettings.mediaBackups?.[config.slotKey] || '').trim();
     const urlDraftValue = urlInputs[config.slotKey] ?? persistedUrl;
     const isSlotBusy = Boolean(uploadState?.uploading);
+    const lockKey = slotLockKey(config.slotKey);
+    const isLocked = isPhotoLocked(formSettings.lockedPhotos, lockKey);
 
     return (
-      <div className="gd-card rounded-2xl p-4 sm:p-5 space-y-3.5 flex flex-col justify-between transition-all">
+      <div
+        data-testid={`photo-slot-card-${config.slotKey}`}
+        data-locked={isLocked ? 'true' : 'false'}
+        className={`rounded-2xl p-4 sm:p-5 space-y-3.5 flex flex-col justify-between transition-all ${
+          isLocked ? LOCKED_CARD_CLASS : `gd-card ${UNLOCKED_CARD_CLASS}`
+        }`}
+      >
         <div className="space-y-3">
-          <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-[#000000]">
                 <span className="text-[#4975B9]">{config.icon}</span>
                 <span>{config.title}</span>
+                <PhotoLockBadge locked={isLocked} compact />
               </div>
               <p className="text-xs text-[#000000]/70 mt-0.5">{config.subtitle}</p>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <PhotoLockToggleButton
+                lockKey={lockKey}
+                url={persistedUrl}
+                locked={isLocked}
+                label={config.title}
+                compact
+                disabled={isSlotBusy || saving}
+                onChanged={(nextLocks, nowLocked) => {
+                  const normalized = normalizeLockedPhotosMap(nextLocks);
+                  latestSettingsRef.current = { ...latestSettingsRef.current, lockedPhotos: normalized };
+                  setFormSettings((prev) => ({ ...prev, lockedPhotos: normalized }));
+                  onLockedPhotosUpdated?.(normalized);
+                  setErrorMsg(null);
+                  setStatusMsg(
+                    nowLocked
+                      ? `"${config.title}" locked permanently! Unlock it first to replace or delete.`
+                      : `"${config.title}" unlocked. You can now replace or delete it.`
+                  );
+                }}
+                onError={(msg) => setErrorMsg(msg)}
+              />
               {backupUrl && !isSlotBusy && (
                 <button
                   type="button"
-                  disabled={saving}
+                  disabled={saving || isLocked}
                   onClick={() => void handleRestoreBackupSlot(config.slotKey, config.title)}
-                  title="Restore previous backed-up image"
-                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#4975B9] hover:text-[#000000] cursor-pointer shrink-0"
+                  title={isLocked ? 'Unlock first to restore' : 'Restore previous backed-up image'}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#4975B9] hover:text-[#000000] cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <RotateCcw className="w-3 h-3" aria-hidden="true" />
                   <span>Restore</span>
@@ -1029,18 +1093,23 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
               {persistedUrl && !isSlotBusy && (
                 <button
                   type="button"
-                  disabled={saving}
+                  disabled={saving || isLocked}
                   data-testid={`slot-delete-btn-${config.slotKey}`}
-                  onClick={() =>
+                  onClick={() => {
+                    if (isLocked) {
+                      setErrorMsg(formatPhotoLockedWarning(config.title));
+                      return;
+                    }
                     setDeleteTarget({
                       kind: 'slot',
                       slotKey: config.slotKey,
                       label: config.title,
                       imageUrl: persistedUrl,
-                    })
-                  }
+                    });
+                  }}
                   aria-label={`Delete ${config.title}`}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-[11px] font-bold cursor-pointer shrink-0"
+                  title={isLocked ? 'Unlock first to delete' : `Delete ${config.title}`}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-[11px] font-bold cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <Trash2 className="w-3 h-3" aria-hidden="true" />
                   <span>Delete</span>
@@ -1050,9 +1119,9 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
           </div>
 
           <div
-            className={`rounded-xl overflow-hidden bg-[#ACC0ED]/20 border border-[#ACC0ED] flex items-center justify-center ${
-              config.previewAspectClass || 'h-40'
-            }`}
+            className={`rounded-xl overflow-hidden bg-[#ACC0ED]/20 border ${
+              isLocked ? 'border-amber-400' : 'border-[#ACC0ED]'
+            } flex items-center justify-center relative ${config.previewAspectClass || 'h-40'}`}
           >
             <SafeImage
               src={displayUrl}
@@ -1066,6 +1135,14 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
               }`}
               fallbackLabel={`No ${config.title} uploaded`}
             />
+            {isLocked && (
+              <span
+                aria-hidden="true"
+                className="absolute top-2 right-2 w-7 h-7 rounded-full bg-amber-500 text-white shadow-md inline-flex items-center justify-center"
+              >
+                <Lock className="w-3.5 h-3.5" />
+              </span>
+            )}
           </div>
 
           {renderSlotUploadFeedback(config.slotKey, (retryFile) => {
@@ -1081,23 +1158,29 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
         <div className="space-y-2 pt-1">
           <div className="flex flex-col sm:flex-row gap-2">
             <label
-              className={`gd-glow-btn-royal h-10 px-4 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 ${
-                isSlotBusy ? 'opacity-70 pointer-events-none' : ''
+              className={`gd-glow-btn-royal h-10 px-4 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 ${
+                isSlotBusy || isLocked ? 'opacity-50 cursor-not-allowed pointer-events-none' : 'cursor-pointer'
               }`}
             >
               <Camera className="w-4 h-4" aria-hidden="true" />
               <span>
                 {isSlotBusy
                   ? `Uploading ${uploadState?.percent ?? 0}%`
-                  : persistedUrl
-                    ? 'Change Photo'
-                    : 'Upload Photo'}
+                  : isLocked
+                    ? 'Locked — Unlock to Change'
+                    : persistedUrl
+                      ? 'Change Photo'
+                      : 'Upload Photo'}
               </span>
               <input
                 type="file"
-                disabled={isSlotBusy}
+                disabled={isSlotBusy || isLocked}
                 accept="image/*"
                 onChange={(e) => {
+                  if (isLocked) {
+                    e.target.value = '';
+                    return;
+                  }
                   const selected = e.target.files?.[0];
                   if (selected) {
                     openFilePreview(selected, (previewUrl) => ({
@@ -1120,25 +1203,32 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
             <div className="flex flex-1 gap-1.5 min-w-0">
               <input
                 type="text"
+                disabled={isLocked}
                 value={urlDraftValue}
-                onChange={(e) =>
-                  setUrlInputs((prev) => ({ ...prev, [config.slotKey]: e.target.value }))
-                }
+                onChange={(e) => {
+                  if (isLocked) return;
+                  setUrlInputs((prev) => ({ ...prev, [config.slotKey]: e.target.value }));
+                }}
                 placeholder="Or paste photo URL..."
                 aria-label={`${config.title} URL`}
-                className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/15 border border-[#ACC0ED] text-xs text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white"
+                className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-[#ACC0ED]/15 border border-[#ACC0ED] text-xs text-[#000000] placeholder:text-[#000000]/45 focus:outline-none focus:border-[#4975B9] focus:bg-white disabled:opacity-55 disabled:cursor-not-allowed"
               />
               <button
                 type="button"
-                disabled={saving || isSlotBusy}
+                disabled={saving || isSlotBusy || isLocked}
                 onClick={() => void handleApplyUrlInput(config.slotKey, config.title, config.isContain)}
-                className="gd-glow-btn-blue h-10 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                className="gd-glow-btn-blue h-10 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <Eye className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Preview</span>
               </button>
             </div>
           </div>
+          {isLocked && (
+            <p className="text-[11px] font-bold text-amber-800">
+              Protected: Unlock this photo first before replacing, restoring, or deleting.
+            </p>
+          )}
         </div>
       </div>
     );
@@ -1170,15 +1260,22 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
       <div className="gd-card rounded-2xl p-5 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2 text-[#4975B9] text-xs font-bold uppercase tracking-wider">
+            <div className="flex flex-wrap items-center gap-2 text-[#4975B9] text-xs font-bold uppercase tracking-wider">
               <ShieldCheck className="w-4 h-4" aria-hidden="true" />
               <span>Permanent Website Photo Management System</span>
+              <span
+                data-testid="locked-photos-summary-badge"
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-extrabold normal-case tracking-normal shadow-xs"
+              >
+                <Lock className="w-3 h-3" aria-hidden="true" />
+                <span>{countLockedPhotos(formSettings.lockedPhotos)} Locked</span>
+              </span>
             </div>
             <h3 className="font-display font-bold text-xl text-[#000000] mt-0.5">
               Manage Brand Logos, Owner Photo, Banners &amp; Showcase Gallery
             </h3>
             <p className="text-xs sm:text-sm text-[#000000]/75 mt-1">
-              Preview every photo before saving, upload permanently to Firebase Storage, and safely delete individual photos with confirmation.
+              Preview every photo before saving, upload permanently to Firebase Storage, and Lock individual photos so they never change without unlocking.
             </p>
             {storageStatus && (
               <div className="mt-1.5 space-y-1">
@@ -1335,17 +1432,35 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
             const hasBackup = Boolean(formSettings.mediaBackups?.[slotKey]);
             const isSlotBusy = Boolean(uploadState?.uploading);
             const hasLogo = Boolean(cat.logoUrl?.trim());
+            const isLocked = isPhotoLocked(formSettings.lockedPhotos, slotLockKey(slotKey));
 
             return (
               <div
                 key={cat.id}
-                className="rounded-xl bg-[#ACC0ED]/15 border border-[#ACC0ED] p-3 flex flex-col gap-2.5"
+                data-testid={`cat-logo-card-${cat.id}`}
+                data-locked={isLocked ? 'true' : 'false'}
+                className={`rounded-xl p-3 flex flex-col gap-2.5 transition-colors ${
+                  isLocked ? LOCKED_CARD_CLASS : 'bg-[#ACC0ED]/15 border border-[#ACC0ED]'
+                }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <CategoryLogo category={previewCat} size="md" />
+                    <div className="relative shrink-0">
+                      <CategoryLogo category={previewCat} size="md" />
+                      {isLocked && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-500 text-white inline-flex items-center justify-center shadow"
+                        >
+                          <Lock className="w-2.5 h-2.5" />
+                        </span>
+                      )}
+                    </div>
                     <div className="min-w-0">
-                      <p className="text-xs font-bold text-[#000000] truncate">{cat.name}</p>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="text-xs font-bold text-[#000000] truncate">{cat.name}</p>
+                        <PhotoLockBadge locked={isLocked} compact />
+                      </div>
                       <p className="text-[10px] text-[#4975B9]">
                         {isSlotBusy
                           ? `Uploading ${uploadState?.percent ?? 0}%`
@@ -1355,62 +1470,94 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <label
-                      className={`gd-glow-btn-blue px-2.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
-                        isSlotBusy ? 'opacity-60 pointer-events-none' : ''
-                      }`}
-                    >
-                      <Camera className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>
-                        {isSlotBusy
-                          ? `${uploadState?.percent ?? 0}%`
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <PhotoLockToggleButton
+                    lockKey={slotLockKey(slotKey)}
+                    url={String(cat.logoUrl || '').trim()}
+                    locked={isLocked}
+                    label={`${cat.name} Logo`}
+                    compact
+                    disabled={isSlotBusy || saving}
+                    onChanged={(nextLocks, nowLocked) => {
+                      const normalized = normalizeLockedPhotosMap(nextLocks);
+                      latestSettingsRef.current = { ...latestSettingsRef.current, lockedPhotos: normalized };
+                      setFormSettings((prev) => ({ ...prev, lockedPhotos: normalized }));
+                      onLockedPhotosUpdated?.(normalized);
+                      setErrorMsg(null);
+                      setStatusMsg(
+                        nowLocked
+                          ? `"${cat.name} Logo" locked permanently!`
+                          : `"${cat.name} Logo" unlocked.`
+                      );
+                    }}
+                    onError={(msg) => setErrorMsg(msg)}
+                  />
+                  <label
+                    className={`gd-glow-btn-blue px-2.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 ${
+                      isSlotBusy || isLocked ? 'opacity-50 pointer-events-none cursor-not-allowed' : 'cursor-pointer'
+                    }`}
+                  >
+                    <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {isSlotBusy
+                        ? `${uploadState?.percent ?? 0}%`
+                        : isLocked
+                          ? 'Locked'
                           : hasLogo
                             ? 'Change'
                             : 'Upload'}
-                      </span>
-                      <input
-                        type="file"
-                        disabled={isSlotBusy}
-                        accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
-                        onChange={(e) => {
-                          const selected = e.target.files?.[0];
-                          if (selected) {
-                            openFilePreview(selected, (previewUrl) => ({
-                              kind: 'slot-file',
-                              slotKey,
-                              folder: 'categories',
-                              label: `${cat.name} logo`,
-                              file: selected,
-                              previewUrl,
-                              isContain: true,
-                              error: null,
-                            }));
-                          }
+                    </span>
+                    <input
+                      type="file"
+                      disabled={isSlotBusy || isLocked}
+                      accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
+                      onChange={(e) => {
+                        if (isLocked) {
                           e.target.value = '';
-                        }}
-                        className="sr-only"
-                      />
-                    </label>
-                    {hasLogo && !isSlotBusy && (
-                      <button
-                        type="button"
-                        disabled={saving}
-                        aria-label={`Delete ${cat.name} logo`}
-                        onClick={() =>
-                          setDeleteTarget({
-                            kind: 'slot',
-                            slotKey,
-                            label: `${cat.name} Logo`,
-                            imageUrl: String(cat.logoUrl || '').trim(),
-                          })
+                          return;
                         }
-                        className="px-2 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-[11px] font-bold inline-flex items-center justify-center cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
+                        const selected = e.target.files?.[0];
+                        if (selected) {
+                          openFilePreview(selected, (previewUrl) => ({
+                            kind: 'slot-file',
+                            slotKey,
+                            folder: 'categories',
+                            label: `${cat.name} logo`,
+                            file: selected,
+                            previewUrl,
+                            isContain: true,
+                            error: null,
+                          }));
+                        }
+                        e.target.value = '';
+                      }}
+                      className="sr-only"
+                    />
+                  </label>
+                  {hasLogo && !isSlotBusy && (
+                    <button
+                      type="button"
+                      disabled={saving || isLocked}
+                      aria-label={`Delete ${cat.name} logo`}
+                      title={isLocked ? 'Unlock first to delete' : `Delete ${cat.name} logo`}
+                      onClick={() => {
+                        if (isLocked) {
+                          setErrorMsg(formatPhotoLockedWarning(`${cat.name} Logo`));
+                          return;
+                        }
+                        setDeleteTarget({
+                          kind: 'slot',
+                          slotKey,
+                          label: `${cat.name} Logo`,
+                          imageUrl: String(cat.logoUrl || '').trim(),
+                        });
+                      }}
+                      className="px-2 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 text-[11px] font-bold inline-flex items-center justify-center cursor-pointer ml-auto disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
                 {renderSlotUploadFeedback(slotKey, (retryFile) => {
                   void handleAutoSlotUpload({
@@ -1424,9 +1571,9 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
                   <div className="flex items-center justify-end text-[11px] pt-1 border-t border-[#ACC0ED]">
                     <button
                       type="button"
-                      disabled={saving}
+                      disabled={saving || isLocked}
                       onClick={() => void handleRestoreBackupSlot(slotKey, `${cat.name} logo`)}
-                      className="font-bold text-[#4975B9] hover:text-[#000000] inline-flex items-center gap-1 cursor-pointer"
+                      className="font-bold text-[#4975B9] hover:text-[#000000] inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       <RotateCcw className="w-3 h-3" aria-hidden="true" />
                       <span>Restore Previous</span>
@@ -1556,10 +1703,17 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
 
         {sliderList.length > 0 && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-            {sliderList.map((slide, idx) => (
+            {sliderList.map((slide, idx) => {
+              const slideKey = sliderLockKey(slide.id);
+              const isLocked = isPhotoLocked(formSettings.lockedPhotos, slideKey);
+              return (
               <div
                 key={slide.id}
-                className="rounded-2xl bg-[#ACC0ED]/15 border border-[#ACC0ED] overflow-hidden flex flex-col"
+                data-testid={`admin-slider-card-${slide.id}`}
+                data-locked={isLocked ? 'true' : 'false'}
+                className={`rounded-2xl overflow-hidden flex flex-col transition-colors ${
+                  isLocked ? LOCKED_CARD_CLASS : 'bg-[#ACC0ED]/15 border border-[#ACC0ED]'
+                }`}
               >
                 <div className="h-36 bg-[#ACC0ED]/25 relative">
                   <SafeImage
@@ -1571,6 +1725,9 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
                   <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-[#121B30]/90 border border-[#ACC0ED]/40 text-white text-[10px] font-bold">
                     Slide #{idx + 1}
                   </span>
+                  <div className="absolute top-2 right-2">
+                    <PhotoLockBadge locked={isLocked} compact />
+                  </div>
                 </div>
                 <div className="p-3.5 space-y-2.5 bg-white">
                   <input
@@ -1603,13 +1760,43 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
                   />
 
                   <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    <label className="gd-glow-btn-blue h-8 px-3 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer">
+                    <PhotoLockToggleButton
+                      lockKey={slideKey}
+                      url={slide.imageUrl}
+                      locked={isLocked}
+                      label={slide.title || `Slide #${idx + 1}`}
+                      compact
+                      disabled={saving}
+                      onChanged={(nextLocks, nowLocked) => {
+                        const normalized = normalizeLockedPhotosMap(nextLocks);
+                        latestSettingsRef.current = { ...latestSettingsRef.current, lockedPhotos: normalized };
+                        setFormSettings((prev) => ({ ...prev, lockedPhotos: normalized }));
+                        onLockedPhotosUpdated?.(normalized);
+                        setErrorMsg(null);
+                        setStatusMsg(
+                          nowLocked
+                            ? `Slide #${idx + 1} locked permanently! Auto-rotation pauses on this slide.`
+                            : `Slide #${idx + 1} unlocked.`
+                        );
+                      }}
+                      onError={(msg) => setErrorMsg(msg)}
+                    />
+                    <label
+                      className={`gd-glow-btn-blue h-8 px-3 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 ${
+                        isLocked ? 'opacity-50 pointer-events-none cursor-not-allowed' : 'cursor-pointer'
+                      }`}
+                    >
                       <Camera className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Change Photo</span>
+                      <span>{isLocked ? 'Locked' : 'Change Photo'}</span>
                       <input
                         type="file"
+                        disabled={isLocked}
                         accept="image/*"
                         onChange={(e) => {
+                          if (isLocked) {
+                            e.target.value = '';
+                            return;
+                          }
                           const selected = e.target.files?.[0];
                           if (selected) {
                             openFilePreview(selected, (previewUrl) => ({
@@ -1640,8 +1827,13 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
                     </button>
                     <button
                       type="button"
-                      disabled={saving}
-                      onClick={() =>
+                      disabled={saving || isLocked}
+                      title={isLocked ? 'Unlock first to hide' : 'Toggle visibility'}
+                      onClick={() => {
+                        if (isLocked) {
+                          setErrorMsg(formatPhotoLockedWarning(slide.title || `Slide #${idx + 1}`));
+                          return;
+                        }
                         void enqueueSiteMutation(
                           (current) => ({
                             ...current,
@@ -1650,9 +1842,9 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
                             ),
                           }),
                           `Slide #${idx + 1} ${slide.enabled ? 'hidden' : 'enabled'}.`
-                        )
-                      }
-                      className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                        );
+                      }}
+                      className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                         slide.enabled
                           ? 'bg-[#ACC0ED]/35 border-[#4975B9] text-[#000000]'
                           : 'bg-slate-100 border-slate-200 text-[#000000]/65'
@@ -1662,24 +1854,30 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
                     </button>
                     <button
                       type="button"
-                      disabled={saving}
-                      onClick={() =>
+                      disabled={saving || isLocked}
+                      title={isLocked ? 'Unlock first to delete' : `Delete slide ${idx + 1}`}
+                      onClick={() => {
+                        if (isLocked) {
+                          setErrorMsg(formatPhotoLockedWarning(slide.title || `Slide #${idx + 1}`));
+                          return;
+                        }
                         setDeleteTarget({
                           kind: 'slider',
                           slideId: slide.id,
                           label: slide.title || `Slide #${idx + 1}`,
                           imageUrl: slide.imageUrl,
-                        })
-                      }
+                        });
+                      }}
                       aria-label={`Delete slide ${idx + 1}`}
-                      className="h-8 px-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 hover:bg-rose-600 hover:text-white cursor-pointer ml-auto transition-colors"
+                      className="h-8 px-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 hover:bg-rose-600 hover:text-white cursor-pointer ml-auto transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -1782,11 +1980,17 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
 
         {galleryList.length > 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
-            {galleryList.map((gal, idx) => (
+            {galleryList.map((gal, idx) => {
+              const galKey = galleryLockKey(gal.id);
+              const isLocked = isPhotoLocked(formSettings.lockedPhotos, galKey);
+              return (
               <div
                 key={gal.id}
                 data-testid={`admin-gallery-card-${gal.id}`}
-                className="rounded-2xl bg-[#ACC0ED]/15 border border-[#ACC0ED] overflow-hidden flex flex-col"
+                data-locked={isLocked ? 'true' : 'false'}
+                className={`rounded-2xl overflow-hidden flex flex-col transition-colors ${
+                  isLocked ? LOCKED_CARD_CLASS : 'bg-[#ACC0ED]/15 border border-[#ACC0ED]'
+                }`}
               >
                 <div className="h-40 bg-[#ACC0ED]/25 relative">
                   <SafeImage
@@ -1798,6 +2002,9 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
                   <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-[#121B30]/90 border border-[#ACC0ED]/40 text-white text-[10px] font-bold">
                     #{idx + 1}
                   </span>
+                  <div className="absolute top-2 right-2">
+                    <PhotoLockBadge locked={isLocked} compact />
+                  </div>
                 </div>
                 <div className="p-3 space-y-2 bg-white">
                   <input
@@ -1829,13 +2036,43 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
                     className="w-full min-w-0 h-9 px-3 rounded-xl bg-[#ACC0ED]/15 border border-[#ACC0ED] text-xs text-[#000000] focus:outline-none focus:border-[#4975B9] focus:bg-white"
                   />
                   <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    <label className="gd-glow-btn-blue h-8 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer">
+                    <PhotoLockToggleButton
+                      lockKey={galKey}
+                      url={gal.imageUrl}
+                      locked={isLocked}
+                      label={gal.title || `Gallery #${idx + 1}`}
+                      compact
+                      disabled={saving}
+                      onChanged={(nextLocks, nowLocked) => {
+                        const normalized = normalizeLockedPhotosMap(nextLocks);
+                        latestSettingsRef.current = { ...latestSettingsRef.current, lockedPhotos: normalized };
+                        setFormSettings((prev) => ({ ...prev, lockedPhotos: normalized }));
+                        onLockedPhotosUpdated?.(normalized);
+                        setErrorMsg(null);
+                        setStatusMsg(
+                          nowLocked
+                            ? `"${gal.title || `Gallery #${idx + 1}`}" locked permanently!`
+                            : `"${gal.title || `Gallery #${idx + 1}`}" unlocked.`
+                        );
+                      }}
+                      onError={(msg) => setErrorMsg(msg)}
+                    />
+                    <label
+                      className={`gd-glow-btn-blue h-8 px-2.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 ${
+                        isLocked ? 'opacity-50 pointer-events-none cursor-not-allowed' : 'cursor-pointer'
+                      }`}
+                    >
                       <Camera className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Change Photo</span>
+                      <span>{isLocked ? 'Locked' : 'Change Photo'}</span>
                       <input
                         type="file"
+                        disabled={isLocked}
                         accept="image/*"
                         onChange={(e) => {
+                          if (isLocked) {
+                            e.target.value = '';
+                            return;
+                          }
                           const selected = e.target.files?.[0];
                           if (selected) {
                             openFilePreview(selected, (previewUrl) => ({
@@ -1869,8 +2106,13 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
                     </button>
                     <button
                       type="button"
-                      disabled={saving}
-                      onClick={() =>
+                      disabled={saving || isLocked}
+                      title={isLocked ? 'Unlock first to hide' : 'Toggle visibility'}
+                      onClick={() => {
+                        if (isLocked) {
+                          setErrorMsg(formatPhotoLockedWarning(gal.title || `Gallery #${idx + 1}`));
+                          return;
+                        }
                         void enqueueSiteMutation(
                           (current) => ({
                             ...current,
@@ -1879,9 +2121,9 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
                             ),
                           }),
                           `Gallery photo "${gal.title}" ${gal.enabled ? 'hidden' : 'visible'}.`
-                        )
-                      }
-                      className={`h-8 px-2 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                        );
+                      }}
+                      className={`h-8 px-2 rounded-lg border text-[11px] font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                         gal.enabled
                           ? 'bg-[#ACC0ED]/35 border-[#4975B9] text-[#000000]'
                           : 'bg-slate-100 border-slate-200 text-[#000000]/65'
@@ -1891,32 +2133,71 @@ export const AdminWebsitePhotosPanel: React.FC<AdminWebsitePhotosPanelProps> = (
                     </button>
                     <button
                       type="button"
-                      disabled={saving}
+                      disabled={saving || isLocked}
+                      title={isLocked ? 'Unlock first to delete' : `Delete gallery photo ${gal.title || idx + 1}`}
                       data-testid={`admin-gallery-delete-${gal.id}`}
-                      onClick={() =>
+                      onClick={() => {
+                        if (isLocked) {
+                          setErrorMsg(formatPhotoLockedWarning(gal.title || `Gallery #${idx + 1}`));
+                          return;
+                        }
                         setDeleteTarget({
                           kind: 'gallery',
                           galleryId: gal.id,
                           label: gal.title || `Gallery Photo #${idx + 1}`,
                           imageUrl: gal.imageUrl,
-                        })
-                      }
+                        });
+                      }}
                       aria-label={`Delete gallery photo ${gal.title || idx + 1}`}
-                      className="h-8 px-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 hover:bg-rose-600 hover:text-white cursor-pointer ml-auto transition-colors"
+                      className="h-8 px-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-600 hover:bg-rose-600 hover:text-white cursor-pointer ml-auto transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
 
-      {/* Preview Before Saving Modal */}
+      {/* Logo Crop & Zoom Modal (Brand Logo + Category Logos) */}
+      <AdminLogoCropModal
+        open={Boolean(
+          pendingPreview &&
+            pendingPreview.kind === 'slot-file' &&
+            (pendingPreview.slotKey === 'brandLogo' ||
+              pendingPreview.slotKey.startsWith('categoryLogo:'))
+        )}
+        title={`Crop ${previewModalTitle}`}
+        subtitle="Crop, zoom, rotate, and check live square & circle preview before saving."
+        file={previewModalFile}
+        previewUrl={previewModalUrl}
+        defaultMode="square"
+        defaultCirclePreview={Boolean(
+          pendingPreview &&
+            pendingPreview.kind === 'slot-file' &&
+            pendingPreview.slotKey === 'brandLogo'
+        )}
+        uploading={previewBusy}
+        progressPercent={previewProgress}
+        error={pendingPreview?.error}
+        confirmLabel="Confirm Crop"
+        onCancel={handleClosePreview}
+        onConfirm={(croppedFile) => handleConfirmPreview(croppedFile)}
+      />
+
+      {/* Preview Before Saving Modal (for banners, gallery, sliders, QR, etc.) */}
       <AdminSavePreviewModal
-        open={Boolean(pendingPreview)}
+        open={Boolean(
+          pendingPreview &&
+            !(
+              pendingPreview.kind === 'slot-file' &&
+              (pendingPreview.slotKey === 'brandLogo' ||
+                pendingPreview.slotKey.startsWith('categoryLogo:'))
+            )
+        )}
         title={previewModalTitle}
         subtitle="Review how your photo looks before uploading and saving live on the website."
         file={previewModalFile}

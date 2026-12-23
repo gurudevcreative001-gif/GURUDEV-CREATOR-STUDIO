@@ -6,6 +6,7 @@ import {
   buildWhatsAppSupportChatUrl,
   resolveWhatsAppCommunityUrl,
 } from '../utils/whatsappConfig';
+import { HomeIconSlot } from './HomeIconSlot';
 import { WhatsAppIcon } from './WhatsAppIcon';
 
 interface FloatingWhatsAppWidgetProps {
@@ -45,7 +46,7 @@ export const FloatingWhatsAppWidget: React.FC<FloatingWhatsAppWidgetProps> = ({
   });
 
   const positionClass = hasBottomNav
-    ? 'bottom-[82px] right-3 md:bottom-6 md:right-6'
+    ? 'bottom-[86px] right-3 md:bottom-6 md:right-6'
     : 'bottom-5 right-4 sm:bottom-6 sm:right-6';
 
   return (
@@ -74,7 +75,7 @@ export const FloatingWhatsAppWidget: React.FC<FloatingWhatsAppWidgetProps> = ({
             <div className="px-4 py-3.5 bg-[#121B30] border-b border-[#4975B9]/40 flex items-center justify-between gap-3 text-white">
               <div className="flex items-center gap-2.5 min-w-0">
                 <span
-                  className="w-10 h-10 rounded-xl bg-[#41D181] text-[#000000] flex items-center justify-center shrink-0 shadow-xs gd-icon-blink-glow-green"
+                  className="w-10 h-10 rounded-xl bg-[#25D366] text-white flex items-center justify-center shrink-0 shadow-xs gd-icon-blink-glow-green"
                   aria-hidden="true"
                 >
                   <WhatsAppIcon animated className="w-5 h-5" />
@@ -118,7 +119,7 @@ export const FloatingWhatsAppWidget: React.FC<FloatingWhatsAppWidgetProps> = ({
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
-                        className="w-10 h-10 rounded-xl bg-[#41D181] text-[#000000] flex items-center justify-center shrink-0 shadow-xs gd-icon-blink-glow-green"
+                        className="w-10 h-10 rounded-xl bg-[#25D366] text-white flex items-center justify-center shrink-0 shadow-xs gd-icon-blink-glow-green"
                         aria-hidden="true"
                       >
                         <WhatsAppIcon animated className="w-5 h-5" />
@@ -157,19 +158,28 @@ export const FloatingWhatsAppWidget: React.FC<FloatingWhatsAppWidgetProps> = ({
           </div>
         )}
 
-        {/* Glowing Green Circular Floating WhatsApp Button */}
+        {/* Official WhatsApp Green (#25D366) Circular Floating Button */}
         <button
           type="button"
           data-testid="floating-whatsapp-btn"
           onClick={() => setOpen((prev) => !prev)}
           aria-expanded={open}
           aria-label={open ? 'Close WhatsApp Support Options' : 'Open WhatsApp Support Options'}
-          className="gd-glow-btn-whatsapp gd-icon-blink-glow-green w-14 h-14 sm:w-[64px] sm:h-[64px] rounded-full border-2 border-white flex items-center justify-center active:scale-95 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#41D181]"
+          className="gd-glow-btn-whatsapp gd-icon-blink-glow-green w-14 h-14 sm:w-[64px] sm:h-[64px] rounded-full border-2 border-white flex items-center justify-center active:scale-95 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#25D366]"
         >
           {open ? (
             <X className="w-6 h-6 sm:w-7 sm:h-7" aria-hidden="true" />
           ) : (
-            <WhatsAppIcon animated className="w-7 h-7 sm:w-8 sm:h-8" />
+            <HomeIconSlot
+              slotId="home-whatsapp-floating"
+              basePx={30}
+              defaultClassName="w-7 h-7 sm:w-8 sm:h-8"
+              renderDefault={({ className, style }) => (
+                <span className="inline-flex items-center justify-center" style={style}>
+                  <WhatsAppIcon animated className={className} />
+                </span>
+              )}
+            />
           )}
         </button>
       </div>
